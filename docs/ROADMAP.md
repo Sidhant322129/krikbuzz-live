@@ -1,0 +1,31 @@
+# Project Roadmap — Krikbuzz Live
+
+- **Start:** 22 December 2026
+- **Internal deadline:** 27 December 2026, 6:00 PM IST
+- **Final submission deadline:** 27 December 2026, 11:59 PM IST
+- **Operational SLA:** Live and healthy through 31 January 2027
+
+## Phase Breakdown
+
+| Phase | Name | Scope | Exit Gate | Status |
+| --- | --- | --- | --- | --- |
+| **1.1** | Foundation Preparation | Environment audit, `AGENTS.md`, `.gitignore`, `.gitattributes`, `.env.example`, docs, `ARCHITECTURE.md`, RTM | All docs created, secrets excluded, Git status verified | **In Progress** |
+| **1.2** | Monorepo & Tooling Scaffold | Root/workspace configs, TypeScript strict, ESLint, Vitest, Express `/api/health`, Vite + React + Tailwind shell, CI workflow | `typecheck`, `test`, `build`, `GET /api/health` green | Pending |
+| **2** | Database, Auth & Pure Cricket Engine | Supabase PostgreSQL SSL pool + migrations, `shared/cricket` pure scoring engine, signup/login/JWT/roles, admin guard | Unit tests for wides/no-balls/overs/RR + Supertest auth/RBAC tests | Pending |
+| **3** | Live Simulator & Resilient WebSockets | 2.5s `demo` engine with monotonic `seq`, continuous looping, `/ws?matchId&since`, replay-to-live buffer, heartbeats, 50-client test | Zero gaps/duplicates across reconnects + 50 clients `<1s` latency | Pending |
+| **4** | Predictions & Leaderboard | Over prediction API, DB unique constraints, server-side locking, 10/3/0 scoring, idempotent settlement, demo cycle isolation, leaderboard | Concurrent duplicate prevention + idempotent settlement tests | Pending |
+| **5** | Fan Chat & Gemini AI Layer | Persistent chat, 5/10s Redis rate limit, AI moderation (422), async commentary + batching + fallback label, grounded Ask the Match, anti-injection | Quota/timeout fallback tests + prompt-injection & XSS tests | Pending |
+| **6** | Mobile-First Frontend & UX Polish | Match centre UI, scoreboard, live feed, predictions, leaderboard, chat, Ask panel, light/dark themes, a11y, reconnect UX | Playwright mobile/desktop E2E + keyboard & screen-reader checks | Pending |
+| **7** | Good-to-Have (G1 & G2) | Dual-instance Redis Pub/Sub + leader lock + PG recovery, AI innings summary (exact 3 grounded highlights) | Dual-instance failover test + schema-validated summary test | Pending |
+| **8** | Bonus & Differentiating Features | Momentum graph, over timeline, catch-up summary, streaks, stat chips, replay, low-data mode, full scorecard, PWA, Web Push, Voice Ask | Verified per-feature without regressing M1–M7 | Pending |
+| **9** | Deployment, Hardening & Walkthrough Prep | Single-origin Render deploy, Supabase prod SSL verification, smoke tests, uptime check plan through 31 Jan 2027, walkthrough prep | Live URL passing full smoke + WS reconnect checks | Pending |
+
+## Daily Target Schedule (IST)
+
+- **22 Dec:** Phases 1.1, 1.2, 2
+- **23 Dec:** Phase 3 + start Phase 4
+- **24 Dec:** Finish Phase 4 + Phase 5
+- **25 Dec:** Phase 6 + verification
+- **26 Dec:** Phase 7 + selected Phase 8 features + full test suite
+- **27 Dec (before 6:00 PM IST):** Phase 9 deploy, end-to-end verification, README polish, walkthrough rehearsal
+- **27 Dec (6:00 PM – 11:59 PM IST):** Buffer for bug fixes and final submission
