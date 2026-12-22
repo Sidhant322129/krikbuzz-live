@@ -25,6 +25,14 @@ In production, one Node.js web service serves:
 | `SIMULATOR_ENABLED` | `true` |
 | `SIMULATOR_INTERVAL_MS` | `2500` |
 | `DEMO_MATCH_ID` | `demo` |
+| `GEMINI_API_KEY` | Google Gemini API key (backend-only secret) |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
+| `AI_ENABLED` | `true` (or `false` to operate in fallback-only mode) |
+| `AI_REQUEST_TIMEOUT_MS` | `5000` |
+| `AI_MAX_RETRIES` | `2` |
+| `AI_MODERATION_RPM` / `AI_MODERATION_RPD` | Optional workload overrides (default `7` / `220`) |
+| `AI_ASK_RPM` / `AI_ASK_RPD` | Optional workload overrides (default `5` / `160`) |
+| `AI_COMMENTARY_RPM` / `AI_COMMENTARY_RPD` | Optional workload overrides (default `3` / `120`) |
 
 ## 4. Post-Deploy Verification Checklist
 1. `GET https://<domain>/api/health` → `200 { "status": "ok" }`
