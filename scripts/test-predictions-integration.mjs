@@ -466,6 +466,16 @@ async function run() {
       pages,
     };
 
+    // TEST H: Admin-only /simulate RBAC check (401 unauthenticated, 403 fan role)
+    const simUnauth = await fetch(`${baseUrl}/api/matches/demo/simulate`, { method: 'POST' });
+    assert.equal(simUnauth.status, 401, 'Unauthenticated /simulate must return 401');
+    const simFan = await fetch(`${baseUrl}/api/matches/demo/simulate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${chatFanA.token}` },
+    });
+    assert.equal(simFan.status, 403, 'Fan role on /simulate must return 403');
+    results.adminRbac = { unauthStatus: simUnauth.status, fanStatus: simFan.status };
+
     console.log(JSON.stringify({ status: 'PASS', results }, null, 2));
   } finally {
     server.close();

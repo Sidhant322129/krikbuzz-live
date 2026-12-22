@@ -25,6 +25,8 @@
     "format:check": "prettier --check .",
     "test": "npm run build -w @krikbuzz/shared && npm run test -w @krikbuzz/shared && npm run test -w @krikbuzz/backend && npm run test -w @krikbuzz/frontend",
     "test:integration": "node scripts/test-predictions-integration.mjs",
+    "preview:local": "node scripts/preview-local.mjs",
+    "test:e2e:live": "playwright test --config=playwright.live.config.ts",
     "benchmark:ws": "node scripts/benchmark-ws.mjs"
   },
   "devDependencies": {

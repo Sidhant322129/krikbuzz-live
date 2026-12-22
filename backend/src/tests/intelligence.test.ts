@@ -259,4 +259,155 @@ describe('Grounded Ask the Match & Hallucination Prevention (M6)', () => {
     expect(sent).toHaveLength(1);
     expect(conn.lastSentSeq).toBe(18);
   });
+
+  it('handles non-striker run-outs without attributing dismissal to bowler', async () => {
+    const runOutCtx: CommentaryContext = {
+      ...BASE_CTX,
+      isWicket: true,
+      wicketType: 'run_out',
+      batterName: 'Virat Kohli',
+      dismissedPlayerName: 'Rohit Sharma',
+      bowlerName: 'Mitchell Starc',
+      batterRuns: 0,
+      boundaryType: 'none',
+    };
+    const fb = buildFallbackCommentary(runOutCtx);
+    expect(fb).toContain('Rohit Sharma is run out');
+    expect(fb).not.toContain('Mitchell Starc dismisses');
+
+    const badAiProvider: AiProvider = {
+      name: 'mock',
+      model: 'mock-model',
+      isConfigured: true,
+      generateStructuredJson: vi.fn(async () => ({
+        rawText: JSON.stringify({ text: 'Rohit Sharma is dismissed by Mitchell Starc.' }),
+        model: 'mock-model',
+        latencyMs: 5,
+      })),
+    };
+    const svc = createCommentaryService({
+      provider: badAiProvider,
+      quotaManager: new AiQuotaManager(),
+      logger: createLogger('silent'),
+    });
+    const res = await svc.generateForDelivery(runOutCtx);
+    expect(res.source).toBe('fallback');
+    expect(res.errorCode).toBe('run_out_attributed_to_bowler');
+  });
+
+  it('enforces AiQuotaManager before every moderation retry attempt', async () => {
+    const { createModerationService } = await import('../services/ai/moderation.service.js');
+    const { AiServiceError } = await import('../services/ai/ai.errors.js');
+    const quota = new AiQuotaManager({
+      budgets: {
+        moderation: { maxPerMinute: 1, maxPerDay: 1 },
+        commentary: { maxPerMinute: 5, maxPerDay: 5 },
+        ask: { maxPerMinute: 5, maxPerDay: 5 },
+      },
+    });
+    const flakyProvider: AiProvider = {
+      name: 'mock',
+      model: 'mock-model',
+      isConfigured: true,
+      generateStructuredJson: vi.fn(async () => {
+        throw new AiServiceError('AI_TIMEOUT', 'timeout', true);
+      }),
+    };
+    const mod = createModerationService({
+      provider: flakyProvider,
+      quotaManager: quota,
+      logger: createLogger('silent'),
+      maxRetries: 2,
+    });
+    const res = await mod.moderate('Hello cricket fans!');
+    expect(res.source).toBe('provider_unavailable');
+    expect(res.decision.reasonCode).toBe('quota_exhausted');
+    expect(flakyProvider.generateStructuredJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects contradicted boundary hallucinations and missing dismissed player name', async () => {
+    const boundaryLie: AiProvider = {
+      name: 'mock',
+      model: 'mock-model',
+      isConfigured: true,
+      generateStructuredJson: vi.fn(async () => ({
+        rawText: JSON.stringify({ text: 'Virat Kohli smashes a massive six!' }),
+        model: 'mock-model',
+        latencyMs: 3,
+      })),
+    };
+    const svc1 = createCommentaryService({
+      provider: boundaryLie,
+      quotaManager: new AiQuotaManager(),
+      logger: createLogger('silent'),
+    });
+    const r1 = await svc1.generateForDelivery({ ...BASE_CTX, batterRuns: 4, boundaryType: 'four' });
+    expect(r1.source).toBe('fallback');
+    expect(r1.errorCode).toBe('contradicted_boundary');
+
+    const missingVictim: AiProvider = {
+      name: 'mock',
+      model: 'mock-model',
+      isConfigured: true,
+      generateStructuredJson: vi.fn(async () => ({
+        rawText: JSON.stringify({ text: 'What a sharp throw, wicket! Run out!' }),
+        model: 'mock-model',
+        latencyMs: 3,
+      })),
+    };
+    const svc2 = createCommentaryService({
+      provider: missingVictim,
+      quotaManager: new AiQuotaManager(),
+      logger: createLogger('silent'),
+    });
+    const r2 = await svc2.generateForDelivery({
+      ...BASE_CTX,
+      isWicket: true,
+      wicketType: 'run_out',
+      dismissedPlayerName: 'Rohit Sharma',
+      batterRuns: 0,
+      boundaryType: 'none',
+    });
+    expect(r2.source).toBe('fallback');
+    expect(r2.errorCode).toBe('missing_dismissed_player');
+  });
+
+  it('handles no completed overs and ambiguous player names cleanly in Ask the Match', () => {
+    const noOverSnap: AskSnapshotData = {
+      ...FIXTURE_SNAP,
+      lastOverNumber: null,
+      lastOverRuns: null,
+    };
+    expect(buildGroundedAnswer('last_over', noOverSnap, 'last over').answer).toBe(
+      'No over has been completed yet in this innings.',
+    );
+
+    const ambiguousSnap: AskSnapshotData = {
+      ...FIXTURE_SNAP,
+      players: [...FIXTURE_SNAP.players, { id: 'p4', name: 'Abhishek Sharma' }],
+    };
+    const amb = buildGroundedAnswer('player_stats', ambiguousSnap, 'How many runs for Sharma?');
+    expect(amb.source).toBe('unsupported');
+    expect(amb.answer).toContain('Multiple players match');
+  });
+
+  it('builds grounded G2 innings summary with exactly 3 highlights', async () => {
+    const { buildGroundedInningsSummary } = await import('../services/ai/summary.service.js');
+    const summary = buildGroundedInningsSummary({
+      inningsNumber: 1,
+      totalRuns: 158,
+      wickets: 6,
+      legalBalls: 120,
+      topScorerName: 'Virat Kohli',
+      topScorerRuns: 64,
+      topBowlerName: 'Mitchell Starc',
+      topBowlerWickets: 3,
+      fours: 14,
+      sixes: 6,
+    });
+    expect(summary.highlights).toHaveLength(3);
+    expect(summary.summaryText).toContain('158/6');
+    expect(summary.highlights[1]).toContain('Virat Kohli');
+    expect(summary.highlights[2]).toContain('Mitchell Starc');
+  });
 });
