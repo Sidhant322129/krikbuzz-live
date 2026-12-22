@@ -33,6 +33,7 @@ export { replayDeliveries, type ReplayOptions, type ReplayResult } from './repla
 
 export type {
   ExtraType,
+  SecondaryExtraType,
   WicketType,
   BoundaryType,
   PredictionBucket,

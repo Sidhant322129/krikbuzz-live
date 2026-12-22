@@ -25,6 +25,9 @@ function determinePhysicalRuns(delivery: DeliveryEventInput): number {
     return delivery.batterRuns === 4 || delivery.batterRuns === 6 ? 0 : delivery.batterRuns;
   }
   if (delivery.extraType === 'no_ball') {
+    if (delivery.secondaryExtraType === 'bye' || delivery.secondaryExtraType === 'leg_bye') {
+      return delivery.secondaryExtraRuns ?? 0;
+    }
     return delivery.batterRuns === 4 || delivery.batterRuns === 6 ? 0 : delivery.batterRuns;
   }
   if (delivery.extraType === 'wide') {
@@ -112,15 +115,26 @@ export function applyDelivery(
     ...(delivery.seq !== undefined ? { seq: delivery.seq } : {}),
   });
 
-  // Extras accounting
+  // Extras accounting (separates no-ball penalty from secondary byes/leg-byes per MCC Laws)
+  const secondaryExtraType =
+    delivery.extraType === 'no_ball' ? (delivery.secondaryExtraType ?? 'none') : 'none';
+  const secondaryExtraRuns =
+    delivery.extraType === 'no_ball' ? (delivery.secondaryExtraRuns ?? 0) : 0;
+  const noBallPenaltyRuns =
+    delivery.extraType === 'no_ball' ? delivery.extraRuns - secondaryExtraRuns : 0;
+
   const extras = {
     total: prevInnings.extras.total + delivery.extraRuns,
     wides: prevInnings.extras.wides + (delivery.extraType === 'wide' ? delivery.extraRuns : 0),
-    noBalls:
-      prevInnings.extras.noBalls + (delivery.extraType === 'no_ball' ? delivery.extraRuns : 0),
-    byes: prevInnings.extras.byes + (delivery.extraType === 'bye' ? delivery.extraRuns : 0),
+    noBalls: prevInnings.extras.noBalls + noBallPenaltyRuns,
+    byes:
+      prevInnings.extras.byes +
+      (delivery.extraType === 'bye' ? delivery.extraRuns : 0) +
+      (secondaryExtraType === 'bye' ? secondaryExtraRuns : 0),
     legByes:
-      prevInnings.extras.legByes + (delivery.extraType === 'leg_bye' ? delivery.extraRuns : 0),
+      prevInnings.extras.legByes +
+      (delivery.extraType === 'leg_bye' ? delivery.extraRuns : 0) +
+      (secondaryExtraType === 'leg_bye' ? secondaryExtraRuns : 0),
   };
 
   // Batter stats (immutable copy)
@@ -175,9 +189,11 @@ export function applyDelivery(
     }
   }
 
-  // Bowler runs conceded exclude byes and leg-byes.
+  // Bowler runs conceded exclude byes and leg-byes (including secondary byes/leg-byes off a no-ball).
   const bowlerRunsOnBall =
-    delivery.extraType === 'bye' || delivery.extraType === 'leg_bye' ? 0 : totalRunsOnBall;
+    delivery.extraType === 'bye' || delivery.extraType === 'leg_bye'
+      ? 0
+      : totalRunsOnBall - secondaryExtraRuns;
   const bowlerCreditedWicket = Boolean(
     delivery.isWicket && delivery.wicketType && BOWLER_CREDITED_WICKETS.has(delivery.wicketType),
   );
@@ -246,19 +262,36 @@ export function applyDelivery(
     });
 
     if (nextWickets < previousState.config.maxWickets) {
-      const incomingId = delivery.nextBatterId ?? prevInnings.battingOrder[nextBatterIndex];
+      let incomingId: string | undefined = delivery.nextBatterId;
+      if (!incomingId) {
+        // Select first eligible batter not currently at the crease and not already dismissed,
+        // so explicit nextBatterId choices earlier never permanently skip eligible batters.
+        incomingId = prevInnings.battingOrder.find((playerId) => {
+          if (playerId === delivery.strikerId || playerId === delivery.nonStrikerId) return false;
+          const record = battersMap[playerId];
+          return !record || record.status !== 'out';
+        });
+      }
       if (!incomingId) {
         throw new Error('No incoming batter available');
-      }
-      if (!delivery.nextBatterId) {
-        nextBatterIndex += 1;
-      } else {
-        const idx = prevInnings.battingOrder.indexOf(incomingId);
-        if (idx >= nextBatterIndex) nextBatterIndex = idx + 1;
       }
       if (!battersMap[incomingId]) {
         battersMap[incomingId] = createEmptyBatterStats(incomingId);
       }
+      nextBatterIndex = Math.max(
+        nextBatterIndex,
+        prevInnings.battingOrder.findIndex((playerId) => {
+          if (
+            playerId === incomingId ||
+            playerId === delivery.strikerId ||
+            playerId === delivery.nonStrikerId
+          ) {
+            return false;
+          }
+          const record = battersMap[playerId];
+          return !record || record.status !== 'out';
+        }),
+      );
 
       if (isStrikerOut) {
         nextStrikerId = incomingId;

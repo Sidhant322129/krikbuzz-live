@@ -68,8 +68,37 @@ export function validateDelivery(state: MatchState, delivery: DeliveryEventInput
     }
   }
 
-  if (delivery.extraType === 'no_ball' && delivery.extraRuns < 1) {
-    throw new Error('No-ball delivery must have at least 1 extra run');
+  if (delivery.extraType === 'no_ball') {
+    if (delivery.extraRuns < 1) {
+      throw new Error('No-ball delivery must have at least 1 extra run');
+    }
+    const secType = delivery.secondaryExtraType ?? 'none';
+    const secRuns = delivery.secondaryExtraRuns ?? 0;
+    if (secType !== 'none') {
+      if (!Number.isInteger(secRuns) || secRuns < 1) {
+        throw new Error(`secondaryExtraRuns must be >= 1 when secondaryExtraType is ${secType}`);
+      }
+      if (delivery.batterRuns !== 0) {
+        throw new Error(`No-ball with ${secType} cannot include batter runs`);
+      }
+      if (delivery.extraRuns !== 1 + secRuns) {
+        throw new Error(
+          'For no-ball with secondary extras, extraRuns must equal 1 + secondaryExtraRuns',
+        );
+      }
+    } else {
+      if (secRuns !== 0) {
+        throw new Error('secondaryExtraRuns must be 0 when secondaryExtraType is none');
+      }
+      if (delivery.extraRuns !== 1) {
+        throw new Error('No-ball without secondary extras must have extraRuns equal to 1');
+      }
+    }
+  } else if (
+    (delivery.secondaryExtraType && delivery.secondaryExtraType !== 'none') ||
+    (delivery.secondaryExtraRuns ?? 0) > 0
+  ) {
+    throw new Error('secondaryExtraType/secondaryExtraRuns are only allowed on a no_ball');
   }
 
   if (delivery.extraType === 'bye' || delivery.extraType === 'leg_bye') {
@@ -82,8 +111,8 @@ export function validateDelivery(state: MatchState, delivery: DeliveryEventInput
   }
 
   if (delivery.seq !== undefined) {
-    if (!Number.isInteger(delivery.seq) || delivery.seq <= 0) {
-      throw new Error('Delivery seq must be a positive integer');
+    if (!Number.isSafeInteger(delivery.seq) || delivery.seq <= 0) {
+      throw new Error('Delivery seq must be a positive safe integer');
     }
     if (state.lastSeq !== null && delivery.seq <= state.lastSeq) {
       throw new Error(
@@ -125,6 +154,9 @@ export function validateDelivery(state: MatchState, delivery: DeliveryEventInput
       throw new Error('Cannot take another wicket after all out');
     }
     if (delivery.nextBatterId !== undefined) {
+      if (!innings.battingOrder.includes(delivery.nextBatterId)) {
+        throw new Error('Next batter must belong to the batting team roster');
+      }
       const existingBatter = innings.batters[delivery.nextBatterId];
       if (existingBatter && existingBatter.status === 'out') {
         throw new Error('Dismissed batter cannot return to play');

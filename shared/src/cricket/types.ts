@@ -1,5 +1,7 @@
 export type ExtraType = 'none' | 'wide' | 'no_ball' | 'bye' | 'leg_bye';
 
+export type SecondaryExtraType = 'none' | 'bye' | 'leg_bye';
+
 export type WicketType = 'bowled' | 'caught' | 'lbw' | 'run_out' | 'stumped' | 'hit_wicket';
 
 export type BoundaryType = 'none' | 'four' | 'six';
@@ -36,6 +38,10 @@ export interface DeliveryEventInput {
   readonly extraType: ExtraType;
   /** Total extra runs (penalty + additional extras). For wide: >= 1; for no_ball: >= 1. */
   readonly extraRuns: number;
+  /** Optional secondary extra off a no-ball (e.g., no-ball + bye or no-ball + leg-bye). */
+  readonly secondaryExtraType?: SecondaryExtraType;
+  /** Runs from secondaryExtraType off a no-ball. Must satisfy extraRuns === 1 + secondaryExtraRuns. */
+  readonly secondaryExtraRuns?: number;
   /** Explicit physical runs completed by batters running between wickets (excludes penalty extras & boundaries). */
   readonly completedRuns?: number;
   readonly boundary?: BoundaryType;

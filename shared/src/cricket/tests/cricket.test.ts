@@ -500,16 +500,24 @@ describe('Cricket Scoring Engine — Match Outcomes, Predictions & Replay', () =
     s = w.state;
     over0Events.push(...w.events);
 
-    // Next ball is a no-ball -> must NOT emit OVER_STARTED again
+    // Next ball is a no-ball + 1 bye -> must NOT emit OVER_STARTED again
     const nb = applyDelivery(
       s,
-      ball(s, { seq: 2, extraType: 'no_ball', extraRuns: 2, completedRuns: 1 }),
+      ball(s, {
+        seq: 2,
+        extraType: 'no_ball',
+        extraRuns: 2,
+        secondaryExtraType: 'bye',
+        secondaryExtraRuns: 1,
+      }),
     );
     s = nb.state;
     over0Events.push(...nb.events);
-    expect(s.currentInnings.strikerId).toBe('H2'); // rotated from 1 completed bye/leg-bye off no-ball
+    expect(s.currentInnings.strikerId).toBe('H2'); // rotated from 1 completed bye off no-ball
     expect(s.currentInnings.freeHitActive).toBe(true);
-    expect(s.currentInnings.extras.noBalls).toBe(2);
+    expect(s.currentInnings.extras.noBalls).toBe(1);
+    expect(s.currentInnings.extras.byes).toBe(1);
+    expect(s.currentInnings.bowlers[AWAY[0]!]?.runsConceded).toBe(2); // 1 wide + 1 no-ball penalty (bye excluded)
 
     // Complete remaining 6 legal balls -> still only 1 OVER_STARTED for over 0
     for (let i = 0; i < 6; i++) {
@@ -529,5 +537,76 @@ describe('Cricket Scoring Engine — Match Outcomes, Predictions & Replay', () =
     expect(
       over1First.events.filter((e) => e.type === 'OVER_STARTED' && e.overNumber === 1),
     ).toHaveLength(1);
+  });
+
+  it('validates nextBatterId roster, prevents skipping batters, checks expectedStartSeq, and round-trips JSON', () => {
+    const initial = newMatch(2);
+
+    // Reject opposing team player as nextBatterId
+    expect(() =>
+      applyDelivery(
+        initial,
+        ball(initial, {
+          seq: 1,
+          isWicket: true,
+          wicketType: 'bowled',
+          dismissedPlayerId: 'H1',
+          nextBatterId: 'A5',
+        }),
+      ),
+    ).toThrow(/batting team roster/);
+
+    // Explicit H5 coming in first must NOT permanently skip H3 on the next wicket
+    const w1 = applyDelivery(
+      initial,
+      ball(initial, {
+        seq: 1,
+        isWicket: true,
+        wicketType: 'bowled',
+        dismissedPlayerId: 'H1',
+        nextBatterId: 'H5',
+      }),
+    );
+    expect(w1.state.currentInnings.strikerId).toBe('H5');
+
+    const w2 = applyDelivery(
+      w1.state,
+      ball(w1.state, {
+        seq: 2,
+        isWicket: true,
+        wicketType: 'bowled',
+        dismissedPlayerId: 'H5',
+      }),
+    );
+    expect(w2.state.currentInnings.strikerId).toBe('H3'); // H3 is NOT skipped!
+
+    // JSON serialization round-trip preserves exact state
+    const serialized = JSON.parse(JSON.stringify(w2.state)) as MatchState;
+    expect(serialized).toEqual(w2.state);
+
+    // Missing first delivery detected via expectedStartSeq
+    expect(() =>
+      replayDeliveries(initial, [ball(initial, { seq: 2, batterRuns: 1 })], {
+        requireContiguousSeq: true,
+        expectedStartSeq: 1,
+      }),
+    ).toThrow(/Missing first delivery/);
+
+    // No-ball + leg-bye attribution check
+    const nblb = applyDelivery(
+      initial,
+      ball(initial, {
+        seq: 1,
+        extraType: 'no_ball',
+        extraRuns: 3,
+        secondaryExtraType: 'leg_bye',
+        secondaryExtraRuns: 2,
+      }),
+    );
+    expect(nblb.state.currentInnings.totalRuns).toBe(3);
+    expect(nblb.state.currentInnings.extras.noBalls).toBe(1);
+    expect(nblb.state.currentInnings.extras.legByes).toBe(2);
+    expect(nblb.state.currentInnings.bowlers[AWAY[0]!]?.runsConceded).toBe(1);
+    expect(nblb.state.currentInnings.strikerId).toBe('H1'); // even 2 leg-byes -> retains strike
   });
 });
