@@ -147,7 +147,7 @@ test('signup, refresh persistence, logout, invalid login, and responsive screens
 
   // Logout
   await page.getByRole('button', { name: /sign out/i }).click();
-  await expect(page.getByRole('link', { name: /sign in/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
 
   // Invalid login feedback
   await page.goto('/login');

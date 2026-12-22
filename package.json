@@ -24,6 +24,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run build -w @krikbuzz/shared && npm run test -w @krikbuzz/shared && npm run test -w @krikbuzz/backend && npm run test -w @krikbuzz/frontend",
+    "test:integration": "node scripts/test-predictions-integration.mjs",
     "benchmark:ws": "node scripts/benchmark-ws.mjs"
   },
   "devDependencies": {
