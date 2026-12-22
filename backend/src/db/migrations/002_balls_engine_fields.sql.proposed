@@ -1,0 +1,13 @@
+-- PROPOSED (NOT YET APPLIED): Optional Phase 3 migration for lossless engine replay.
+-- Adds fields present in @krikbuzz/shared DeliveryEventInput so persisted balls
+-- can be replayed with 100% fidelity across restarts.
+--
+-- DO NOT APPLY during Phase 2.3; scheduled for Phase 3.1.
+
+ALTER TABLE balls
+  ADD COLUMN IF NOT EXISTS completed_runs INT CHECK (completed_runs IS NULL OR completed_runs >= 0),
+  ADD COLUMN IF NOT EXISTS boundary_type TEXT NOT NULL DEFAULT 'none'
+    CHECK (boundary_type IN ('none', 'four', 'six')),
+  ADD COLUMN IF NOT EXISTS batters_crossed BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS free_hit_delivery BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS next_batter_id UUID REFERENCES players (id) ON DELETE RESTRICT;
