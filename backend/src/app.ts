@@ -10,6 +10,10 @@ import { createAuthController } from './controllers/auth.controller.js';
 import { createAuthService } from './services/auth.service.js';
 import { createUserRepository, type UserRepository } from './repositories/user.repository.js';
 import { createMatchRepository, type MatchRepository } from './repositories/match.repository.js';
+import {
+  createPredictionRepository,
+  type PredictionRepository,
+} from './repositories/prediction.repository.js';
 import { createAuthenticateMiddleware } from './middleware/authenticate.js';
 import { createAuthRateLimiter, type AuthRateLimitOptions } from './middleware/auth-rate-limit.js';
 import type { PgPool } from './db/pool.js';
@@ -26,6 +30,7 @@ export interface CreateAppOptions {
   dbPool?: PgPool | null;
   userRepository?: UserRepository | null;
   matchRepository?: MatchRepository | null;
+  predictionRepository?: PredictionRepository | null;
   onSimulate?: SimulateHandler;
   tokenConfig?: TokenConfig;
   bcryptSaltRounds?: number;
@@ -118,7 +123,17 @@ export function createApp(options: CreateAppOptions = {}): Express {
         ? createMatchRepository(options.dbPool)
         : null;
 
-  app.use('/api/matches', createMatchRouter(matchRepository, authenticate, options.onSimulate));
+  const predictionRepository =
+    options.predictionRepository !== undefined
+      ? options.predictionRepository
+      : options.dbPool
+        ? createPredictionRepository(options.dbPool)
+        : null;
+
+  app.use(
+    '/api/matches',
+    createMatchRouter(matchRepository, authenticate, options.onSimulate, predictionRepository),
+  );
 
   if (options.registerTestRoutes) {
     options.registerTestRoutes(app, { authenticate });

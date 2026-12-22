@@ -1,12 +1,21 @@
-import type { BallWsMessage } from '@krikbuzz/shared';
+import type {
+  BallWsMessage,
+  LeaderboardUpdatedWsMessage,
+  OverSettledWsMessage,
+  PredictionLockedWsMessage,
+} from '@krikbuzz/shared';
 import type { ConnectionRegistry } from './connection-registry.js';
 import { bufferLiveEvent, safeSendJson } from './replay-coordinator.js';
 import type { RealtimeMetrics } from './realtime-metrics.js';
 
+export type NonBallBroadcastMessage =
+  PredictionLockedWsMessage | OverSettledWsMessage | LeaderboardUpdatedWsMessage;
+
 /**
  * Post-commit match broadcaster.
- * Serializes a live BallWsMessage ONCE per delivery and fans out to every subscriber
+ * Serializes each message ONCE per event and fans out to every subscriber
  * of that matchId without querying PostgreSQL per connected fan.
+ * Non-ball events NEVER advance conn.lastSentSeq.
  */
 export class MatchBroadcaster {
   constructor(
@@ -45,5 +54,16 @@ export class MatchBroadcaster {
     }
 
     this.metrics.recordBroadcastDuration(performance.now() - start);
+  }
+
+  broadcastMatchEvent(message: NonBallBroadcastMessage): void {
+    const room = this.registry.getRoom(message.matchId);
+    if (!room || room.size === 0) return;
+
+    const serialized = JSON.stringify(message);
+    for (const conn of room) {
+      if (conn.disconnected) continue;
+      safeSendJson(conn, serialized, this.metrics);
+    }
   }
 }

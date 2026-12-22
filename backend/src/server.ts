@@ -17,6 +17,14 @@ const dbPool = createPool(env, logger);
 const matchRepository = dbPool ? createMatchRepository(dbPool) : null;
 
 let broadcastBall: ((msg: CommittedBallNotification['wsMessage']) => void) | null = null;
+let broadcastMatchEvent:
+  | ((
+      msg:
+        | NonNullable<CommittedBallNotification['predictionLocked']>
+        | NonNullable<CommittedBallNotification['overSettled']>
+        | NonNullable<CommittedBallNotification['leaderboardUpdated']>,
+    ) => void)
+  | null = null;
 
 const simulator =
   dbPool && env.SIMULATOR_ENABLED
@@ -31,6 +39,15 @@ const simulator =
           if (notif.wsMessage && broadcastBall) {
             try {
               broadcastBall(notif.wsMessage);
+              if (notif.predictionLocked && broadcastMatchEvent) {
+                broadcastMatchEvent(notif.predictionLocked);
+              }
+              if (notif.overSettled && broadcastMatchEvent) {
+                broadcastMatchEvent(notif.overSettled);
+              }
+              if (notif.leaderboardUpdated && broadcastMatchEvent) {
+                broadcastMatchEvent(notif.leaderboardUpdated);
+              }
             } catch (err) {
               logger.error('Post-commit broadcast failed', {
                 matchId: notif.matchId,
@@ -66,6 +83,7 @@ const realtimeHub = attachWebSocketServer({
   logger,
 });
 broadcastBall = (msg) => realtimeHub.broadcaster.broadcastBall(msg);
+broadcastMatchEvent = (msg) => realtimeHub.broadcaster.broadcastMatchEvent(msg);
 
 let shuttingDown = false;
 

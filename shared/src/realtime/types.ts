@@ -1,4 +1,11 @@
-import type { BoundaryType, ExtraType, SecondaryExtraType, WicketType } from '../cricket/types.js';
+import type {
+  BoundaryType,
+  ExtraType,
+  PredictionBucket,
+  SecondaryExtraType,
+  WicketType,
+} from '../cricket/types.js';
+import type { LeaderboardEntry, PredictionDistribution } from '../predictions.js';
 
 export type WsConnectionState =
   'CONNECTING' | 'LIVE' | 'RECONNECTING' | 'CATCHING_UP' | 'OFFLINE' | 'ERROR';
@@ -45,6 +52,41 @@ export interface BallWsMessage {
   readonly score?: BallScoreSnapshot;
 }
 
+export interface PredictionLockedWsMessage {
+  readonly type: 'prediction_locked';
+  readonly matchId: string;
+  readonly cycleId: string;
+  readonly inningsNumber: 1 | 2;
+  readonly overNumber: number;
+  readonly lockedCount: number;
+  readonly distribution: PredictionDistribution;
+  readonly lockedAt: string;
+}
+
+export interface OverSettledWsMessage {
+  readonly type: 'over_settled';
+  readonly matchId: string;
+  readonly cycleId: string;
+  readonly inningsNumber: 1 | 2;
+  readonly overNumber: number;
+  readonly actualRuns: number;
+  readonly actualBucket: PredictionBucket;
+  readonly settledCount: number;
+  readonly exactCount: number;
+  readonly adjacentCount: number;
+  readonly isPartialOver: boolean;
+  readonly settledAt: string;
+}
+
+export interface LeaderboardUpdatedWsMessage {
+  readonly type: 'leaderboard_updated';
+  readonly matchId: string;
+  readonly cycleId: string;
+  readonly cycleNumber: number;
+  readonly leaderboard: LeaderboardEntry[];
+  readonly updatedAt: string;
+}
+
 export interface WsErrorMessage {
   readonly type: 'error';
   readonly code: string;
@@ -52,4 +94,9 @@ export interface WsErrorMessage {
   readonly retryable: boolean;
 }
 
-export type WsServerMessage = BallWsMessage | WsErrorMessage;
+export type WsServerMessage =
+  | BallWsMessage
+  | PredictionLockedWsMessage
+  | OverSettledWsMessage
+  | LeaderboardUpdatedWsMessage
+  | WsErrorMessage;

@@ -7,12 +7,20 @@ import {
   type BallWsMessage,
   type DeliveryEventInput,
   type ExtraType,
+  type LeaderboardUpdatedWsMessage,
   type MatchState,
+  type OverSettledWsMessage,
+  type PredictionLockedWsMessage,
   type SecondaryExtraType,
   type WicketType,
 } from '@krikbuzz/shared';
 import type { PgPool, PgPoolClient } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
+import {
+  lockOverPredictionsInTx,
+  queryLeaderboardForCycle,
+  settleOverPredictionsInTx,
+} from '../repositories/prediction.repository.js';
 import { generateSimulatedDelivery } from './delivery-generator.js';
 import type { SimulatorTickResult } from './simulator.service.js';
 
@@ -166,6 +174,9 @@ export interface CommittedBallNotification extends SimulatorTickResult {
   matchId: string;
   seq: number;
   wsMessage: BallWsMessage;
+  predictionLocked?: PredictionLockedWsMessage;
+  overSettled?: OverSettledWsMessage;
+  leaderboardUpdated?: LeaderboardUpdatedWsMessage;
 }
 
 /**
@@ -367,12 +378,87 @@ export function createDemoSimulatorRunner(pool: PgPool) {
         ],
       );
 
+      const overCompletedEvent = events.find((e) => e.type === 'OVER_COMPLETED');
+      const overStartedEvent = events.find((e) => e.type === 'OVER_STARTED');
+      const inningsCompletedEvent = events.find((e) => e.type === 'INNINGS_COMPLETED');
+
+      let predictionLockedMsg: PredictionLockedWsMessage | undefined;
+      if (overStartedEvent) {
+        const lockedResult = await lockOverPredictionsInTx(client, {
+          cycleId,
+          inningsNumber: overStartedEvent.inningsNumber,
+          overNumber: overStartedEvent.overNumber,
+        });
+        predictionLockedMsg = {
+          type: 'prediction_locked',
+          matchId: match.id,
+          cycleId,
+          inningsNumber: overStartedEvent.inningsNumber,
+          overNumber: overStartedEvent.overNumber,
+          lockedCount: lockedResult.lockedCount,
+          distribution: lockedResult.distribution,
+          lockedAt: new Date().toISOString(),
+        };
+      }
+
+      // Settle completed over OR mid-over innings termination (early chase / all-out).
+      // Scoped strictly to the ORIGINAL cycleId BEFORE any demo cycle rollover!
+      let overSettledMsg: OverSettledWsMessage | undefined;
+      let leaderboardUpdatedMsg: LeaderboardUpdatedWsMessage | undefined;
+      const shouldSettleOver =
+        Boolean(overCompletedEvent) ||
+        (Boolean(inningsCompletedEvent) && inningsBefore.currentOver.deliveryEvents >= 0);
+
+      if (shouldSettleOver) {
+        const settleRuns = overCompletedEvent
+          ? overCompletedEvent.overRuns
+          : inningsJustBowled.currentOver.runs;
+        const settleInningsNumber = overCompletedEvent
+          ? overCompletedEvent.inningsNumber
+          : inningsJustBowled.inningsNumber;
+        const settleOverNumber = overCompletedEvent ? overCompletedEvent.overNumber : overNumber;
+
+        const settled = await settleOverPredictionsInTx(client, {
+          cycleId,
+          inningsNumber: settleInningsNumber,
+          overNumber: settleOverNumber,
+          actualRuns: settleRuns,
+        });
+
+        overSettledMsg = {
+          type: 'over_settled',
+          matchId: match.id,
+          cycleId,
+          inningsNumber: settleInningsNumber,
+          overNumber: settleOverNumber,
+          actualRuns: settleRuns,
+          actualBucket: settled.actualBucket,
+          settledCount: settled.settledCount,
+          exactCount: settled.exactCount,
+          adjacentCount: settled.adjacentCount,
+          isPartialOver: !overCompletedEvent,
+          settledAt: new Date().toISOString(),
+        };
+
+        if (settled.settledCount > 0) {
+          const leaderboard = await queryLeaderboardForCycle(client, cycleId);
+          leaderboardUpdatedMsg = {
+            type: 'leaderboard_updated',
+            matchId: match.id,
+            cycleId,
+            cycleNumber,
+            leaderboard,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
+
       let nextCycleId = cycleId;
       let persistedState: MatchState = stateAfter;
 
       // If innings 1 completed, create innings 2 row immediately
       if (
-        events.some((e) => e.type === 'INNINGS_COMPLETED') &&
+        inningsCompletedEvent &&
         inningsBefore.inningsNumber === 1 &&
         stateAfter.phase !== 'completed'
       ) {
@@ -487,6 +573,9 @@ export function createDemoSimulatorRunner(pool: PgPool) {
                 : 0,
           },
         },
+        ...(predictionLockedMsg ? { predictionLocked: predictionLockedMsg } : {}),
+        ...(overSettledMsg ? { overSettled: overSettledMsg } : {}),
+        ...(leaderboardUpdatedMsg ? { leaderboardUpdated: leaderboardUpdatedMsg } : {}),
       };
       return notification;
     });
