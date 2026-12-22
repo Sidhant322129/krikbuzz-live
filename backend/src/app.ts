@@ -1,0 +1,152 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express, { type Express, type RequestHandler } from 'express';
+import helmet from 'helmet';
+import { createHealthRouter } from './routes/health.routes.js';
+import { createAuthRouter } from './routes/auth.routes.js';
+import { createAuthController } from './controllers/auth.controller.js';
+import { createAuthService } from './services/auth.service.js';
+import { createUserRepository, type UserRepository } from './repositories/user.repository.js';
+import { createAuthenticateMiddleware } from './middleware/authenticate.js';
+import { createAuthRateLimiter, type AuthRateLimitOptions } from './middleware/auth-rate-limit.js';
+import type { PgPool } from './db/pool.js';
+import type { TokenConfig } from './utils/token.js';
+import { requestIdMiddleware } from './middleware/request-id.js';
+import { apiNotFoundHandler } from './middleware/not-found.js';
+import { createErrorHandler } from './middleware/error-handler.js';
+import { createLogger, type Logger } from './utils/logger.js';
+
+export interface CreateAppOptions {
+  nodeEnv?: 'development' | 'test' | 'production';
+  logger?: Logger;
+  frontendDistDir?: string;
+  dbPool?: PgPool | null;
+  userRepository?: UserRepository | null;
+  tokenConfig?: TokenConfig;
+  bcryptSaltRounds?: number;
+  authRateLimit?: AuthRateLimitOptions;
+  /** Optional hook for test suites to register isolated routes (e.g. RBAC/error tests). */
+  registerTestRoutes?: (app: Express, deps: { authenticate: RequestHandler }) => void;
+}
+
+const DEFAULT_FRONTEND_DIST = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../frontend/dist',
+);
+
+export function createApp(options: CreateAppOptions = {}): Express {
+  const nodeEnv =
+    options.nodeEnv ?? (process.env.NODE_ENV as CreateAppOptions['nodeEnv']) ?? 'development';
+  const isProduction = nodeEnv === 'production';
+  const logger = options.logger ?? createLogger(isProduction ? 'info' : 'info');
+  const frontendDistDir = options.frontendDistDir ?? DEFAULT_FRONTEND_DIST;
+
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.use(
+    helmet({
+      contentSecurityPolicy: isProduction
+        ? {
+            directives: {
+              defaultSrc: ["'self'"],
+              connectSrc: ["'self'", 'ws:', 'wss:'],
+              imgSrc: ["'self'", 'data:'],
+              styleSrc: ["'self'", "'unsafe-inline'"],
+              scriptSrc: ["'self'"],
+            },
+          }
+        : false,
+    }),
+  );
+
+  app.use(requestIdMiddleware);
+
+  const requestLogger: RequestHandler = (req, res, next) => {
+    const start = Date.now();
+    res.on('finish', () => {
+      logger.info('HTTP request completed', {
+        requestId: req.requestId,
+        method: req.method,
+        path: req.originalUrl,
+        status: res.statusCode,
+        durationMs: Date.now() - start,
+      });
+    });
+    next();
+  };
+  app.use(requestLogger);
+
+  app.use(express.json({ limit: '100kb' }));
+
+  // Mount API routes
+  app.use('/api', createHealthRouter(options.dbPool ?? null));
+
+  const userRepository =
+    options.userRepository !== undefined
+      ? options.userRepository
+      : options.dbPool
+        ? createUserRepository(options.dbPool)
+        : null;
+
+  const tokenConfig: TokenConfig = options.tokenConfig ?? {
+    secret: process.env.JWT_SECRET ?? '',
+    expiresIn: process.env.JWT_EXPIRES_IN ?? '24h',
+    issuer: process.env.JWT_ISSUER ?? 'krikbuzz-live',
+    audience: process.env.JWT_AUDIENCE ?? 'krikbuzz-live-api',
+  };
+
+  const authenticate = createAuthenticateMiddleware(userRepository, tokenConfig);
+  const authService = createAuthService(userRepository, {
+    bcryptSaltRounds: options.bcryptSaltRounds ?? 10,
+    token: tokenConfig,
+  });
+  const authController = createAuthController(authService);
+  const authRateLimiter = createAuthRateLimiter(options.authRateLimit);
+
+  app.use('/api/auth', createAuthRouter(authController, authenticate, authRateLimiter));
+
+  if (options.registerTestRoutes) {
+    options.registerTestRoutes(app, { authenticate });
+  }
+
+  // Never serve index.html for missing /api routes
+  app.use('/api', apiNotFoundHandler);
+
+  // Reserve /ws path for WebSocket upgrade (handled on HTTP server in Phase 3)
+  app.use('/ws', (_req, res) => {
+    res.status(426).json({
+      error: 'Upgrade Required: WebSocket endpoint is not active in Phase 1.2',
+    });
+  });
+
+  // In production, serve compiled React SPA from single public origin
+  const indexHtmlPath = path.join(frontendDistDir, 'index.html');
+  if (isProduction && fs.existsSync(indexHtmlPath)) {
+    app.use(express.static(frontendDistDir, { index: false }));
+
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      if (
+        req.path.startsWith('/api/') ||
+        req.path === '/api' ||
+        req.path.startsWith('/ws') ||
+        req.path.startsWith('/assets/') ||
+        /\.[a-z0-9]+$/i.test(req.path)
+      ) {
+        next();
+        return;
+      }
+      res.sendFile(indexHtmlPath);
+    });
+  }
+
+  app.use(apiNotFoundHandler);
+  app.use(createErrorHandler(logger, isProduction));
+
+  return app;
+}
