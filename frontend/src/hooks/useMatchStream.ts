@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { ballWsMessageSchema, type BallWsMessage, type WsConnectionState } from '@krikbuzz/shared';
+import {
+  ballWsMessageSchema,
+  type BallWsMessage,
+  type LeaderboardUpdatedWsMessage,
+  type OverSettledWsMessage,
+  type PredictionLockedWsMessage,
+  type WsConnectionState,
+} from '@krikbuzz/shared';
 
 export interface MatchStreamSnapshot {
   status: WsConnectionState;
   lastSeq: number;
   balls: BallWsMessage[];
   latestBall: BallWsMessage | null;
+  lastPredictionLocked: PredictionLockedWsMessage | null;
+  lastOverSettled: OverSettledWsMessage | null;
+  lastLeaderboardUpdate: LeaderboardUpdatedWsMessage | null;
   error: string | null;
 }
 
@@ -64,6 +74,11 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   const [status, setStatus] = useState<WsConnectionState>('CONNECTING');
   const [lastSeq, setLastSeq] = useState<number>(initialSince ?? 0);
   const [balls, setBalls] = useState<BallWsMessage[]>([]);
+  const [lastPredictionLocked, setLastPredictionLocked] =
+    useState<PredictionLockedWsMessage | null>(null);
+  const [lastOverSettled, setLastOverSettled] = useState<OverSettledWsMessage | null>(null);
+  const [lastLeaderboardUpdate, setLastLeaderboardUpdate] =
+    useState<LeaderboardUpdatedWsMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const lastSeqRef = useRef<number>(initialSince ?? 0);
@@ -236,6 +251,25 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
         if (!isActive()) return;
         try {
           const raw: unknown = JSON.parse(String(event.data));
+          if (raw && typeof raw === 'object' && 'type' in raw) {
+            const msgType = (raw as { type?: string; matchId?: string }).type;
+            const msgMatchId = (raw as { matchId?: string }).matchId;
+            if (msgMatchId === matchId) {
+              if (msgType === 'prediction_locked') {
+                setLastPredictionLocked(raw as PredictionLockedWsMessage);
+                return;
+              }
+              if (msgType === 'over_settled') {
+                setLastOverSettled(raw as OverSettledWsMessage);
+                return;
+              }
+              if (msgType === 'leaderboard_updated') {
+                setLastLeaderboardUpdate(raw as LeaderboardUpdatedWsMessage);
+                return;
+              }
+            }
+          }
+
           const parsed = ballWsMessageSchema.safeParse(raw);
           if (!parsed.success) return;
           const ball = parsed.data;
@@ -319,6 +353,9 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     lastSeq,
     balls,
     latestBall: balls[0] ?? null,
+    lastPredictionLocked,
+    lastOverSettled,
+    lastLeaderboardUpdate,
     error,
   };
 }

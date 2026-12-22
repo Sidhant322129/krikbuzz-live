@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Radio, WifiOff } from 'lucide-react';
 import type { BallWsMessage, WsConnectionState } from '@krikbuzz/shared';
 import { useMatchStream } from '../hooks/useMatchStream';
+import { PredictionPanel } from './PredictionPanel';
+import { LeaderboardCard } from './LeaderboardCard';
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -191,65 +193,79 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const recent = [...mergedMap.values()].sort((a, b) => b.seq - a.seq).slice(0, 10);
 
   return (
-    <section
-      aria-labelledby="live-match-heading"
-      className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-8"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
-            Innings {inningsNumber} · Match Centre
-          </p>
-          <h1
-            id="live-match-heading"
-            className="mt-1 text-xl font-bold tracking-tight text-[var(--kb-text)] sm:text-2xl"
+    <div className="flex flex-col gap-6">
+      <section
+        aria-labelledby="live-match-heading"
+        className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-8"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
+              Innings {inningsNumber} · Match Centre
+            </p>
+            <h1
+              id="live-match-heading"
+              className="mt-1 text-xl font-bold tracking-tight text-[var(--kb-text)] sm:text-2xl"
+            >
+              {snapshot.title}
+            </h1>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide uppercase ${badge.className}`}
           >
-            {snapshot.title}
-          </h1>
+            <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+            {badge.label}
+          </span>
         </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide uppercase ${badge.className}`}
-        >
-          <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-          {badge.label}
-        </span>
-      </div>
 
-      <div className="mt-6 flex flex-wrap items-baseline gap-x-6 gap-y-2">
-        <p className="text-4xl font-bold tracking-tight text-[var(--kb-text)] sm:text-5xl">
-          {totalRuns}/{wickets}
-        </p>
-        <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
-          Overs <span className="text-[var(--kb-text)]">{overs}</span>
-        </p>
-        <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
-          RR <span className="text-[var(--kb-text)]">{runRate.toFixed(2)}</span>
-        </p>
-        <p className="font-mono text-xs text-[var(--kb-text-muted)]">seq #{currentSeq}</p>
-      </div>
-
-      <div className="mt-6">
-        <p className="mb-2 text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
-          Recent Deliveries
-        </p>
-        <div className="flex flex-wrap items-center gap-2" aria-label="Recent deliveries">
-          {recent.length === 0 ? (
-            <span className="text-xs text-[var(--kb-text-muted)]">Waiting for next delivery…</span>
-          ) : (
-            recent.map((b) => {
-              const chip = formatBallChip(b);
-              return (
-                <span
-                  key={b.seq}
-                  className={`inline-flex h-9 min-w-9 items-center justify-center rounded-lg border px-2 text-xs font-semibold ${chip.tone}`}
-                >
-                  {chip.text}
-                </span>
-              );
-            })
-          )}
+        <div className="mt-6 flex flex-wrap items-baseline gap-x-6 gap-y-2">
+          <p className="text-4xl font-bold tracking-tight text-[var(--kb-text)] sm:text-5xl">
+            {totalRuns}/{wickets}
+          </p>
+          <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
+            Overs <span className="text-[var(--kb-text)]">{overs}</span>
+          </p>
+          <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
+            RR <span className="text-[var(--kb-text)]">{runRate.toFixed(2)}</span>
+          </p>
+          <p className="font-mono text-xs text-[var(--kb-text-muted)]">seq #{currentSeq}</p>
         </div>
+
+        <div className="mt-6">
+          <p className="mb-2 text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
+            Recent Deliveries
+          </p>
+          <div className="flex flex-wrap items-center gap-2" aria-label="Recent deliveries">
+            {recent.length === 0 ? (
+              <span className="text-xs text-[var(--kb-text-muted)]">
+                Waiting for next delivery…
+              </span>
+            ) : (
+              recent.map((b) => {
+                const chip = formatBallChip(b);
+                return (
+                  <span
+                    key={b.seq}
+                    className={`inline-flex h-9 min-w-9 items-center justify-center rounded-lg border px-2 text-xs font-semibold ${chip.tone}`}
+                  >
+                    {chip.text}
+                  </span>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <PredictionPanel
+          matchId={matchId}
+          currentSeq={currentSeq}
+          lastPredictionLocked={stream.lastPredictionLocked}
+          lastOverSettled={stream.lastOverSettled}
+        />
+        <LeaderboardCard matchId={matchId} lastLeaderboardUpdate={stream.lastLeaderboardUpdate} />
       </div>
-    </section>
+    </div>
   );
 }
