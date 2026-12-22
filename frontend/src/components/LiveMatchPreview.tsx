@@ -7,11 +7,13 @@ interface ScorecardSnapshot {
   matchId: string;
   title: string;
   status: string;
+  inningsNumber?: number;
   totalRuns: number;
   wickets: number;
   legalBalls: number;
   overs: string;
   runRate: number;
+  remainingLegalBalls?: number;
   lastSeq: number;
   recentBalls: Array<{
     seq: number;
@@ -108,7 +110,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           setLoadError('Scorecard data unavailable');
           return;
         }
-        setSnapshot(data);
+        setSnapshot((prev) => (prev && prev.lastSeq > data.lastSeq ? prev : data));
         setLoadError(null);
       })
       .catch((err: unknown) => {
@@ -119,12 +121,38 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     return () => controller.abort();
   }, [matchId]);
 
-  const initialSeq = snapshot?.lastSeq ?? 0;
-  const stream = useMatchStream(matchId, initialSeq);
+  // Only open WebSocket AFTER initial scorecard snapshot loads (prevents unnecessary since=0).
+  const stream = useMatchStream(matchId, snapshot ? snapshot.lastSeq : null);
+
+  // If replay advances lastSeq without carrying a score snapshot, reconcile from authoritative REST scorecard.
+  useEffect(() => {
+    if (!snapshot) return;
+    if (stream.lastSeq <= snapshot.lastSeq) return;
+    if (stream.latestBall?.score) return;
+
+    const controller = new AbortController();
+    fetch(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as ScorecardSnapshot;
+        if (controller.signal.aborted) return;
+        if (typeof data.totalRuns === 'number' && typeof data.lastSeq === 'number') {
+          setSnapshot((prev) => (prev && prev.lastSeq > data.lastSeq ? prev : data));
+        }
+      })
+      .catch(() => {
+        // Keep existing state on transient reconciliation error.
+      });
+    return () => controller.abort();
+  }, [matchId, snapshot, stream.lastSeq, stream.latestBall?.score]);
 
   if (loadError) {
     return (
-      <section className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5">
+      <section className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-6">
         <div className="flex items-center gap-2 text-sm text-[var(--kb-text-muted)]">
           <WifiOff className="h-4 w-4 text-[var(--kb-danger)]" aria-hidden="true" />
           <span>{loadError}</span>
@@ -134,73 +162,93 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   }
 
   if (!snapshot) {
-    return null;
+    return (
+      <section className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-6">
+        <p className="text-sm text-[var(--kb-text-muted)]">Loading live match scorecard…</p>
+      </section>
+    );
   }
 
-  const latestScore = stream.latestBall?.score;
+  const latestScore =
+    stream.latestBall?.score && stream.lastSeq >= snapshot.lastSeq
+      ? stream.latestBall.score
+      : undefined;
   const totalRuns = latestScore?.totalRuns ?? snapshot.totalRuns;
   const wickets = latestScore?.wickets ?? snapshot.wickets;
   const overs = latestScore?.overs ?? snapshot.overs;
   const runRate = latestScore?.runRate ?? snapshot.runRate;
+  const inningsNumber = latestScore?.inningsNumber ?? snapshot.inningsNumber ?? 1;
   const currentSeq = Math.max(stream.lastSeq, snapshot.lastSeq);
   const badge = STATUS_STYLE[stream.status];
 
-  const recent: Array<
+  // Merge snapshot + streamed deliveries, deduplicated by seq, newest first
+  const mergedMap = new Map<
+    number,
     BallWsMessage | { seq: number; totalRuns: number; extraType: string; isWicket: boolean }
-  > =
-    stream.balls.length > 0
-      ? stream.balls.slice(0, 8)
-      : [...snapshot.recentBalls].reverse().slice(0, 8);
+  >();
+  for (const b of snapshot.recentBalls) mergedMap.set(b.seq, b);
+  for (const b of stream.balls) mergedMap.set(b.seq, b);
+  const recent = [...mergedMap.values()].sort((a, b) => b.seq - a.seq).slice(0, 10);
 
   return (
     <section
       aria-labelledby="live-match-heading"
-      className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-6"
+      className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-8"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2
-          id="live-match-heading"
-          className="text-sm font-semibold tracking-tight text-[var(--kb-text)] sm:text-base"
-        >
-          {snapshot.title}
-        </h2>
+        <div>
+          <p className="text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
+            Innings {inningsNumber} · Match Centre
+          </p>
+          <h1
+            id="live-match-heading"
+            className="mt-1 text-xl font-bold tracking-tight text-[var(--kb-text)] sm:text-2xl"
+          >
+            {snapshot.title}
+          </h1>
+        </div>
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide uppercase ${badge.className}`}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide uppercase ${badge.className}`}
         >
-          <Radio className="h-3 w-3" aria-hidden="true" />
+          <Radio className="h-3.5 w-3.5" aria-hidden="true" />
           {badge.label}
         </span>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-2">
-        <p className="text-3xl font-bold tracking-tight text-[var(--kb-text)] sm:text-4xl">
+      <div className="mt-6 flex flex-wrap items-baseline gap-x-6 gap-y-2">
+        <p className="text-4xl font-bold tracking-tight text-[var(--kb-text)] sm:text-5xl">
           {totalRuns}/{wickets}
         </p>
-        <p className="text-sm font-medium text-[var(--kb-text-muted)]">
+        <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
           Overs <span className="text-[var(--kb-text)]">{overs}</span>
         </p>
-        <p className="text-sm font-medium text-[var(--kb-text-muted)]">
+        <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
           RR <span className="text-[var(--kb-text)]">{runRate.toFixed(2)}</span>
         </p>
         <p className="font-mono text-xs text-[var(--kb-text-muted)]">seq #{currentSeq}</p>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="Recent deliveries">
-        {recent.length === 0 ? (
-          <span className="text-xs text-[var(--kb-text-muted)]">Waiting for next delivery…</span>
-        ) : (
-          recent.map((b) => {
-            const chip = formatBallChip(b);
-            return (
-              <span
-                key={b.seq}
-                className={`inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs font-semibold ${chip.tone}`}
-              >
-                {chip.text}
-              </span>
-            );
-          })
-        )}
+      <div className="mt-6">
+        <p className="mb-2 text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
+          Recent Deliveries
+        </p>
+        <div className="flex flex-wrap items-center gap-2" aria-label="Recent deliveries">
+          {recent.length === 0 ? (
+            <span className="text-xs text-[var(--kb-text-muted)]">Waiting for next delivery…</span>
+          ) : (
+            recent.map((b) => {
+              const chip = formatBallChip(b);
+              return (
+                <span
+                  key={b.seq}
+                  className={`inline-flex h-9 min-w-9 items-center justify-center rounded-lg border px-2 text-xs font-semibold ${chip.tone}`}
+                >
+                  {chip.text}
+                </span>
+              );
+            })
+          )}
+        </div>
       </div>
     </section>
   );

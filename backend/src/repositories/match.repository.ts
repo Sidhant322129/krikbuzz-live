@@ -1,8 +1,10 @@
 import {
   formatOvers,
   calculateRunRate,
+  type BoundaryType,
   type DeliveryEventInput,
   type ExtraType,
+  type SecondaryExtraType,
   type WicketType,
 } from '@krikbuzz/shared';
 import type { PgPool } from '../db/pool.js';
@@ -30,6 +32,7 @@ export interface PersistedBall {
   matchId: string;
   matchCycleId: string;
   inningsId: string;
+  inningsNumber: number;
   seq: number;
   overNumber: number;
   deliveryIndex: number;
@@ -40,10 +43,14 @@ export interface PersistedBall {
   batterRuns: number;
   extraRuns: number;
   extraType: ExtraType;
+  secondaryExtraType: SecondaryExtraType;
+  secondaryExtraRuns: number;
   totalRuns: number;
   isWicket: boolean;
   wicketType: WicketType | null;
   dismissedPlayerId: string | null;
+  boundaryType: BoundaryType;
+  freeHitDelivery: boolean;
   isLegalDelivery: boolean;
   bowledAt: string;
 }
@@ -98,6 +105,7 @@ interface BallRow {
   match_id: string;
   match_cycle_id: string;
   innings_id: string;
+  innings_number: number | null;
   seq: string;
   over_number: number;
   delivery_index: number;
@@ -108,10 +116,14 @@ interface BallRow {
   batter_runs: number;
   extra_runs: number;
   extra_type: ExtraType;
+  secondary_extra_type: SecondaryExtraType | null;
+  secondary_extra_runs: number | null;
   total_runs: number;
   is_wicket: boolean;
   wicket_type: WicketType | null;
   dismissed_player_id: string | null;
+  boundary_type: BoundaryType | null;
+  free_hit_delivery: boolean | null;
   is_legal_delivery: boolean;
   bowled_at: Date;
 }
@@ -151,6 +163,7 @@ function mapBall(row: BallRow): PersistedBall {
     matchId: row.match_id,
     matchCycleId: row.match_cycle_id,
     inningsId: row.innings_id,
+    inningsNumber: row.innings_number ?? 1,
     seq: toSafeSeq(row.seq),
     overNumber: row.over_number,
     deliveryIndex: row.delivery_index,
@@ -161,10 +174,14 @@ function mapBall(row: BallRow): PersistedBall {
     batterRuns: row.batter_runs,
     extraRuns: row.extra_runs,
     extraType: row.extra_type,
+    secondaryExtraType: row.secondary_extra_type ?? 'none',
+    secondaryExtraRuns: row.secondary_extra_runs ?? 0,
     totalRuns: row.total_runs,
     isWicket: row.is_wicket,
     wicketType: row.wicket_type,
     dismissedPlayerId: row.dismissed_player_id,
+    boundaryType: row.boundary_type ?? 'none',
+    freeHitDelivery: Boolean(row.free_hit_delivery),
     isLegalDelivery: row.is_legal_delivery,
     bowledAt: row.bowled_at instanceof Date ? row.bowled_at.toISOString() : String(row.bowled_at),
   };
@@ -229,10 +246,11 @@ export function createMatchRepository(pool: PgPool): MatchRepository {
     ): Promise<PersistedBall[]> {
       const safePage = Math.min(Math.max(1, Math.floor(pageSize)), 500);
       const result = await pool.query<BallRow>(
-        `SELECT *
-         FROM balls
-         WHERE match_id = $1 AND seq > $2 AND seq <= $3
-         ORDER BY seq ASC
+        `SELECT b.*, i.innings_number
+         FROM balls b
+         JOIN innings i ON i.id = b.innings_id
+         WHERE b.match_id = $1 AND b.seq > $2 AND b.seq <= $3
+         ORDER BY b.seq ASC
          LIMIT $4`,
         [matchId, afterSeq, throughSeq, safePage],
       );
@@ -247,10 +265,11 @@ export function createMatchRepository(pool: PgPool): MatchRepository {
       if (limit !== undefined) {
         const safeLimit = Math.max(1, Math.floor(limit));
         const result = await pool.query<BallRow>(
-          `SELECT *
-           FROM balls
-           WHERE match_id = $1 AND seq > $2
-           ORDER BY seq ASC
+          `SELECT b.*, i.innings_number
+           FROM balls b
+           JOIN innings i ON i.id = b.innings_id
+           WHERE b.match_id = $1 AND b.seq > $2
+           ORDER BY b.seq ASC
            LIMIT $3`,
           [matchId, sinceSeq, safeLimit],
         );
@@ -259,10 +278,11 @@ export function createMatchRepository(pool: PgPool): MatchRepository {
 
       // Return complete replay history strictly after sinceSeq with no artificial 200-row cap.
       const result = await pool.query<BallRow>(
-        `SELECT *
-         FROM balls
-         WHERE match_id = $1 AND seq > $2
-         ORDER BY seq ASC`,
+        `SELECT b.*, i.innings_number
+         FROM balls b
+         JOIN innings i ON i.id = b.innings_id
+         WHERE b.match_id = $1 AND b.seq > $2
+         ORDER BY b.seq ASC`,
         [matchId, sinceSeq],
       );
       return result.rows.map(mapBall);

@@ -11,12 +11,17 @@ import { createLogger } from '../utils/logger.js';
 
 const silentLogger = createLogger('silent');
 
-function makeBall(matchId: string, seq: number): PersistedBall {
+function makeBall(
+  matchId: string,
+  seq: number,
+  overrides: Partial<PersistedBall> = {},
+): PersistedBall {
   return {
     id: randomUUID(),
     matchId,
     matchCycleId: 'cycle-1',
     inningsId: 'inn-1',
+    inningsNumber: 1,
     seq,
     overNumber: Math.floor((seq - 1) / 6),
     deliveryIndex: ((seq - 1) % 6) + 1,
@@ -27,12 +32,17 @@ function makeBall(matchId: string, seq: number): PersistedBall {
     batterRuns: seq % 4 === 0 ? 4 : 1,
     extraRuns: 0,
     extraType: 'none',
+    secondaryExtraType: 'none',
+    secondaryExtraRuns: 0,
     totalRuns: seq % 4 === 0 ? 4 : 1,
     isWicket: false,
     wicketType: null,
     dismissedPlayerId: null,
+    boundaryType: seq % 4 === 0 ? 'four' : 'none',
+    freeHitDelivery: false,
     isLegalDelivery: true,
     bowledAt: new Date().toISOString(),
+    ...overrides,
   };
 }
 
@@ -236,5 +246,41 @@ describe('Phase 3.2 Native WebSocket Server & Resilient Replay', () => {
 
     expect(errMsg.type).toBe('error');
     expect(errMsg.code).toBe('READ_ONLY_STREAM');
+  });
+
+  it('preserves second-innings number, secondary extras, boundaryType and freeHitDelivery on replay', async () => {
+    const inn2Ball = makeBall('demo', 121, {
+      inningsId: 'inn-2',
+      inningsNumber: 2,
+      extraType: 'no_ball',
+      extraRuns: 2,
+      secondaryExtraType: 'bye',
+      secondaryExtraRuns: 1,
+      batterRuns: 0,
+      totalRuns: 2,
+      boundaryType: 'none',
+      freeHitDelivery: true,
+      isLegalDelivery: false,
+    });
+    const { repo } = createInMemoryMatchRepo({ demo: [inn2Ball] });
+    const baseUrl = await startHub(repo);
+
+    const ws = new WebSocket(`${baseUrl}/ws?matchId=demo&since=120`);
+    const msgs = await waitForMessages(ws, 1, 3000);
+    ws.close();
+
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toEqual(
+      expect.objectContaining({
+        type: 'ball',
+        seq: 121,
+        inningsNumber: 2,
+        extraType: 'no_ball',
+        secondaryExtraType: 'bye',
+        secondaryExtraRuns: 1,
+        freeHitDelivery: true,
+        replayed: true,
+      }),
+    );
   });
 });

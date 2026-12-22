@@ -18,7 +18,7 @@ describe('Krikbuzz Live application shell', () => {
 
     render(<App />);
 
-    expect(screen.getByRole('heading', { name: /real-time cricket/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /krikbuzz live/i })).toBeInTheDocument();
     expect(screen.getByText(/checking backend health/i)).toBeInTheDocument();
   });
 
