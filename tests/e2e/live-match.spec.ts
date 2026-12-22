@@ -65,7 +65,7 @@ test('renders live match preview from scorecard snapshot and captures responsive
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await expect(page.getByText('48/2')).toBeVisible();
+  await expect(page.getByText('48/2', { exact: true })).toBeVisible();
   await expect(page.getByText('seq #30')).toBeVisible();
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, 'live-dark-1440.png'),

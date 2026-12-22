@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Radio, WifiOff } from 'lucide-react';
+import { Activity, HelpCircle, MessageSquare, Radio, Target, WifiOff, Zap } from 'lucide-react';
 import type { BallWsMessage, WsConnectionState } from '@krikbuzz/shared';
 import { useMatchStream } from '../hooks/useMatchStream';
 import { PredictionPanel } from './PredictionPanel';
@@ -98,6 +98,7 @@ function formatBallChip(b: { totalRuns: number; extraType: string; isWicket: boo
 export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const [snapshot, setSnapshot] = useState<ScorecardSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [lowDataMode, setLowDataMode] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -194,32 +195,89 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   >();
   for (const b of snapshot.recentBalls) mergedMap.set(b.seq, b);
   for (const b of stream.balls) mergedMap.set(b.seq, b);
-  const recent = [...mergedMap.values()].sort((a, b) => b.seq - a.seq).slice(0, 10);
+  const recent = [...mergedMap.values()]
+    .sort((a, b) => b.seq - a.seq)
+    .slice(0, lowDataMode ? 6 : 10);
+
+  const teamParts = snapshot.title.split(/\s+vs\.?\s+/i);
+  const homeCode = (teamParts[0]?.trim().slice(0, 3) || 'T1').toUpperCase();
+  const awayCode = (teamParts[1]?.trim().slice(0, 3) || 'T2').toUpperCase();
+  const latestIsWicket = Boolean(stream.latestBall?.isWicket);
+  const latestIsBoundary =
+    stream.latestBall?.boundaryType === 'four' || stream.latestBall?.boundaryType === 'six';
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 pb-20 sm:pb-0">
+      {/* Compact sticky mobile scoreboard strip */}
+      <div
+        aria-hidden="true"
+        className="sticky top-16 z-20 flex items-center justify-between gap-2 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface)]/95 px-3 py-2 text-xs shadow-sm backdrop-blur sm:hidden"
+      >
+        <span className="truncate font-bold text-[var(--kb-text)]">
+          {homeCode} {totalRuns}/{wickets} ({overs})
+        </span>
+        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}>
+          {badge.label}
+        </span>
+      </div>
+
       <section
+        id="section-live"
         aria-labelledby="live-match-heading"
-        className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-8"
+        className={`rounded-2xl border bg-[var(--kb-surface)] p-5 shadow-sm transition-colors sm:p-8 ${
+          !lowDataMode && latestIsWicket
+            ? 'border-[var(--kb-danger)]/50'
+            : !lowDataMode && latestIsBoundary
+              ? 'border-[var(--kb-accent)]/50'
+              : 'border-[var(--kb-border)]'
+        }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
-              Innings {inningsNumber} · Match Centre
-            </p>
-            <h1
-              id="live-match-heading"
-              className="mt-1 text-xl font-bold tracking-tight text-[var(--kb-text)] sm:text-2xl"
-            >
-              {snapshot.title}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
+                Innings {inningsNumber} · Match Centre
+              </p>
+              <span className="rounded-full bg-[var(--kb-surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">
+                Simulated Demo
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="inline-flex h-8 min-w-10 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-2 text-xs font-bold text-white">
+                {homeCode}
+              </span>
+              <h1
+                id="live-match-heading"
+                className="text-xl font-bold tracking-tight text-[var(--kb-text)] sm:text-2xl"
+              >
+                {snapshot.title}
+              </h1>
+              <span className="inline-flex h-8 min-w-10 items-center justify-center rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2 text-xs font-bold text-[var(--kb-text)]">
+                {awayCode}
+              </span>
+            </div>
           </div>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide uppercase ${badge.className}`}
-          >
-            <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-            {badge.label}
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLowDataMode((v) => !v)}
+              aria-pressed={lowDataMode}
+              className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
+                lowDataMode
+                  ? 'border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
+                  : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]'
+              }`}
+            >
+              <Zap className="h-3 w-3" aria-hidden="true" />
+              {lowDataMode ? 'Low-data on' : 'Low-data'}
+            </button>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tracking-wide uppercase ${badge.className}`}
+            >
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              {badge.label}
+            </span>
+          </div>
         </div>
 
         <div className="mt-6 flex flex-wrap items-baseline gap-x-6 gap-y-2">
@@ -230,10 +288,22 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
             Overs <span className="text-[var(--kb-text)]">{overs}</span>
           </p>
           <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
-            RR <span className="text-[var(--kb-text)]">{runRate.toFixed(2)}</span>
+            CRR <span className="text-[var(--kb-text)]">{runRate.toFixed(2)}</span>
           </p>
+          {typeof snapshot.remainingLegalBalls === 'number' && (
+            <p className="text-sm font-medium text-[var(--kb-text-muted)] sm:text-base">
+              Balls left{' '}
+              <span className="text-[var(--kb-text)]">{snapshot.remainingLegalBalls}</span>
+            </p>
+          )}
           <p className="font-mono text-xs text-[var(--kb-text-muted)]">seq #{currentSeq}</p>
         </div>
+
+        {stream.latestBall?.freeHitDelivery && (
+          <p className="mt-3 inline-flex rounded-full bg-[var(--kb-warning-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-warning)] uppercase">
+            Free Hit Delivery
+          </p>
+        )}
 
         <div className="mt-6">
           <p className="mb-2 text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
@@ -261,7 +331,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div id="section-predict" className="grid scroll-mt-24 grid-cols-1 gap-6 lg:grid-cols-2">
         <PredictionPanel
           matchId={matchId}
           reconnectCount={stream.reconnectCount}
@@ -277,7 +347,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
 
       <InningsSummaryCard matchId={matchId} reconnectCount={stream.reconnectCount} />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div id="section-ask" className="grid scroll-mt-24 grid-cols-1 gap-6 lg:grid-cols-2">
         <AiCommentaryFeed
           matchId={matchId}
           reconnectCount={stream.reconnectCount}
@@ -286,12 +356,49 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         <AskTheMatchPanel matchId={matchId} />
       </div>
 
-      <FanChatPanel
-        matchId={matchId}
-        connectionStatus={stream.status}
-        reconnectCount={stream.reconnectCount}
-        lastChatMessage={stream.lastChatMessage}
-      />
+      <div id="section-chat" className="scroll-mt-24">
+        <FanChatPanel
+          matchId={matchId}
+          connectionStatus={stream.status}
+          reconnectCount={stream.reconnectCount}
+          lastChatMessage={stream.lastChatMessage}
+        />
+      </div>
+
+      {/* Mobile-only bottom quick-navigation bar (only working destinations) */}
+      <nav
+        aria-label="Match centre sections"
+        className="fixed right-0 bottom-0 left-0 z-30 grid grid-cols-4 border-t border-[var(--kb-border)] bg-[var(--kb-surface)]/95 backdrop-blur sm:hidden"
+      >
+        <a
+          href="#section-live"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+        >
+          <Activity className="h-4 w-4" aria-hidden="true" />
+          Live
+        </a>
+        <a
+          href="#section-predict"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+        >
+          <Target className="h-4 w-4" aria-hidden="true" />
+          Predict
+        </a>
+        <a
+          href="#section-ask"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+        >
+          <HelpCircle className="h-4 w-4" aria-hidden="true" />
+          Ask
+        </a>
+        <a
+          href="#section-chat"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+        >
+          <MessageSquare className="h-4 w-4" aria-hidden="true" />
+          Chat
+        </a>
+      </nav>
     </div>
   );
 }
