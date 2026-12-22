@@ -6,9 +6,9 @@ import WebSocket from 'ws';
  *   $env:WS_URL="wss://<domain>/ws?matchId=demo&since=100"
  *   node scripts/benchmark-ws-remote.mjs
  *
- * Clock-sync note: Inter-delivery arrival intervals are measured using this single
- * harness's monotonic performance.now() clock. One-way server->client latency is NOT
- * computed by subtracting unrelated remote clocks (to avoid clock-skew distortion).
+ * Separates historical replay (replayed: true) from live (replayed: false),
+ * enforces identical contiguous live sequence ranges across ALL clients,
+ * detects internal gaps even when message counts match, and exits non-zero on failure.
  */
 const WS_URL = process.env.WS_URL;
 const CLIENTS = Number(process.env.WS_CLIENTS ?? 50);
@@ -20,10 +20,12 @@ if (!WS_URL) {
   process.exit(1);
 }
 
-const receivedByClient = Array.from({ length: CLIENTS }, () => []);
+const replayedByClient = Array.from({ length: CLIENTS }, () => []);
+const liveByClient = Array.from({ length: CLIENTS }, () => []);
 const firstSeenAt = new Map();
 let duplicates = 0;
 let outOfOrder = 0;
+let internalGaps = 0;
 
 const sockets = await Promise.all(
   Array.from(
@@ -34,12 +36,19 @@ const sockets = await Promise.all(
         ws.on('message', (raw) => {
           const msg = JSON.parse(raw.toString());
           if (msg.type !== 'ball') return;
-          const arr = receivedByClient[idx];
-          const prev = arr[arr.length - 1] ?? 0;
-          if (msg.seq === prev) duplicates++;
-          else if (msg.seq < prev) outOfOrder++;
-          arr.push(msg.seq);
-          if (!firstSeenAt.has(msg.seq)) firstSeenAt.set(msg.seq, performance.now());
+
+          const target = msg.replayed ? replayedByClient[idx] : liveByClient[idx];
+          const prev = target[target.length - 1];
+          if (prev !== undefined) {
+            if (msg.seq === prev) duplicates++;
+            else if (msg.seq < prev) outOfOrder++;
+            else if (msg.seq !== prev + 1) internalGaps++;
+          }
+          target.push(msg.seq);
+
+          if (!msg.replayed && !firstSeenAt.has(msg.seq)) {
+            firstSeenAt.set(msg.seq, performance.now());
+          }
         });
         ws.once('open', () => resolve(ws));
         ws.once('error', reject);
@@ -49,12 +58,22 @@ const sockets = await Promise.all(
 
 const startedAt = performance.now();
 while (performance.now() - startedAt < TIMEOUT_MS) {
-  const minCount = Math.min(...receivedByClient.map((a) => a.length));
-  if (minCount >= DELIVERIES) break;
+  const minLive = Math.min(...liveByClient.map((a) => a.length));
+  if (minLive >= DELIVERIES) break;
   await new Promise((r) => setTimeout(r, 250));
 }
 
 for (const ws of sockets) ws.close();
+
+// Verify identical expected contiguous live sequence range across ALL clients.
+const baseline = liveByClient[0].slice(0, DELIVERIES);
+const expectedKey = baseline.join(',');
+let rangeMismatches = 0;
+for (const arr of liveByClient) {
+  if (arr.slice(0, DELIVERIES).join(',') !== expectedKey) {
+    rangeMismatches++;
+  }
+}
 
 const arrivalTimes = [...firstSeenAt.entries()].sort((a, b) => a[0] - b[0]).map(([, ts]) => ts);
 const intervals = [];
@@ -63,20 +82,32 @@ const sorted = [...intervals].sort((a, b) => a - b);
 const pct = (p) => sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? 0;
 
 const expected = CLIENTS * DELIVERIES;
-const actual = receivedByClient.reduce((sum, a) => sum + Math.min(a.length, DELIVERIES), 0);
+const actual = liveByClient.reduce((sum, a) => sum + Math.min(a.length, DELIVERIES), 0);
+const passed =
+  actual === expected &&
+  duplicates === 0 &&
+  outOfOrder === 0 &&
+  internalGaps === 0 &&
+  rangeMismatches === 0;
 
 console.log(
   JSON.stringify(
     {
       scope: 'remote-deployed-wss-benchmark',
+      passed,
       url: WS_URL,
       clients: CLIENTS,
       deliveriesTarget: DELIVERIES,
-      expectedMessages: expected,
-      actualMessages: actual,
-      missingMessages: expected - actual,
+      expectedLiveMessages: expected,
+      actualLiveMessages: actual,
+      missingLiveMessages: expected - actual,
+      replayedMessagesTotal: replayedByClient.reduce((sum, a) => sum + a.length, 0),
       duplicateMessages: duplicates,
       outOfOrderMessages: outOfOrder,
+      internalGaps,
+      rangeMismatches,
+      firstLiveSeq: baseline[0] ?? null,
+      lastLiveSeq: baseline[baseline.length - 1] ?? null,
       intervalCount: intervals.length,
       p50IntervalMs: Number(pct(50).toFixed(1)),
       p95IntervalMs: Number(pct(95).toFixed(1)),
@@ -90,3 +121,7 @@ console.log(
     2,
   ),
 );
+
+if (!passed) {
+  process.exit(1);
+}

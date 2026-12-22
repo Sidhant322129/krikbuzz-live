@@ -48,19 +48,27 @@ function makeMsg(seq: number, replayed = false) {
   };
 }
 
-describe('useMatchStream gap recovery & deduplication', () => {
-  it('recovers forward gap (101, 102, 105 -> fetch 103, 104) and suppresses duplicates', async () => {
+describe('useMatchStream strictly contiguous gap recovery', () => {
+  it('stops cursor at 103 when REST initially returns only 103, then drains 104 and 105 on retry', async () => {
     MockWebSocket.instances = [];
     vi.stubGlobal('WebSocket', MockWebSocket);
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          balls: [makeMsg(103, true), makeMsg(104, true)],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    );
+    let callCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        // Incomplete backfill: returns ONLY 103 (104 is still missing!)
+        return new Response(JSON.stringify({ balls: [makeMsg(103, true)] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      // Retry backfill: returns 104
+      return new Response(JSON.stringify({ balls: [makeMsg(104, true)] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
 
     const { result } = renderHook(() => useMatchStream('demo', 100));
     const ws = MockWebSocket.instances[0]!;
@@ -72,17 +80,24 @@ describe('useMatchStream gap recovery & deduplication', () => {
       ws.emit('message', { data: JSON.stringify(makeMsg(101)) }); // duplicate ignored
       ws.emit('message', { data: JSON.stringify(makeMsg(99)) }); // out-of-order ignored
       ws.emit('message', { data: JSON.stringify(makeMsg(102)) });
-      ws.emit('message', { data: JSON.stringify(makeMsg(105)) }); // gap! triggers REST backfill
+      ws.emit('message', { data: JSON.stringify(makeMsg(105)) }); // gap! buffers 105
     });
 
+    // After first incomplete backfill: cursor MUST stop at 103 (NOT jump to 105!)
     await waitFor(() => {
-      expect(result.current.lastSeq).toBe(105);
+      expect(result.current.lastSeq).toBe(103);
     });
+    expect(result.current.status).toBe('CATCHING_UP');
 
-    expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/matches/demo/balls?since=102',
-      expect.objectContaining({ cache: 'no-store' }),
+    // After retry returns 104: cursor drains 104 AND buffered 105 -> LIVE at 105
+    await waitFor(
+      () => {
+        expect(result.current.lastSeq).toBe(105);
+      },
+      { timeout: 2000 },
     );
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(result.current.balls.map((b) => b.seq)).toEqual([105, 104, 103, 102, 101]);
     expect(result.current.status).toBe('LIVE');
 

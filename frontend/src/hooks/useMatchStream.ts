@@ -10,17 +10,55 @@ export interface MatchStreamSnapshot {
 }
 
 const MAX_RECENT_BALLS = 24;
+const GAP_RETRY_DELAY_MS = 300;
 
 function buildWsUrl(matchId: string, since: number): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
 }
 
+function normalizeRestBall(
+  raw: unknown,
+  matchId: string,
+  fallback: BallWsMessage | null,
+): BallWsMessage | null {
+  const item = raw as Record<string, unknown>;
+  const candidate = {
+    type: 'ball',
+    matchId: item.matchId ?? matchId,
+    seq: item.seq,
+    cycleId: item.matchCycleId ?? fallback?.cycleId ?? 'cycle-unknown',
+    inningsNumber: item.inningsNumber ?? fallback?.inningsNumber ?? 1,
+    overNumber: item.overNumber ?? 0,
+    deliveryIndex: item.deliveryIndex ?? 1,
+    legalBallCount: item.legalBallCount ?? 0,
+    strikerId: item.strikerId ?? '',
+    nonStrikerId: item.nonStrikerId ?? '',
+    bowlerId: item.bowlerId ?? '',
+    batterRuns: item.batterRuns ?? 0,
+    extraRuns: item.extraRuns ?? 0,
+    extraType: item.extraType ?? 'none',
+    secondaryExtraType: item.secondaryExtraType ?? 'none',
+    secondaryExtraRuns: item.secondaryExtraRuns ?? 0,
+    totalRuns: item.totalRuns ?? 0,
+    isLegalDelivery: Boolean(item.isLegalDelivery),
+    isWicket: Boolean(item.isWicket),
+    wicketType: item.wicketType ?? null,
+    dismissedPlayerId: item.dismissedPlayerId ?? null,
+    boundaryType: item.boundaryType ?? 'none',
+    freeHitDelivery: Boolean(item.freeHitDelivery),
+    bowledAt: item.bowledAt ?? new Date().toISOString(),
+    replayed: true,
+  };
+  const parsed = ballWsMessageSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
 /**
- * Resilient match WebSocket hook.
- * - Waits until initialSince is non-null (prevents unnecessary initial since=0 connection).
- * - Tracks contiguous sequence cursor; detects forward gaps and recovers via REST replay.
- * - Guards against stale socket callbacks and guarantees at most one active socket + timer.
+ * Resilient match WebSocket hook with strictly contiguous sequence recovery.
+ * - Never advances lastSeq past a missing sequence number.
+ * - Buffers live deliveries arriving during gap recovery.
+ * - Retries incomplete or failed backfills until contiguous order is restored.
  */
 export function useMatchStream(matchId: string, initialSince: number | null): MatchStreamSnapshot {
   const [status, setStatus] = useState<WsConnectionState>('CONNECTING');
@@ -32,6 +70,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   const attemptRef = useRef<number>(0);
   const socketGenRef = useRef<number>(0);
   const gapRecoveryInFlightRef = useRef<boolean>(false);
+  const pendingBufferRef = useRef<Map<number, BallWsMessage>>(new Map());
 
   useEffect(() => {
     if (initialSince === null) {
@@ -42,8 +81,11 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     let cancelled = false;
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let gapRetryTimer: number | null = null;
 
     lastSeqRef.current = initialSince;
+    pendingBufferRef.current.clear();
+    gapRecoveryInFlightRef.current = false;
     setLastSeq(initialSince);
     setBalls([]);
     setError(null);
@@ -53,6 +95,13 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
         reconnectTimer = null;
+      }
+    };
+
+    const clearGapRetryTimer = () => {
+      if (gapRetryTimer !== null) {
+        window.clearTimeout(gapRetryTimer);
+        gapRetryTimer = null;
       }
     };
 
@@ -66,10 +115,38 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
       });
     };
 
-    const recoverGap = async (pendingBall: BallWsMessage) => {
+    /**
+     * Drains strictly contiguous balls (lastSeq + 1, lastSeq + 2, ...) from pendingBufferRef.
+     * Stops immediately at the first missing sequence number.
+     */
+    const drainContiguousBuffer = (): BallWsMessage[] => {
+      const drained: BallWsMessage[] = [];
+      while (pendingBufferRef.current.has(lastSeqRef.current + 1)) {
+        const nextSeq = lastSeqRef.current + 1;
+        const ball = pendingBufferRef.current.get(nextSeq)!;
+        pendingBufferRef.current.delete(nextSeq);
+        lastSeqRef.current = nextSeq;
+        drained.push(ball);
+      }
+      // Drop any stale buffered frames <= current cursor.
+      for (const seq of pendingBufferRef.current.keys()) {
+        if (seq <= lastSeqRef.current) {
+          pendingBufferRef.current.delete(seq);
+        }
+      }
+      return drained;
+    };
+
+    const recoverGap = async () => {
       if (gapRecoveryInFlightRef.current || cancelled) return;
+      if (pendingBufferRef.current.size === 0) return;
+
       gapRecoveryInFlightRef.current = true;
+      clearGapRetryTimer();
       setStatus('CATCHING_UP');
+
+      const fallback = pendingBufferRef.current.values().next().value ?? null;
+      let shouldRetry = false;
 
       try {
         const res = await fetch(
@@ -80,60 +157,38 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
         const data = (await res.json()) as { balls?: unknown[] };
         if (cancelled) return;
 
-        const recovered: BallWsMessage[] = [];
         for (const raw of data.balls ?? []) {
-          const item = raw as Record<string, unknown>;
-          const candidate = {
-            type: 'ball',
-            matchId: item.matchId ?? matchId,
-            seq: item.seq,
-            cycleId: item.matchCycleId ?? pendingBall.cycleId,
-            inningsNumber: item.inningsNumber ?? pendingBall.inningsNumber,
-            overNumber: item.overNumber ?? 0,
-            deliveryIndex: item.deliveryIndex ?? 1,
-            legalBallCount: item.legalBallCount ?? 0,
-            strikerId: item.strikerId ?? '',
-            nonStrikerId: item.nonStrikerId ?? '',
-            bowlerId: item.bowlerId ?? '',
-            batterRuns: item.batterRuns ?? 0,
-            extraRuns: item.extraRuns ?? 0,
-            extraType: item.extraType ?? 'none',
-            secondaryExtraType: item.secondaryExtraType ?? 'none',
-            secondaryExtraRuns: item.secondaryExtraRuns ?? 0,
-            totalRuns: item.totalRuns ?? 0,
-            isLegalDelivery: Boolean(item.isLegalDelivery),
-            isWicket: Boolean(item.isWicket),
-            wicketType: item.wicketType ?? null,
-            dismissedPlayerId: item.dismissedPlayerId ?? null,
-            boundaryType: item.boundaryType ?? 'none',
-            freeHitDelivery: Boolean(item.freeHitDelivery),
-            bowledAt: item.bowledAt ?? new Date().toISOString(),
-            replayed: true,
-          };
-          const parsed = ballWsMessageSchema.safeParse(candidate);
-          if (parsed.success && parsed.data.seq > lastSeqRef.current) {
-            recovered.push(parsed.data);
+          const normalized = normalizeRestBall(raw, matchId, fallback);
+          if (normalized && normalized.seq > lastSeqRef.current) {
+            pendingBufferRef.current.set(normalized.seq, normalized);
           }
         }
 
-        const combined = [...recovered, pendingBall].sort((a, b) => a.seq - b.seq);
-        const applied: BallWsMessage[] = [];
-        for (const b of combined) {
-          if (b.seq <= lastSeqRef.current) continue;
-          lastSeqRef.current = b.seq;
-          applied.push(b);
-        }
-        if (applied.length > 0) {
+        const drained = drainContiguousBuffer();
+        if (drained.length > 0) {
           setLastSeq(lastSeqRef.current);
-          mergeSortedBalls(applied);
+          mergeSortedBalls(drained);
         }
-        setStatus('LIVE');
+
+        if (pendingBufferRef.current.size > 0) {
+          // Still missing at least one intermediate sequence; NEVER skip ahead.
+          setStatus('CATCHING_UP');
+          shouldRetry = true;
+        } else {
+          setStatus('LIVE');
+        }
       } catch {
         if (!cancelled) {
-          setStatus('RECONNECTING');
+          setStatus('CATCHING_UP');
+          shouldRetry = true;
         }
       } finally {
         gapRecoveryInFlightRef.current = false;
+        if (shouldRetry && !cancelled) {
+          gapRetryTimer = window.setTimeout(() => {
+            void recoverGap();
+          }, GAP_RETRY_DELAY_MS);
+        }
       }
     };
 
@@ -174,7 +229,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
         if (!isActive()) return;
         attemptRef.current = 0;
         setError(null);
-        setStatus('LIVE');
+        setStatus(pendingBufferRef.current.size > 0 ? 'CATCHING_UP' : 'LIVE');
       });
 
       socket.addEventListener('message', (event) => {
@@ -185,18 +240,29 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
           if (!parsed.success) return;
           const ball = parsed.data;
           if (ball.matchId !== matchId) return;
-          if (ball.seq <= lastSeqRef.current) return; // Ignore duplicates/out-of-order
+          if (ball.seq <= lastSeqRef.current) return;
 
-          // Detect forward sequence gap and backfill before advancing cursor
-          if (lastSeqRef.current > 0 && ball.seq > lastSeqRef.current + 1) {
-            void recoverGap(ball);
+          if (
+            gapRecoveryInFlightRef.current ||
+            (lastSeqRef.current > 0 && ball.seq > lastSeqRef.current + 1)
+          ) {
+            // Buffer and recover missing contiguous sequence before advancing cursor.
+            pendingBufferRef.current.set(ball.seq, ball);
+            void recoverGap();
             return;
           }
 
           lastSeqRef.current = ball.seq;
-          setLastSeq(ball.seq);
-          setStatus(ball.replayed ? 'CATCHING_UP' : 'LIVE');
-          mergeSortedBalls([ball]);
+          const extraDrained = drainContiguousBuffer();
+          setLastSeq(lastSeqRef.current);
+          setStatus(
+            pendingBufferRef.current.size > 0
+              ? 'CATCHING_UP'
+              : ball.replayed
+                ? 'CATCHING_UP'
+                : 'LIVE',
+          );
+          mergeSortedBalls([ball, ...extraDrained]);
         } catch {
           // Ignore malformed non-JSON frames.
         }
@@ -222,6 +288,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     const handleOffline = () => {
       if (!cancelled) {
         clearReconnectTimer();
+        clearGapRetryTimer();
         setStatus('OFFLINE');
       }
     };
@@ -234,6 +301,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
       cancelled = true;
       socketGenRef.current += 1;
       clearReconnectTimer();
+      clearGapRetryTimer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       if (ws) {
