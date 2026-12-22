@@ -1,6 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Activity, HelpCircle, MessageSquare, Radio, Target, WifiOff, Zap } from 'lucide-react';
-import type { BallWsMessage, WsConnectionState } from '@krikbuzz/shared';
+import {
+  Activity,
+  ClipboardList,
+  HelpCircle,
+  MessageSquare,
+  Radio,
+  Target,
+  WifiOff,
+  Zap,
+} from 'lucide-react';
+import type {
+  BallWsMessage,
+  ScorecardInnings,
+  ScorecardMatchResult,
+  ScorecardTeamInfo,
+  WsConnectionState,
+} from '@krikbuzz/shared';
 import { useMatchStream } from '../hooks/useMatchStream';
 import { PredictionPanel } from './PredictionPanel';
 import { LeaderboardCard } from './LeaderboardCard';
@@ -8,6 +23,7 @@ import { FanChatPanel } from './FanChatPanel';
 import { AiCommentaryFeed } from './AiCommentaryFeed';
 import { AskTheMatchPanel } from './AskTheMatchPanel';
 import { InningsSummaryCard } from './InningsSummaryCard';
+import { ScorecardPanel } from './ScorecardPanel';
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -20,6 +36,12 @@ interface ScorecardSnapshot {
   overs: string;
   runRate: number;
   remainingLegalBalls?: number;
+  targetRuns?: number | null;
+  requiredRunRate?: number | null;
+  homeTeam?: ScorecardTeamInfo | null;
+  awayTeam?: ScorecardTeamInfo | null;
+  result?: ScorecardMatchResult | null;
+  innings?: ScorecardInnings[];
   lastSeq: number;
   recentBalls: Array<{
     seq: number;
@@ -131,11 +153,15 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   // Only open WebSocket AFTER initial scorecard snapshot loads (prevents unnecessary since=0).
   const stream = useMatchStream(matchId, snapshot ? snapshot.lastSeq : null);
 
-  // If replay advances lastSeq without carrying a score snapshot, reconcile from authoritative REST scorecard.
+  // Keep full scorecard fresh on wicket, end of over, or when a ball message lacks score data.
   useEffect(() => {
     if (!snapshot) return;
     if (stream.lastSeq <= snapshot.lastSeq) return;
-    if (stream.latestBall?.score) return;
+    const shouldRefresh =
+      !stream.latestBall?.score ||
+      Boolean(stream.latestBall?.isWicket) ||
+      stream.latestBall?.legalBallCount === 6;
+    if (!shouldRefresh) return;
 
     const controller = new AbortController();
     fetch(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {
@@ -155,7 +181,14 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         // Keep existing state on transient reconciliation error.
       });
     return () => controller.abort();
-  }, [matchId, snapshot, stream.lastSeq, stream.latestBall?.score]);
+  }, [
+    matchId,
+    snapshot,
+    stream.lastSeq,
+    stream.latestBall?.score,
+    stream.latestBall?.isWicket,
+    stream.latestBall?.legalBallCount,
+  ]);
 
   if (loadError) {
     return (
@@ -347,6 +380,16 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
 
       <InningsSummaryCard matchId={matchId} reconnectCount={stream.reconnectCount} />
 
+      <ScorecardPanel
+        innings={snapshot.innings ?? []}
+        homeTeam={snapshot.homeTeam}
+        awayTeam={snapshot.awayTeam}
+        targetRuns={snapshot.targetRuns}
+        requiredRunRate={snapshot.requiredRunRate}
+        result={snapshot.result}
+        currentInningsNumber={inningsNumber}
+      />
+
       <div id="section-ask" className="grid scroll-mt-24 grid-cols-1 gap-6 lg:grid-cols-2">
         <AiCommentaryFeed
           matchId={matchId}
@@ -368,32 +411,39 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       {/* Mobile-only bottom quick-navigation bar (only working destinations) */}
       <nav
         aria-label="Match centre sections"
-        className="fixed right-0 bottom-0 left-0 z-30 grid grid-cols-4 border-t border-[var(--kb-border)] bg-[var(--kb-surface)]/95 backdrop-blur sm:hidden"
+        className="fixed right-0 bottom-0 left-0 z-30 grid grid-cols-5 border-t border-[var(--kb-border)] bg-[var(--kb-surface)]/95 backdrop-blur sm:hidden"
       >
         <a
           href="#section-live"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
         >
           <Activity className="h-4 w-4" aria-hidden="true" />
           Live
         </a>
         <a
+          href="#section-scorecard"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+        >
+          <ClipboardList className="h-4 w-4" aria-hidden="true" />
+          Card
+        </a>
+        <a
           href="#section-predict"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
         >
           <Target className="h-4 w-4" aria-hidden="true" />
           Predict
         </a>
         <a
           href="#section-ask"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
         >
           <HelpCircle className="h-4 w-4" aria-hidden="true" />
           Ask
         </a>
         <a
           href="#section-chat"
-          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
+          className="flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[var(--kb-text)] hover:text-[var(--kb-accent)]"
         >
           <MessageSquare className="h-4 w-4" aria-hidden="true" />
           Chat

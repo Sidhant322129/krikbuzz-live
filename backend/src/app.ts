@@ -10,6 +10,10 @@ import { createAuthController } from './controllers/auth.controller.js';
 import { createAuthService } from './services/auth.service.js';
 import { createUserRepository, type UserRepository } from './repositories/user.repository.js';
 import { createMatchRepository, type MatchRepository } from './repositories/match.repository.js';
+import {
+  createScorecardRepository,
+  type ScorecardRepository,
+} from './repositories/scorecard.repository.js';
 import { createChatRepository, type ChatRepository } from './repositories/chat.repository.js';
 import {
   createCommentaryRepository,
@@ -45,6 +49,7 @@ export interface CreateAppOptions {
   dbPool?: PgPool | null;
   userRepository?: UserRepository | null;
   matchRepository?: MatchRepository | null;
+  scorecardRepository?: ScorecardRepository | null;
   predictionRepository?: PredictionRepository | null;
   chatRepository?: ChatRepository | null;
   commentaryRepository?: CommentaryRepository | null;
@@ -152,6 +157,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
         ? createMatchRepository(options.dbPool)
         : null;
 
+  const scorecardRepository =
+    options.scorecardRepository !== undefined
+      ? options.scorecardRepository
+      : options.dbPool
+        ? createScorecardRepository(options.dbPool)
+        : null;
+
   const predictionRepository =
     options.predictionRepository !== undefined
       ? options.predictionRepository
@@ -212,6 +224,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
         askService,
         summaryService,
       },
+      scorecardRepository,
     ),
   );
 

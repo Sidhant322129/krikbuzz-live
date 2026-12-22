@@ -11,6 +11,7 @@ import type { SlidingWindowRateLimiter } from '../middleware/chat-rate-limit.js'
 import type { ChatRepository } from '../repositories/chat.repository.js';
 import type { CommentaryRepository } from '../repositories/commentary.repository.js';
 import type { MatchRepository } from '../repositories/match.repository.js';
+import type { ScorecardRepository } from '../repositories/scorecard.repository.js';
 import {
   PredictionDomainError,
   type PredictionRepository,
@@ -48,6 +49,7 @@ export function createMatchRouter(
   predictionRepository?: PredictionRepository | null,
   chatDeps?: ChatRouteDeps | null,
   intelligenceDeps?: IntelligenceRouteDeps | null,
+  scorecardRepository?: ScorecardRepository | null,
 ): Router {
   const router = Router();
 
@@ -88,6 +90,13 @@ export function createMatchRouter(
         Math.max(0, match.lastSeq - 12),
         12,
       );
+
+      if (scorecardRepository) {
+        const fullScorecard = await scorecardRepository.getFullScorecard(match, recentBalls);
+        res.status(200).json(fullScorecard);
+        return;
+      }
+
       const maxLegalBalls = match.oversPerInnings * 6;
       const remainingLegalBalls = Math.max(0, maxLegalBalls - match.legalBalls);
 

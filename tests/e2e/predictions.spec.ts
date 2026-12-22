@@ -45,7 +45,11 @@ test('guest leaderboard view, authenticated prediction UI, themes, and responsiv
   await page.getByRole('button', { name: /create account/i }).click();
 
   await expect(page).toHaveURL('/');
-  await expect(page.getByRole('heading', { name: /Innings \d+ · Over \d+/i })).toBeVisible();
+  await expect(
+    page.getByRole('heading', {
+      name: /Innings \d+ · Over \d+|Innings Complete — Awaiting Next Over/i,
+    }),
+  ).toBeVisible();
 
   // Dark theme screenshot at 1440px
   await page.screenshot({
