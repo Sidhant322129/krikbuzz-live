@@ -1,0 +1,41 @@
+{
+  "name": "krikbuzz-live",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mobile-first, AI-powered real-time cricket match centre",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm run build -w @krikbuzz/shared && concurrently -n backend,frontend -c green,cyan \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "npm run dev -w @krikbuzz/backend",
+    "dev:frontend": "npm run dev -w @krikbuzz/frontend",
+    "build": "npm run build -w @krikbuzz/shared && npm run build -w @krikbuzz/backend && npm run build -w @krikbuzz/frontend",
+    "start": "npm run start -w @krikbuzz/backend",
+    "typecheck": "npm run build -w @krikbuzz/shared && npm run typecheck -w @krikbuzz/shared && npm run typecheck -w @krikbuzz/backend && npm run typecheck -w @krikbuzz/frontend",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run build -w @krikbuzz/shared && npm run test -w @krikbuzz/shared && npm run test -w @krikbuzz/backend && npm run test -w @krikbuzz/frontend"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@playwright/test": "^1.66.1",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.22.0",
+    "eslint-config-prettier": "^10.1.1",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1"
+  }
+}

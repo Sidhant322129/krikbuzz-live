@@ -5,9 +5,31 @@ Real-time cricket match centre with AI-powered commentary, live predictions, fan
 
 ## Project Status
 
-- **Current phase:** Phase 1.1 — Foundation Preparation (documentation, governance, environment audit)
+- **Current phase:** Phase 1.2 — Monorepo, Tooling & Application Foundation (verified; awaiting commit approval)
 - **Target submission:** 27 December 2026 (internal: 6:00 PM IST; final: 11:59 PM IST)
 - **Operational target:** Through 31 January 2027
+
+## Quickstart (Phase 1.2 Foundation)
+
+```powershell
+npm ci
+npm run typecheck
+npm run lint
+npm run test
+npm run build
+npm run dev
+```
+
+In development:
+- Backend API: `http://localhost:3001/api/health` → `{ "status": "ok" }`
+- Frontend UI: `http://localhost:5173` (proxies `/api` and `/ws` to `http://localhost:3001`)
+
+In production (single public origin):
+```powershell
+npm run build
+$env:NODE_ENV="production"
+npm run start
+```
 
 ## Planned Architecture
 

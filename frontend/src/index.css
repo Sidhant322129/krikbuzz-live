@@ -1,0 +1,53 @@
+@import 'tailwindcss';
+
+:root {
+  --kb-bg: #f3f7fb;
+  --kb-surface: #ffffff;
+  --kb-surface-muted: #eaf1f8;
+  --kb-border: #d4e0ec;
+  --kb-text: #0b192c;
+  --kb-text-muted: #4b6178;
+  --kb-accent: #059669;
+  --kb-accent-hover: #047857;
+  --kb-accent-soft: #d1fae5;
+  --kb-danger: #be123c;
+  --kb-danger-soft: #ffe4e6;
+  --kb-warning: #b45309;
+  --kb-warning-soft: #fef3c7;
+}
+
+.dark {
+  --kb-bg: #07111f;
+  --kb-surface: #0d1c30;
+  --kb-surface-muted: #132742;
+  --kb-border: #1e3554;
+  --kb-text: #f1f6fb;
+  --kb-text-muted: #9ab0c9;
+  --kb-accent: #10b981;
+  --kb-accent-hover: #34d399;
+  --kb-accent-soft: rgba(16, 185, 129, 0.16);
+  --kb-danger: #fb7185;
+  --kb-danger-soft: rgba(251, 113, 133, 0.16);
+  --kb-warning: #fbbf24;
+  --kb-warning-soft: rgba(251, 191, 36, 0.16);
+}
+
+html,
+body {
+  background-color: var(--kb-bg);
+  color: var(--kb-text);
+  font-family:
+    'Inter',
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--kb-accent);
+  outline-offset: 2px;
+}
