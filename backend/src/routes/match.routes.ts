@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import {
+  askRequestSchema,
   createPredictionRequestSchema,
   postChatRequestSchema,
   type ChatWsMessage,
@@ -8,15 +9,19 @@ import {
 import { authorize } from '../middleware/authorize.js';
 import type { SlidingWindowRateLimiter } from '../middleware/chat-rate-limit.js';
 import type { ChatRepository } from '../repositories/chat.repository.js';
+import type { CommentaryRepository } from '../repositories/commentary.repository.js';
 import type { MatchRepository } from '../repositories/match.repository.js';
 import {
   PredictionDomainError,
   type PredictionRepository,
 } from '../repositories/prediction.repository.js';
+import type { AskService } from '../services/ai/ask.service.js';
 import type { ModerationService } from '../services/ai/moderation.service.js';
 
 const sinceQuerySchema = z.coerce.number().int().min(0).default(0);
 const chatLimitSchema = z.coerce.number().int().min(1).max(100).default(30);
+const commentaryLimitSchema = z.coerce.number().int().min(1).max(50).default(20);
+const beforeSeqSchema = z.coerce.number().int().positive();
 
 export interface SimulateHandler {
   (matchId: string): Promise<unknown>;
@@ -29,12 +34,18 @@ export interface ChatRouteDeps {
   onChatBroadcast?: (message: ChatWsMessage) => void;
 }
 
+export interface IntelligenceRouteDeps {
+  commentaryRepository: CommentaryRepository | null;
+  askService: AskService | null;
+}
+
 export function createMatchRouter(
   matchRepository: MatchRepository | null,
   authenticate: RequestHandler,
   onSimulate?: SimulateHandler,
   predictionRepository?: PredictionRepository | null,
   chatDeps?: ChatRouteDeps | null,
+  intelligenceDeps?: IntelligenceRouteDeps | null,
 ): Router {
   const router = Router();
 
@@ -393,6 +404,103 @@ export function createMatchRouter(
         moderationSource: modResult.source,
       });
     } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/commentary', async (req, res, next) => {
+    const commentaryRepository = intelligenceDeps?.commentaryRepository ?? null;
+    if (!commentaryRepository || !matchRepository) {
+      res.status(503).json({
+        error: 'Commentary service is temporarily unavailable',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      res.status(400).json({ error: 'Invalid match ID', requestId: req.requestId });
+      return;
+    }
+
+    const parsedLimit = commentaryLimitSchema.safeParse(req.query.limit ?? 20);
+    if (!parsedLimit.success) {
+      res.status(400).json({
+        error: 'Query parameter "limit" must be an integer between 1 and 50',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    let beforeSeq: number | undefined;
+    if (req.query.beforeSeq !== undefined && req.query.beforeSeq !== '') {
+      const parsedBefore = beforeSeqSchema.safeParse(req.query.beforeSeq);
+      if (!parsedBefore.success) {
+        res.status(400).json({
+          error: 'Query parameter "beforeSeq" must be a positive integer',
+          requestId: req.requestId,
+        });
+        return;
+      }
+      beforeSeq = parsedBefore.data;
+    }
+
+    try {
+      const match = await matchRepository.getMatchById(matchId);
+      if (!match) {
+        res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
+        return;
+      }
+
+      const payload = await commentaryRepository.listCommentary({
+        matchId,
+        limit: parsedLimit.data,
+        beforeSeq,
+      });
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/ask', async (req, res, next) => {
+    const askService = intelligenceDeps?.askService ?? null;
+    if (!askService) {
+      res.status(503).json({
+        error: 'Ask the Match service is temporarily unavailable',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      res.status(400).json({ error: 'Invalid match ID', requestId: req.requestId });
+      return;
+    }
+
+    const parsed = askRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Invalid question payload',
+        details: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    try {
+      const response = await askService.answerQuestion(matchId, parsed.data.question);
+      res.status(200).json(response);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('MATCH_NOT_FOUND:')) {
+        res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
+        return;
+      }
       next(err);
     }
   });

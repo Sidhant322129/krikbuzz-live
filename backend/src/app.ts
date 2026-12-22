@@ -12,6 +12,10 @@ import { createUserRepository, type UserRepository } from './repositories/user.r
 import { createMatchRepository, type MatchRepository } from './repositories/match.repository.js';
 import { createChatRepository, type ChatRepository } from './repositories/chat.repository.js';
 import {
+  createCommentaryRepository,
+  type CommentaryRepository,
+} from './repositories/commentary.repository.js';
+import {
   createPredictionRepository,
   type PredictionRepository,
 } from './repositories/prediction.repository.js';
@@ -19,6 +23,9 @@ import {
   createSlidingWindowRateLimiter,
   type SlidingWindowRateLimiter,
 } from './middleware/chat-rate-limit.js';
+import { createAskService, type AskService } from './services/ai/ask.service.js';
+import type { AiProvider } from './services/ai/ai.provider.js';
+import type { AiQuotaManager } from './services/ai/ai.quota.js';
 import type { ModerationService } from './services/ai/moderation.service.js';
 import type { ChatWsMessage } from '@krikbuzz/shared';
 import { createAuthenticateMiddleware } from './middleware/authenticate.js';
@@ -39,6 +46,10 @@ export interface CreateAppOptions {
   matchRepository?: MatchRepository | null;
   predictionRepository?: PredictionRepository | null;
   chatRepository?: ChatRepository | null;
+  commentaryRepository?: CommentaryRepository | null;
+  askService?: AskService | null;
+  aiProvider?: AiProvider | null;
+  aiQuotaManager?: AiQuotaManager;
   moderationService?: ModerationService | null;
   chatRateLimiter?: SlidingWindowRateLimiter;
   onChatBroadcast?: (message: ChatWsMessage) => void;
@@ -148,16 +159,45 @@ export function createApp(options: CreateAppOptions = {}): Express {
         ? createChatRepository(options.dbPool)
         : null;
 
+  const commentaryRepository =
+    options.commentaryRepository !== undefined
+      ? options.commentaryRepository
+      : options.dbPool
+        ? createCommentaryRepository(options.dbPool)
+        : null;
+
+  const askService =
+    options.askService !== undefined
+      ? options.askService
+      : options.dbPool
+        ? createAskService({
+            pool: options.dbPool,
+            provider: options.aiProvider ?? null,
+            quotaManager: options.aiQuotaManager,
+            logger,
+          })
+        : null;
+
   const chatRateLimiter = options.chatRateLimiter ?? createSlidingWindowRateLimiter();
 
   app.use(
     '/api/matches',
-    createMatchRouter(matchRepository, authenticate, options.onSimulate, predictionRepository, {
-      chatRepository,
-      moderationService: options.moderationService ?? null,
-      rateLimiter: chatRateLimiter,
-      onChatBroadcast: options.onChatBroadcast,
-    }),
+    createMatchRouter(
+      matchRepository,
+      authenticate,
+      options.onSimulate,
+      predictionRepository,
+      {
+        chatRepository,
+        moderationService: options.moderationService ?? null,
+        rateLimiter: chatRateLimiter,
+        onChatBroadcast: options.onChatBroadcast,
+      },
+      {
+        commentaryRepository,
+        askService,
+      },
+    ),
   );
 
   if (options.registerTestRoutes) {
