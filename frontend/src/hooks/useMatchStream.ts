@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ballWsMessageSchema,
   chatWsMessageSchema,
+  commentaryReadyWsMessageSchema,
   type BallWsMessage,
   type ChatWsMessage,
+  type CommentaryReadyWsMessage,
   type LeaderboardUpdatedWsMessage,
   type OverSettledWsMessage,
   type PredictionLockedWsMessage,
@@ -20,6 +22,7 @@ export interface MatchStreamSnapshot {
   lastOverSettled: OverSettledWsMessage | null;
   lastLeaderboardUpdate: LeaderboardUpdatedWsMessage | null;
   lastChatMessage: ChatWsMessage | null;
+  lastCommentaryReady: CommentaryReadyWsMessage | null;
   error: string | null;
 }
 
@@ -85,6 +88,9 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   const [lastLeaderboardUpdate, setLastLeaderboardUpdate] =
     useState<LeaderboardUpdatedWsMessage | null>(null);
   const [lastChatMessage, setLastChatMessage] = useState<ChatWsMessage | null>(null);
+  const [lastCommentaryReady, setLastCommentaryReady] = useState<CommentaryReadyWsMessage | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const lastSeqRef = useRef<number>(initialSince ?? 0);
@@ -284,6 +290,13 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
                 }
                 return;
               }
+              if (msgType === 'commentary_ready') {
+                const parsedComm = commentaryReadyWsMessageSchema.safeParse(raw);
+                if (parsedComm.success) {
+                  setLastCommentaryReady(parsedComm.data);
+                }
+                return;
+              }
             }
           }
 
@@ -375,6 +388,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     lastOverSettled,
     lastLeaderboardUpdate,
     lastChatMessage,
+    lastCommentaryReady,
     error,
   };
 }

@@ -5,6 +5,8 @@ import { useMatchStream } from '../hooks/useMatchStream';
 import { PredictionPanel } from './PredictionPanel';
 import { LeaderboardCard } from './LeaderboardCard';
 import { FanChatPanel } from './FanChatPanel';
+import { AiCommentaryFeed } from './AiCommentaryFeed';
+import { AskTheMatchPanel } from './AskTheMatchPanel';
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -270,6 +272,15 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           reconnectCount={stream.reconnectCount}
           lastLeaderboardUpdate={stream.lastLeaderboardUpdate}
         />
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <AiCommentaryFeed
+          matchId={matchId}
+          reconnectCount={stream.reconnectCount}
+          lastCommentaryReady={stream.lastCommentaryReady}
+        />
+        <AskTheMatchPanel matchId={matchId} />
       </div>
 
       <FanChatPanel
