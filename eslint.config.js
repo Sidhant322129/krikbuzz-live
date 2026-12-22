@@ -19,7 +19,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['shared/**/*.ts', 'backend/**/*.ts', 'tests/**/*.ts'],
+    files: ['shared/**/*.ts', 'backend/**/*.ts', 'tests/**/*.ts', 'scripts/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2022,
       globals: {
@@ -32,6 +32,12 @@ export default tseslint.config(
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
       'no-console': 'error',
+    },
+  },
+  {
+    files: ['scripts/**/*.mjs'],
+    rules: {
+      'no-console': 'off',
     },
   },
   {
