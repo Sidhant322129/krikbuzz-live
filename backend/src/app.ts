@@ -10,10 +10,17 @@ import { createAuthController } from './controllers/auth.controller.js';
 import { createAuthService } from './services/auth.service.js';
 import { createUserRepository, type UserRepository } from './repositories/user.repository.js';
 import { createMatchRepository, type MatchRepository } from './repositories/match.repository.js';
+import { createChatRepository, type ChatRepository } from './repositories/chat.repository.js';
 import {
   createPredictionRepository,
   type PredictionRepository,
 } from './repositories/prediction.repository.js';
+import {
+  createSlidingWindowRateLimiter,
+  type SlidingWindowRateLimiter,
+} from './middleware/chat-rate-limit.js';
+import type { ModerationService } from './services/ai/moderation.service.js';
+import type { ChatWsMessage } from '@krikbuzz/shared';
 import { createAuthenticateMiddleware } from './middleware/authenticate.js';
 import { createAuthRateLimiter, type AuthRateLimitOptions } from './middleware/auth-rate-limit.js';
 import type { PgPool } from './db/pool.js';
@@ -31,6 +38,10 @@ export interface CreateAppOptions {
   userRepository?: UserRepository | null;
   matchRepository?: MatchRepository | null;
   predictionRepository?: PredictionRepository | null;
+  chatRepository?: ChatRepository | null;
+  moderationService?: ModerationService | null;
+  chatRateLimiter?: SlidingWindowRateLimiter;
+  onChatBroadcast?: (message: ChatWsMessage) => void;
   onSimulate?: SimulateHandler;
   tokenConfig?: TokenConfig;
   bcryptSaltRounds?: number;
@@ -130,9 +141,23 @@ export function createApp(options: CreateAppOptions = {}): Express {
         ? createPredictionRepository(options.dbPool)
         : null;
 
+  const chatRepository =
+    options.chatRepository !== undefined
+      ? options.chatRepository
+      : options.dbPool
+        ? createChatRepository(options.dbPool)
+        : null;
+
+  const chatRateLimiter = options.chatRateLimiter ?? createSlidingWindowRateLimiter();
+
   app.use(
     '/api/matches',
-    createMatchRouter(matchRepository, authenticate, options.onSimulate, predictionRepository),
+    createMatchRouter(matchRepository, authenticate, options.onSimulate, predictionRepository, {
+      chatRepository,
+      moderationService: options.moderationService ?? null,
+      rateLimiter: chatRateLimiter,
+      onChatBroadcast: options.onChatBroadcast,
+    }),
   );
 
   if (options.registerTestRoutes) {

@@ -1,17 +1,32 @@
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
-import { createPredictionRequestSchema } from '@krikbuzz/shared';
+import {
+  createPredictionRequestSchema,
+  postChatRequestSchema,
+  type ChatWsMessage,
+} from '@krikbuzz/shared';
 import { authorize } from '../middleware/authorize.js';
+import type { SlidingWindowRateLimiter } from '../middleware/chat-rate-limit.js';
+import type { ChatRepository } from '../repositories/chat.repository.js';
 import type { MatchRepository } from '../repositories/match.repository.js';
 import {
   PredictionDomainError,
   type PredictionRepository,
 } from '../repositories/prediction.repository.js';
+import type { ModerationService } from '../services/ai/moderation.service.js';
 
 const sinceQuerySchema = z.coerce.number().int().min(0).default(0);
+const chatLimitSchema = z.coerce.number().int().min(1).max(100).default(30);
 
 export interface SimulateHandler {
   (matchId: string): Promise<unknown>;
+}
+
+export interface ChatRouteDeps {
+  chatRepository: ChatRepository | null;
+  moderationService: ModerationService | null;
+  rateLimiter: SlidingWindowRateLimiter;
+  onChatBroadcast?: (message: ChatWsMessage) => void;
 }
 
 export function createMatchRouter(
@@ -19,6 +34,7 @@ export function createMatchRouter(
   authenticate: RequestHandler,
   onSimulate?: SimulateHandler,
   predictionRepository?: PredictionRepository | null,
+  chatDeps?: ChatRouteDeps | null,
 ): Router {
   const router = Router();
 
@@ -226,6 +242,157 @@ export function createMatchRouter(
         });
         return;
       }
+      next(err);
+    }
+  });
+
+  router.get('/:id/chat', async (req, res, next) => {
+    const chatRepository = chatDeps?.chatRepository ?? null;
+    if (!chatRepository || !matchRepository) {
+      res.status(503).json({
+        error: 'Chat service is temporarily unavailable',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      res.status(400).json({ error: 'Invalid match ID', requestId: req.requestId });
+      return;
+    }
+
+    const parsedLimit = chatLimitSchema.safeParse(req.query.limit ?? 30);
+    if (!parsedLimit.success) {
+      res.status(400).json({
+        error: 'Query parameter "limit" must be an integer between 1 and 100',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const cursor =
+      typeof req.query.cursor === 'string' && req.query.cursor.trim()
+        ? req.query.cursor.trim()
+        : undefined;
+
+    try {
+      const match = await matchRepository.getMatchById(matchId);
+      if (!match) {
+        res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
+        return;
+      }
+
+      const payload = await chatRepository.listApprovedMessages({
+        matchId,
+        limit: parsedLimit.data,
+        cursor,
+      });
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/chat', authenticate, async (req, res, next) => {
+    const chatRepository = chatDeps?.chatRepository ?? null;
+    const moderationService = chatDeps?.moderationService ?? null;
+    if (!chatRepository || !moderationService || !matchRepository || !chatDeps?.rateLimiter) {
+      res.status(503).json({
+        error: 'Chat moderation service is temporarily unavailable',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      res.status(400).json({ error: 'Invalid match ID', requestId: req.requestId });
+      return;
+    }
+
+    const userId = req.user?.id;
+    if (!userId) {
+      res.status(401).json({ error: 'Authentication required', requestId: req.requestId });
+      return;
+    }
+
+    const parsed = postChatRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Invalid chat message',
+        details: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    // Apply atomic sliding-window rate limit BEFORE any database or AI call.
+    const limitResult = chatDeps.rateLimiter.consume(userId);
+    if (!limitResult.allowed) {
+      res.setHeader('Retry-After', String(limitResult.retryAfterSeconds));
+      res.status(429).json({
+        error: 'Rate limit exceeded: maximum 5 messages per 10 seconds',
+        retryAfterSeconds: limitResult.retryAfterSeconds,
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    try {
+      const match = await matchRepository.getMatchById(matchId);
+      if (!match) {
+        res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
+        return;
+      }
+
+      const modResult = await moderationService.moderate(parsed.data.text);
+      if (modResult.source === 'provider_unavailable') {
+        if (modResult.retryAfterMs) {
+          res.setHeader('Retry-After', String(Math.ceil(modResult.retryAfterMs / 1000)));
+        }
+        res.status(503).json({
+          error: 'Moderation service is temporarily unavailable. Please try again shortly.',
+          code: 'MODERATION_UNAVAILABLE',
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      if (!modResult.decision.allowed) {
+        res.status(422).json({
+          error: 'Message blocked by chat moderation policy',
+          category: modResult.decision.category,
+          reasonCode: modResult.decision.reasonCode,
+          moderationSource: modResult.source,
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      const persisted = await chatRepository.insertApprovedMessage({
+        matchId,
+        userId,
+        text: parsed.data.text,
+        moderationReason: `${modResult.source}:${modResult.decision.reasonCode}`,
+      });
+
+      if (chatDeps.onChatBroadcast) {
+        chatDeps.onChatBroadcast({
+          type: 'chat_message',
+          matchId,
+          message: persisted,
+        });
+      }
+
+      res.status(201).json({
+        message: persisted,
+        moderationSource: modResult.source,
+      });
+    } catch (err) {
       next(err);
     }
   });

@@ -37,5 +37,25 @@ export {
   type CreatePredictionResponse,
 } from './predictions.js';
 
+export {
+  CHAT_MAX_LENGTH,
+  CHAT_RATE_LIMIT_MAX,
+  CHAT_RATE_LIMIT_WINDOW_MS,
+  postChatRequestSchema,
+  moderationCategorySchema,
+  moderationSourceSchema,
+  moderationDecisionSchema,
+  publicChatMessageSchema,
+  chatWsMessageSchema,
+  type PostChatRequest,
+  type ModerationCategory,
+  type ModerationSource,
+  type ModerationDecision,
+  type PublicChatMessage,
+  type PostChatResponse,
+  type ChatHistoryResponse,
+  type ChatWsMessage,
+} from './chat.js';
+
 export * from './cricket/index.js';
 export * from './realtime/index.js';

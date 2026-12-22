@@ -1,5 +1,6 @@
 import type {
   BallWsMessage,
+  ChatWsMessage,
   LeaderboardUpdatedWsMessage,
   OverSettledWsMessage,
   PredictionLockedWsMessage,
@@ -9,7 +10,7 @@ import { bufferLiveEvent, safeSendJson } from './replay-coordinator.js';
 import type { RealtimeMetrics } from './realtime-metrics.js';
 
 export type NonBallBroadcastMessage =
-  PredictionLockedWsMessage | OverSettledWsMessage | LeaderboardUpdatedWsMessage;
+  PredictionLockedWsMessage | OverSettledWsMessage | LeaderboardUpdatedWsMessage | ChatWsMessage;
 
 /**
  * Post-commit match broadcaster.

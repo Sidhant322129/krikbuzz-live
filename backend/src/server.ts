@@ -4,6 +4,9 @@ import { loadEnv } from './config/env.js';
 import { closePool, createPool } from './db/pool.js';
 import { attachWebSocketServer } from './realtime/websocket-server.js';
 import { createMatchRepository } from './repositories/match.repository.js';
+import { createGeminiProvider } from './services/ai/gemini.client.js';
+import { createModerationService } from './services/ai/moderation.service.js';
+import type { ChatWsMessage } from '@krikbuzz/shared';
 import {
   createDemoSimulatorRunner,
   type CommittedBallNotification,
@@ -22,9 +25,22 @@ let broadcastMatchEvent:
       msg:
         | NonNullable<CommittedBallNotification['predictionLocked']>
         | NonNullable<CommittedBallNotification['overSettled']>
-        | NonNullable<CommittedBallNotification['leaderboardUpdated']>,
+        | NonNullable<CommittedBallNotification['leaderboardUpdated']>
+        | ChatWsMessage,
     ) => void)
   | null = null;
+
+const geminiProvider = createGeminiProvider({
+  apiKey: env.GEMINI_API_KEY,
+  model: env.GEMINI_MODEL,
+  enabled: env.AI_ENABLED,
+});
+const moderationService = createModerationService({
+  provider: geminiProvider,
+  logger,
+  timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
+  maxRetries: env.AI_MAX_RETRIES,
+});
 
 const simulator =
   dbPool && env.SIMULATOR_ENABLED
@@ -65,6 +81,10 @@ const app = createApp({
   logger,
   dbPool,
   matchRepository,
+  moderationService,
+  onChatBroadcast: (msg) => {
+    broadcastMatchEvent?.(msg);
+  },
   bcryptSaltRounds: env.BCRYPT_SALT_ROUNDS,
   onSimulate: simulator ? (matchId) => simulator.triggerManual(matchId) : undefined,
   tokenConfig: {
