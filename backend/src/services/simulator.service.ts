@@ -45,6 +45,7 @@ export function createMatchSimulatorService(
   let tickInFlight = false;
   let timer: NodeJS.Timeout | null = null;
   let consecutiveFailures = 0;
+  let nextDeadlineMs: number | null = null;
   let activeTickPromise: Promise<SimulatorTickResult> | null = null;
 
   function scheduleNext(delayMs: number): void {
@@ -59,7 +60,6 @@ export function createMatchSimulatorService(
   }
 
   async function runSingleTick(matchId: string, force: boolean): Promise<SimulatorTickResult> {
-    const start = Date.now();
     try {
       const result = await options.runTick(matchId, {
         force,
@@ -72,13 +72,18 @@ export function createMatchSimulatorService(
       }
 
       if (!force) {
-        const elapsed = Date.now() - start;
-        scheduleNext(options.intervalMs - elapsed);
+        const now = performance.now();
+        // Deadline-aware scheduling: advance from prior deadline so DB latency does not drift
+        // intervals outward, while clamping to >= now + 50ms so we never burst-fire catch-up balls.
+        const candidate = (nextDeadlineMs ?? now) + options.intervalMs;
+        nextDeadlineMs = Math.max(now + 50, candidate);
+        scheduleNext(nextDeadlineMs - now);
       }
       return result;
     } catch (err) {
       consecutiveFailures += 1;
       const backoffMs = Math.min(maxBackoffMs, options.intervalMs * 2 ** consecutiveFailures);
+      nextDeadlineMs = performance.now() + backoffMs;
 
       options.logger.error('Simulator tick failed; applying backoff', {
         matchId,
@@ -115,6 +120,7 @@ export function createMatchSimulatorService(
     start(): void {
       if (running || !options.enabled) return;
       running = true;
+      nextDeadlineMs = performance.now() + options.intervalMs;
       options.logger.info('Match simulator started', {
         matchId: options.matchId,
         intervalMs: options.intervalMs,

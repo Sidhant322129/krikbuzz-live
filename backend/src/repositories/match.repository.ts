@@ -208,16 +208,28 @@ export function createMatchRepository(pool: PgPool): MatchRepository {
     async getBallsSince(
       matchId: string,
       sinceSeq: number,
-      limit: number = 200,
+      limit?: number,
     ): Promise<PersistedBall[]> {
-      const safeLimit = Math.min(Math.max(1, limit), 500);
+      if (limit !== undefined) {
+        const safeLimit = Math.max(1, Math.floor(limit));
+        const result = await pool.query<BallRow>(
+          `SELECT *
+           FROM balls
+           WHERE match_id = $1 AND seq > $2
+           ORDER BY seq ASC
+           LIMIT $3`,
+          [matchId, sinceSeq, safeLimit],
+        );
+        return result.rows.map(mapBall);
+      }
+
+      // Return complete replay history strictly after sinceSeq with no artificial 200-row cap.
       const result = await pool.query<BallRow>(
         `SELECT *
          FROM balls
          WHERE match_id = $1 AND seq > $2
-         ORDER BY seq ASC
-         LIMIT $3`,
-        [matchId, sinceSeq, safeLimit],
+         ORDER BY seq ASC`,
+        [matchId, sinceSeq],
       );
       return result.rows.map(mapBall);
     },

@@ -1,4 +1,15 @@
-import { applyDelivery, createMatchState, isLegalExtra, type MatchState } from '@krikbuzz/shared';
+import {
+  applyDelivery,
+  createMatchState,
+  isLegalExtra,
+  replayDeliveries,
+  type BoundaryType,
+  type DeliveryEventInput,
+  type ExtraType,
+  type MatchState,
+  type SecondaryExtraType,
+  type WicketType,
+} from '@krikbuzz/shared';
 import type { PgPool, PgPoolClient } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
 import { generateSimulatedDelivery } from './delivery-generator.js';
@@ -23,6 +34,75 @@ interface CycleRow {
 interface InningsRow {
   id: string;
   innings_number: number;
+}
+
+interface ReplayBallRow {
+  seq: string;
+  striker_id: string;
+  non_striker_id: string;
+  bowler_id: string;
+  batter_runs: number;
+  extra_runs: number;
+  extra_type: ExtraType;
+  secondary_extra_type: SecondaryExtraType;
+  secondary_extra_runs: number;
+  completed_runs: number | null;
+  boundary_type: BoundaryType;
+  is_wicket: boolean;
+  wicket_type: WicketType | null;
+  dismissed_player_id: string | null;
+  batters_crossed: boolean;
+  next_batter_id: string | null;
+}
+
+async function recoverCycleStateFromBalls(
+  client: PgPoolClient,
+  match: LockedMatchRow,
+  cycleId: string,
+  rosterCache: Map<string, string[]>,
+): Promise<MatchState> {
+  const fresh = await createFreshMatchStateFromDb(client, match, rosterCache);
+  const res = await client.query<ReplayBallRow>(
+    `SELECT
+       seq, striker_id, non_striker_id, bowler_id,
+       batter_runs, extra_runs, extra_type,
+       secondary_extra_type, secondary_extra_runs,
+       completed_runs, boundary_type, is_wicket,
+       wicket_type, dismissed_player_id, batters_crossed, next_batter_id
+     FROM balls
+     WHERE match_cycle_id = $1
+     ORDER BY seq ASC`,
+    [cycleId],
+  );
+
+  if (res.rows.length === 0) {
+    return fresh;
+  }
+
+  const deliveries: DeliveryEventInput[] = res.rows.map((r) => ({
+    seq: Number(r.seq),
+    strikerId: r.striker_id,
+    nonStrikerId: r.non_striker_id,
+    bowlerId: r.bowler_id,
+    batterRuns: r.batter_runs,
+    extraType: r.extra_type,
+    extraRuns: r.extra_runs,
+    secondaryExtraType: r.secondary_extra_type,
+    secondaryExtraRuns: r.secondary_extra_runs,
+    ...(r.completed_runs !== null ? { completedRuns: r.completed_runs } : {}),
+    boundary: r.boundary_type,
+    ...(r.is_wicket
+      ? {
+          isWicket: true,
+          wicketType: r.wicket_type ?? undefined,
+          dismissedPlayerId: r.dismissed_player_id ?? undefined,
+          battersCrossed: r.batters_crossed,
+          ...(r.next_batter_id ? { nextBatterId: r.next_batter_id } : {}),
+        }
+      : {}),
+  }));
+
+  return replayDeliveries(fresh, deliveries, { requireContiguousSeq: true }).state;
 }
 
 function isValidSnapshot(
@@ -167,10 +247,10 @@ export function createDemoSimulatorRunner(pool: PgPool) {
         cycleCache.set(cycleId, cycleNumber);
       }
 
-      // Restore validated snapshot or build fresh MatchState from DB roster
+      // Restore validated snapshot, or deterministically replay the current cycle if snapshot is missing/invalid
       const stateBefore: MatchState = isValidSnapshot(match.current_state, match.id, prevSeq)
         ? match.current_state
-        : await createFreshMatchStateFromDb(client, match, rosterCache);
+        : await recoverCycleStateFromBalls(client, match, cycleId, rosterCache);
 
       const delivery = generateSimulatedDelivery(stateBefore);
       const { state: stateAfter, events } = applyDelivery(stateBefore, {
@@ -348,7 +428,10 @@ export function createDemoSimulatorRunner(pool: PgPool) {
          SET last_seq = $1,
              current_cycle_id = $2,
              current_state = $3::jsonb,
-             next_delivery_at = NOW() + make_interval(secs => $4),
+             next_delivery_at = GREATEST(
+               NOW() + INTERVAL '50 milliseconds',
+               next_delivery_at + make_interval(secs => $4)
+             ),
              updated_at = NOW()
          WHERE id = $5`,
         [nextSeq, nextCycleId, JSON.stringify(persistedState), intervalSec, match.id],
