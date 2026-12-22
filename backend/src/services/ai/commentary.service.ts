@@ -1,0 +1,200 @@
+import { z } from 'zod';
+import type { BoundaryType, CommentarySource, ExtraType, WicketType } from '@krikbuzz/shared';
+import type { Logger } from '../../utils/logger.js';
+import { AiCircuitBreaker, type AiProvider } from './ai.provider.js';
+import { AiQuotaManager } from './ai.quota.js';
+
+export interface CommentaryContext {
+  readonly matchId: string;
+  readonly cycleId: string;
+  readonly seq: number;
+  readonly inningsNumber: number;
+  readonly overNumber: number;
+  readonly legalBallCount: number;
+  readonly batterName: string;
+  readonly bowlerName: string;
+  readonly batterRuns: number;
+  readonly extraRuns: number;
+  readonly extraType: ExtraType;
+  readonly totalRuns: number;
+  readonly isWicket: boolean;
+  readonly wicketType: WicketType | null;
+  readonly boundaryType: BoundaryType;
+  readonly freeHitDelivery: boolean;
+}
+
+const commentaryJsonSchema = {
+  type: 'object',
+  properties: {
+    text: { type: 'string' },
+  },
+  required: ['text'],
+};
+
+const commentaryOutputSchema = z.strictObject({
+  text: z
+    .string()
+    .transform((s) => s.trim())
+    .refine((s) => s.length >= 6 && s.length <= 240, 'Commentary length out of range'),
+});
+
+const COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factually grounded cricket commentator.
+Write ONE vivid but strictly factual sentence describing ONLY the verified delivery data provided.
+NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.
+Respond ONLY with JSON: {"text": "..."}.`;
+
+const FORBIDDEN_HALLUCINATIONS =
+  /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain|crowd\s+roars|pitch\s+is\s+turning)\b/i;
+
+/**
+ * Deterministic, factually grounded fallback commentary for every delivery type.
+ * Explicitly stored and surfaced with source: 'fallback' — never disguised as AI output.
+ */
+export function buildFallbackCommentary(ctx: CommentaryContext): string {
+  const ballLabel = `${ctx.overNumber}.${ctx.legalBallCount}`;
+  const fhPrefix = ctx.freeHitDelivery ? 'Free hit! ' : '';
+
+  if (ctx.isWicket) {
+    const how = ctx.wicketType ? ctx.wicketType.replace('_', ' ') : 'out';
+    return `${fhPrefix}${ballLabel}: WICKET! ${ctx.bowlerName} dismisses ${ctx.batterName} (${how}).`;
+  }
+  if (ctx.extraType === 'wide') {
+    return `${fhPrefix}${ballLabel}: Wide from ${ctx.bowlerName}, ${ctx.totalRuns} extra run${ctx.totalRuns === 1 ? '' : 's'} added.`;
+  }
+  if (ctx.extraType === 'no_ball') {
+    return `${fhPrefix}${ballLabel}: No-ball from ${ctx.bowlerName}! ${ctx.totalRuns} run${ctx.totalRuns === 1 ? '' : 's'} off the delivery.`;
+  }
+  if (ctx.extraType === 'bye' || ctx.extraType === 'leg_bye') {
+    const label = ctx.extraType === 'bye' ? 'Bye' : 'Leg-bye';
+    return `${fhPrefix}${ballLabel}: ${ctx.totalRuns} ${label.toLowerCase()} run${ctx.totalRuns === 1 ? '' : 's'} off ${ctx.bowlerName}.`;
+  }
+  if (ctx.boundaryType === 'six' || ctx.batterRuns === 6) {
+    return `${fhPrefix}${ballLabel}: SIX! ${ctx.batterName} clears the rope off ${ctx.bowlerName}.`;
+  }
+  if (ctx.boundaryType === 'four' || ctx.batterRuns === 4) {
+    return `${fhPrefix}${ballLabel}: FOUR! ${ctx.batterName} finds the boundary off ${ctx.bowlerName}.`;
+  }
+  if (ctx.batterRuns === 0) {
+    return `${fhPrefix}${ballLabel}: Dot ball, ${ctx.bowlerName} keeps ${ctx.batterName} quiet.`;
+  }
+  if (ctx.batterRuns === 1) {
+    return `${fhPrefix}${ballLabel}: Single taken by ${ctx.batterName} off ${ctx.bowlerName}.`;
+  }
+  return `${fhPrefix}${ballLabel}: ${ctx.batterRuns} runs scored by ${ctx.batterName} off ${ctx.bowlerName}.`;
+}
+
+export interface GeneratedCommentaryResult {
+  readonly text: string;
+  readonly source: CommentarySource;
+  readonly status: 'generated' | 'fallback';
+  readonly modelName: string | null;
+  readonly errorCode: string | null;
+}
+
+export interface CommentaryService {
+  generateForDelivery(ctx: CommentaryContext): Promise<GeneratedCommentaryResult>;
+}
+
+export function createCommentaryService(options: {
+  provider: AiProvider;
+  quotaManager: AiQuotaManager;
+  logger: Logger;
+  timeoutMs?: number;
+  circuitBreaker?: AiCircuitBreaker;
+}): CommentaryService {
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const breaker = options.circuitBreaker ?? new AiCircuitBreaker();
+
+  return {
+    async generateForDelivery(ctx: CommentaryContext): Promise<GeneratedCommentaryResult> {
+      const fallback = (errorCode: string): GeneratedCommentaryResult => {
+        options.quotaManager.recordFallback('commentary');
+        return {
+          text: buildFallbackCommentary(ctx),
+          source: 'fallback',
+          status: 'fallback',
+          modelName: null,
+          errorCode,
+        };
+      };
+
+      if (!options.provider.isConfigured) {
+        return fallback('provider_disabled');
+      }
+      if (!options.quotaManager.tryConsume('commentary')) {
+        return fallback('quota_exhausted');
+      }
+      if (!breaker.canRequest()) {
+        return fallback('circuit_open');
+      }
+
+      try {
+        const prompt = JSON.stringify({
+          over: `${ctx.overNumber}.${ctx.legalBallCount}`,
+          innings: ctx.inningsNumber,
+          batter: ctx.batterName,
+          bowler: ctx.bowlerName,
+          batterRuns: ctx.batterRuns,
+          extraType: ctx.extraType,
+          extraRuns: ctx.extraRuns,
+          totalRuns: ctx.totalRuns,
+          isWicket: ctx.isWicket,
+          wicketType: ctx.wicketType,
+          boundaryType: ctx.boundaryType,
+          freeHit: ctx.freeHitDelivery,
+        });
+
+        const response = await options.provider.generateStructuredJson({
+          systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
+          prompt,
+          timeoutMs,
+          jsonSchema: commentaryJsonSchema,
+        });
+
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(response.rawText);
+        } catch {
+          return fallback('malformed_json');
+        }
+
+        const validated = commentaryOutputSchema.safeParse(parsedJson);
+        if (!validated.success) {
+          return fallback('invalid_schema');
+        }
+
+        const text = validated.data.text;
+        // Reject hallucinated speeds/weather/crowd or wicket contradictions
+        if (FORBIDDEN_HALLUCINATIONS.test(text)) {
+          return fallback('hallucinated_fact');
+        }
+        if (!ctx.isWicket && /\b(wicket|dismissed|bowled out)\b/i.test(text)) {
+          return fallback('contradicted_wicket');
+        }
+        if (
+          ctx.isWicket &&
+          !/\b(wicket|out|dismiss|bowled|caught|lbw|run out|stumped)\b/i.test(text)
+        ) {
+          return fallback('missing_wicket_fact');
+        }
+
+        breaker.recordSuccess();
+        return {
+          text,
+          source: 'ai',
+          status: 'generated',
+          modelName: response.model,
+          errorCode: null,
+        };
+      } catch (err) {
+        breaker.recordFailure();
+        options.logger.warn('Commentary AI failed; using explicit fallback', {
+          matchId: ctx.matchId,
+          seq: ctx.seq,
+          error: err instanceof Error ? err.message : 'Unknown error',
+        });
+        return fallback('provider_error');
+      }
+    },
+  };
+}

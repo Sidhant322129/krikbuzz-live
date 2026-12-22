@@ -7,6 +7,7 @@ import type {
 } from '../cricket/types.js';
 import type { LeaderboardEntry, PredictionDistribution } from '../predictions.js';
 import type { ChatWsMessage } from '../chat.js';
+import type { CommentaryReadyWsMessage } from '../intelligence.js';
 
 export type WsConnectionState =
   'CONNECTING' | 'LIVE' | 'RECONNECTING' | 'CATCHING_UP' | 'OFFLINE' | 'ERROR';
@@ -101,4 +102,5 @@ export type WsServerMessage =
   | OverSettledWsMessage
   | LeaderboardUpdatedWsMessage
   | ChatWsMessage
+  | CommentaryReadyWsMessage
   | WsErrorMessage;

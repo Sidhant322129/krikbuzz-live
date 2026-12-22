@@ -4,9 +4,12 @@ import { loadEnv } from './config/env.js';
 import { closePool, createPool } from './db/pool.js';
 import { attachWebSocketServer } from './realtime/websocket-server.js';
 import { createMatchRepository } from './repositories/match.repository.js';
+import { createCommentaryRepository } from './repositories/commentary.repository.js';
+import { AiQuotaManager } from './services/ai/ai.quota.js';
+import { createCommentaryService } from './services/ai/commentary.service.js';
 import { createGeminiProvider } from './services/ai/gemini.client.js';
 import { createModerationService } from './services/ai/moderation.service.js';
-import type { ChatWsMessage } from '@krikbuzz/shared';
+import type { ChatWsMessage, CommentaryReadyWsMessage } from '@krikbuzz/shared';
 import {
   createDemoSimulatorRunner,
   type CommittedBallNotification,
@@ -26,10 +29,12 @@ let broadcastMatchEvent:
         | NonNullable<CommittedBallNotification['predictionLocked']>
         | NonNullable<CommittedBallNotification['overSettled']>
         | NonNullable<CommittedBallNotification['leaderboardUpdated']>
-        | ChatWsMessage,
+        | ChatWsMessage
+        | CommentaryReadyWsMessage,
     ) => void)
   | null = null;
 
+const quotaManager = new AiQuotaManager();
 const geminiProvider = createGeminiProvider({
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_MODEL,
@@ -40,6 +45,13 @@ const moderationService = createModerationService({
   logger,
   timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
   maxRetries: env.AI_MAX_RETRIES,
+});
+const commentaryRepository = dbPool ? createCommentaryRepository(dbPool) : null;
+const commentaryService = createCommentaryService({
+  provider: geminiProvider,
+  quotaManager,
+  logger,
+  timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
 });
 
 const simulator =
@@ -64,6 +76,61 @@ const simulator =
               if (notif.leaderboardUpdated && broadcastMatchEvent) {
                 broadcastMatchEvent(notif.leaderboardUpdated);
               }
+              // Fire-and-forget async commentary generation — NEVER blocks simulator or WS ball broadcast!
+              if (commentaryRepository) {
+                const ws = notif.wsMessage;
+                void (async () => {
+                  try {
+                    const names = await commentaryRepository.getPlayerNames([
+                      ws.strikerId,
+                      ws.bowlerId,
+                    ]);
+                    const generated = await commentaryService.generateForDelivery({
+                      matchId: ws.matchId,
+                      cycleId: ws.cycleId,
+                      seq: ws.seq,
+                      inningsNumber: ws.inningsNumber,
+                      overNumber: ws.overNumber,
+                      legalBallCount: ws.legalBallCount,
+                      batterName: names.get(ws.strikerId) ?? 'Batter',
+                      bowlerName: names.get(ws.bowlerId) ?? 'Bowler',
+                      batterRuns: ws.batterRuns,
+                      extraRuns: ws.extraRuns,
+                      extraType: ws.extraType,
+                      totalRuns: ws.totalRuns,
+                      isWicket: ws.isWicket,
+                      wicketType: ws.wicketType,
+                      boundaryType: ws.boundaryType ?? 'none',
+                      freeHitDelivery: Boolean(ws.freeHitDelivery),
+                    });
+                    const saved = await commentaryRepository.saveCommentaryBySeq({
+                      matchId: ws.matchId,
+                      seq: ws.seq,
+                      text: generated.text,
+                      status: generated.status,
+                      source: generated.source,
+                      modelName: generated.modelName,
+                      errorCode: generated.errorCode,
+                    });
+                    if (saved && broadcastMatchEvent) {
+                      broadcastMatchEvent({
+                        type: 'commentary_ready',
+                        matchId: ws.matchId,
+                        cycleId: ws.cycleId,
+                        seq: ws.seq,
+                        text: generated.text,
+                        source: generated.source,
+                      });
+                    }
+                  } catch (err) {
+                    logger.warn('Async commentary task failed', {
+                      matchId: ws.matchId,
+                      seq: ws.seq,
+                      error: err instanceof Error ? err.message : 'Unknown error',
+                    });
+                  }
+                })();
+              }
             } catch (err) {
               logger.error('Post-commit broadcast failed', {
                 matchId: notif.matchId,
@@ -82,6 +149,8 @@ const app = createApp({
   dbPool,
   matchRepository,
   moderationService,
+  aiProvider: geminiProvider,
+  aiQuotaManager: quotaManager,
   onChatBroadcast: (msg) => {
     broadcastMatchEvent?.(msg);
   },

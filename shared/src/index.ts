@@ -57,5 +57,22 @@ export {
   type ChatWsMessage,
 } from './chat.js';
 
+export {
+  commentarySourceSchema,
+  commentaryItemSchema,
+  commentaryReadyWsMessageSchema,
+  askRequestSchema,
+  askIntentSchema,
+  type CommentarySource,
+  type CommentaryItem,
+  type CommentaryListResponse,
+  type CommentaryReadyWsMessage,
+  type AskRequest,
+  type AskIntent,
+  type AskAnswerSource,
+  type AskEvidence,
+  type AskResponse,
+} from './intelligence.js';
+
 export * from './cricket/index.js';
 export * from './realtime/index.js';
