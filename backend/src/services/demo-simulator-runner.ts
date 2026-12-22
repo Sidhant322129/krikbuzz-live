@@ -1,0 +1,375 @@
+import { applyDelivery, createMatchState, isLegalExtra, type MatchState } from '@krikbuzz/shared';
+import type { PgPool, PgPoolClient } from '../db/pool.js';
+import { withTransaction } from '../db/transaction.js';
+import { generateSimulatedDelivery } from './delivery-generator.js';
+import type { SimulatorTickResult } from './simulator.service.js';
+
+interface LockedMatchRow {
+  id: string;
+  home_team_id: string;
+  away_team_id: string;
+  overs_per_innings: number;
+  last_seq: string;
+  current_cycle_id: string | null;
+  current_state: MatchState | null;
+  is_due: boolean;
+}
+
+interface CycleRow {
+  id: string;
+  cycle_number: number;
+}
+
+interface InningsRow {
+  id: string;
+  innings_number: number;
+}
+
+function isValidSnapshot(
+  snapshot: unknown,
+  matchId: string,
+  expectedLastSeq: number,
+): snapshot is MatchState {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  const s = snapshot as Partial<MatchState>;
+  if (!s.config || s.config.matchId !== matchId) return false;
+  if (!s.currentInnings || typeof s.currentInnings.totalRuns !== 'number') return false;
+  if (s.lastSeq !== null && s.lastSeq !== undefined && s.lastSeq !== expectedLastSeq) return false;
+  return true;
+}
+
+async function loadRosterIds(
+  client: PgPoolClient,
+  teamId: string,
+  cache: Map<string, string[]>,
+): Promise<string[]> {
+  const cached = cache.get(teamId);
+  if (cached) return cached;
+  const res = await client.query<{ id: string }>(
+    'SELECT id FROM players WHERE team_id = $1 ORDER BY jersey_number ASC',
+    [teamId],
+  );
+  const ids = res.rows.map((r) => r.id);
+  cache.set(teamId, ids);
+  return ids;
+}
+
+async function createFreshMatchStateFromDb(
+  client: PgPoolClient,
+  match: LockedMatchRow,
+  rosterCache: Map<string, string[]>,
+): Promise<MatchState> {
+  const homePlayerIds = await loadRosterIds(client, match.home_team_id, rosterCache);
+  const awayPlayerIds = await loadRosterIds(client, match.away_team_id, rosterCache);
+  return createMatchState({
+    matchId: match.id,
+    homeTeamId: match.home_team_id,
+    awayTeamId: match.away_team_id,
+    homePlayerIds,
+    awayPlayerIds,
+    oversPerInnings: match.overs_per_innings,
+  });
+}
+
+export interface CommittedBallNotification extends SimulatorTickResult {
+  applied: true;
+  matchId: string;
+  seq: number;
+  cycleId: string;
+  inningsNumber: number;
+  totalRuns: number;
+  wickets: number;
+  legalBalls: number;
+  isWicket: boolean;
+  isBoundary: boolean;
+  batterRuns: number;
+  extraRuns: number;
+  extraType: string;
+}
+
+/**
+ * Creates a transactional, DB-locked simulation tick runner.
+ * Acquires SELECT ... FOR UPDATE on the match row and checks DB clock (NOW() >= next_delivery_at)
+ * so multiple backend instances can never double the delivery speed or emit duplicate seq numbers.
+ */
+export function createDemoSimulatorRunner(pool: PgPool) {
+  // Immutable team rosters and active cycle/innings IDs cached in memory to avoid
+  // redundant remote DB round-trips inside the SELECT ... FOR UPDATE transaction.
+  const rosterCache = new Map<string, string[]>();
+  const cycleCache = new Map<string, number>();
+  const inningsCache = new Map<string, string>();
+
+  return async function runTick(
+    matchId: string,
+    opts: { force: boolean; nextIntervalMs: number },
+  ): Promise<SimulatorTickResult> {
+    return withTransaction(pool, async (client) => {
+      const lockRes = await client.query<LockedMatchRow>(
+        `SELECT
+           id,
+           home_team_id,
+           away_team_id,
+           overs_per_innings,
+           last_seq,
+           current_cycle_id,
+           current_state,
+           (NOW() >= next_delivery_at) AS is_due
+         FROM matches
+         WHERE id = $1
+         FOR UPDATE`,
+        [matchId],
+      );
+
+      const match = lockRes.rows[0];
+      if (!match) {
+        return { applied: false, reason: 'match_not_found' };
+      }
+
+      if (!opts.force && !match.is_due) {
+        return { applied: false, reason: 'not_due' };
+      }
+
+      const prevSeq = Number(match.last_seq);
+      if (!Number.isSafeInteger(prevSeq) || prevSeq < 0) {
+        throw new Error('Match last_seq exceeds safe integer bounds');
+      }
+      const nextSeq = prevSeq + 1;
+
+      // Ensure active cycle exists (cached by cycleId)
+      let cycleId = match.current_cycle_id;
+      let cycleNumber = 1;
+      if (cycleId) {
+        const cachedCycleNum = cycleCache.get(cycleId);
+        if (cachedCycleNum !== undefined) {
+          cycleNumber = cachedCycleNum;
+        } else {
+          const cRes = await client.query<CycleRow>(
+            'SELECT id, cycle_number FROM match_cycles WHERE id = $1',
+            [cycleId],
+          );
+          if (cRes.rows[0]) {
+            cycleNumber = cRes.rows[0].cycle_number;
+            cycleCache.set(cycleId, cycleNumber);
+          } else {
+            cycleId = null;
+          }
+        }
+      }
+      if (!cycleId) {
+        const cIns = await client.query<CycleRow>(
+          `INSERT INTO match_cycles (match_id, cycle_number, status)
+           VALUES ($1, 1, 'live')
+           RETURNING id, cycle_number`,
+          [match.id],
+        );
+        cycleId = cIns.rows[0]!.id;
+        cycleNumber = cIns.rows[0]!.cycle_number;
+        cycleCache.set(cycleId, cycleNumber);
+      }
+
+      // Restore validated snapshot or build fresh MatchState from DB roster
+      const stateBefore: MatchState = isValidSnapshot(match.current_state, match.id, prevSeq)
+        ? match.current_state
+        : await createFreshMatchStateFromDb(client, match, rosterCache);
+
+      const delivery = generateSimulatedDelivery(stateBefore);
+      const { state: stateAfter, events } = applyDelivery(stateBefore, {
+        ...delivery,
+        seq: nextSeq,
+      });
+
+      const inningsBefore = stateBefore.currentInnings;
+      const inningsCacheKey = `${cycleId}:${inningsBefore.inningsNumber}`;
+      let activeInningsId = inningsCache.get(inningsCacheKey);
+      if (!activeInningsId) {
+        const inningsRowRes = await client.query<InningsRow>(
+          `SELECT id, innings_number
+           FROM innings
+           WHERE match_cycle_id = $1 AND innings_number = $2`,
+          [cycleId, inningsBefore.inningsNumber],
+        );
+        activeInningsId = inningsRowRes.rows[0]?.id;
+        if (!activeInningsId) {
+          const insInn = await client.query<InningsRow>(
+            `INSERT INTO innings (match_cycle_id, innings_number, batting_team_id, bowling_team_id, status)
+             VALUES ($1, $2, $3, $4, 'live')
+             RETURNING id, innings_number`,
+            [
+              cycleId,
+              inningsBefore.inningsNumber,
+              inningsBefore.battingTeamId,
+              inningsBefore.bowlingTeamId,
+            ],
+          );
+          activeInningsId = insInn.rows[0]!.id;
+        }
+        inningsCache.set(inningsCacheKey, activeInningsId);
+      }
+
+      const isLegal = isLegalExtra(delivery.extraType);
+      const totalRunsOnBall = delivery.batterRuns + delivery.extraRuns;
+      const overNumber = inningsBefore.currentOver.overNumber;
+      const deliveryIndex = inningsBefore.currentOver.deliveryEvents + 1;
+      const legalBallCount = inningsBefore.currentOver.legalBalls + (isLegal ? 1 : 0);
+
+      // Persist complete lossless delivery row
+      await client.query(
+        `INSERT INTO balls (
+           match_id, match_cycle_id, innings_id, seq, over_number, delivery_index,
+           legal_ball_count, striker_id, non_striker_id, bowler_id,
+           batter_runs, extra_runs, extra_type, total_runs,
+           is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
+           secondary_extra_type, secondary_extra_runs, completed_runs,
+           boundary_type, batters_crossed, free_hit_delivery, next_batter_id
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, $12, $13, $14,
+           $15, $16, $17, $18,
+           $19, $20, $21,
+           $22, $23, $24, $25
+         )`,
+        [
+          match.id,
+          cycleId,
+          activeInningsId,
+          nextSeq,
+          overNumber,
+          deliveryIndex,
+          legalBallCount,
+          delivery.strikerId,
+          delivery.nonStrikerId,
+          delivery.bowlerId,
+          delivery.batterRuns,
+          delivery.extraRuns,
+          delivery.extraType,
+          totalRunsOnBall,
+          Boolean(delivery.isWicket),
+          delivery.wicketType ?? null,
+          delivery.dismissedPlayerId ?? null,
+          isLegal,
+          delivery.secondaryExtraType ?? 'none',
+          delivery.secondaryExtraRuns ?? 0,
+          delivery.completedRuns ?? null,
+          delivery.boundary ?? 'none',
+          Boolean(delivery.battersCrossed),
+          inningsBefore.freeHitActive,
+          delivery.nextBatterId ?? null,
+        ],
+      );
+
+      // Determine updated innings stats for the innings that was just bowled
+      const inningsJustBowled =
+        events.some((e) => e.type === 'INNINGS_COMPLETED') && inningsBefore.inningsNumber === 1
+          ? stateAfter.firstInnings!
+          : stateAfter.currentInnings;
+
+      await client.query(
+        `UPDATE innings
+         SET total_runs = $1,
+             wickets = $2,
+             legal_balls = $3,
+             status = $4,
+             updated_at = NOW()
+         WHERE id = $5`,
+        [
+          inningsJustBowled.totalRuns,
+          inningsJustBowled.wickets,
+          inningsJustBowled.legalBalls,
+          inningsJustBowled.completed ? 'completed' : 'live',
+          activeInningsId,
+        ],
+      );
+
+      let nextCycleId = cycleId;
+      let persistedState: MatchState = stateAfter;
+
+      // If innings 1 completed, create innings 2 row immediately
+      if (
+        events.some((e) => e.type === 'INNINGS_COMPLETED') &&
+        inningsBefore.inningsNumber === 1 &&
+        stateAfter.phase !== 'completed'
+      ) {
+        const inn2 = stateAfter.currentInnings;
+        await client.query(
+          `INSERT INTO innings (match_cycle_id, innings_number, batting_team_id, bowling_team_id, target_runs, status)
+           VALUES ($1, 2, $2, $3, $4, 'live')
+           ON CONFLICT (match_cycle_id, innings_number) DO NOTHING`,
+          [cycleId, inn2.battingTeamId, inn2.bowlingTeamId, inn2.targetRuns],
+        );
+      }
+
+      // If match completed, archive result on current cycle & roll over to next cycle WITHOUT resetting last_seq
+      if (stateAfter.phase === 'completed' && stateAfter.result) {
+        await client.query(
+          `UPDATE match_cycles
+           SET status = 'completed',
+               winner_team_id = $1,
+               result_type = $2,
+               result_margin = $3,
+               result_summary = $4,
+               completed_at = NOW()
+           WHERE id = $5`,
+          [
+            stateAfter.result.winnerTeamId,
+            stateAfter.result.type,
+            stateAfter.result.margin,
+            stateAfter.result.summary,
+            cycleId,
+          ],
+        );
+
+        const nextCycleRes = await client.query<CycleRow>(
+          `INSERT INTO match_cycles (match_id, cycle_number, status)
+           VALUES ($1, $2, 'live')
+           RETURNING id, cycle_number`,
+          [match.id, cycleNumber + 1],
+        );
+        nextCycleId = nextCycleRes.rows[0]!.id;
+        cycleCache.set(nextCycleId, nextCycleRes.rows[0]!.cycle_number);
+
+        const freshState = await createFreshMatchStateFromDb(client, match, rosterCache);
+        persistedState = { ...freshState, lastSeq: nextSeq };
+
+        await client.query(
+          `INSERT INTO innings (match_cycle_id, innings_number, batting_team_id, bowling_team_id, status)
+           VALUES ($1, 1, $2, $3, 'live')`,
+          [
+            nextCycleId,
+            freshState.currentInnings.battingTeamId,
+            freshState.currentInnings.bowlingTeamId,
+          ],
+        );
+      }
+
+      const intervalSec = Math.max(0.25, opts.nextIntervalMs / 1000);
+      await client.query(
+        `UPDATE matches
+         SET last_seq = $1,
+             current_cycle_id = $2,
+             current_state = $3::jsonb,
+             next_delivery_at = NOW() + make_interval(secs => $4),
+             updated_at = NOW()
+         WHERE id = $5`,
+        [nextSeq, nextCycleId, JSON.stringify(persistedState), intervalSec, match.id],
+      );
+
+      const notification: CommittedBallNotification = {
+        applied: true,
+        matchId: match.id,
+        seq: nextSeq,
+        cycleId,
+        inningsNumber: inningsJustBowled.inningsNumber,
+        totalRuns: inningsJustBowled.totalRuns,
+        wickets: inningsJustBowled.wickets,
+        legalBalls: inningsJustBowled.legalBalls,
+        isWicket: Boolean(delivery.isWicket),
+        isBoundary: delivery.batterRuns === 4 || delivery.batterRuns === 6,
+        batterRuns: delivery.batterRuns,
+        extraRuns: delivery.extraRuns,
+        extraType: delivery.extraType,
+      };
+      return notification;
+    });
+  };
+}

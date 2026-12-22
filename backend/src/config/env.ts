@@ -47,6 +47,12 @@ const envSchema = z.object({
   ADMIN_SEED_EMAIL: z.string().email().optional(),
   ADMIN_SEED_PASSWORD: z.string().min(8).optional(),
   ADMIN_SEED_NAME: z.string().min(1).max(120).optional(),
+  SIMULATOR_ENABLED: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .default(true),
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(60_000).default(2500),
+  DEMO_MATCH_ID: z.string().min(1).max(64).default('demo'),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

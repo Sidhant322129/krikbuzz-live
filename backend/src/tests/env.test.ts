@@ -19,6 +19,9 @@ describe('loadEnv Zod v4 validation', () => {
       JWT_ISSUER: 'krikbuzz-live',
       JWT_AUDIENCE: 'krikbuzz-live-api',
       BCRYPT_SALT_ROUNDS: 10,
+      SIMULATOR_ENABLED: true,
+      SIMULATOR_INTERVAL_MS: 2500,
+      DEMO_MATCH_ID: 'demo',
     });
   });
 

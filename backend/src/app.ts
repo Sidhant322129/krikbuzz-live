@@ -5,9 +5,11 @@ import express, { type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
 import { createHealthRouter } from './routes/health.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
+import { createMatchRouter, type SimulateHandler } from './routes/match.routes.js';
 import { createAuthController } from './controllers/auth.controller.js';
 import { createAuthService } from './services/auth.service.js';
 import { createUserRepository, type UserRepository } from './repositories/user.repository.js';
+import { createMatchRepository, type MatchRepository } from './repositories/match.repository.js';
 import { createAuthenticateMiddleware } from './middleware/authenticate.js';
 import { createAuthRateLimiter, type AuthRateLimitOptions } from './middleware/auth-rate-limit.js';
 import type { PgPool } from './db/pool.js';
@@ -23,6 +25,8 @@ export interface CreateAppOptions {
   frontendDistDir?: string;
   dbPool?: PgPool | null;
   userRepository?: UserRepository | null;
+  matchRepository?: MatchRepository | null;
+  onSimulate?: SimulateHandler;
   tokenConfig?: TokenConfig;
   bcryptSaltRounds?: number;
   authRateLimit?: AuthRateLimitOptions;
@@ -106,6 +110,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const authRateLimiter = createAuthRateLimiter(options.authRateLimit);
 
   app.use('/api/auth', createAuthRouter(authController, authenticate, authRateLimiter));
+
+  const matchRepository =
+    options.matchRepository !== undefined
+      ? options.matchRepository
+      : options.dbPool
+        ? createMatchRepository(options.dbPool)
+        : null;
+
+  app.use('/api/matches', createMatchRouter(matchRepository, authenticate, options.onSimulate));
 
   if (options.registerTestRoutes) {
     options.registerTestRoutes(app, { authenticate });
