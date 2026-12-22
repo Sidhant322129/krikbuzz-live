@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { fetchApiHealth } from '../lib/health';
+import { LiveMatchPreview } from '../components/LiveMatchPreview';
 
 type ConnectionState =
   | { status: 'loading' }
@@ -127,6 +128,8 @@ export function HomePage() {
           </button>
         </div>
       </section>
+
+      {connection.status === 'connected' && <LiveMatchPreview matchId="demo" />}
 
       <section aria-labelledby="roadmap-heading" className="flex flex-col gap-3">
         <h2

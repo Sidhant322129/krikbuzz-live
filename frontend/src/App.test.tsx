@@ -75,7 +75,8 @@ describe('Krikbuzz Live application shell', () => {
     await waitFor(() => {
       expect(screen.getByText('API Connected')).toBeInTheDocument();
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const healthCalls = fetchSpy.mock.calls.filter(([url]) => url === '/api/health');
+    expect(healthCalls).toHaveLength(2);
   });
 
   it('toggles between dark and light themes and supports keyboard activation', async () => {
