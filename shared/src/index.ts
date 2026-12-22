@@ -63,6 +63,8 @@ export {
   commentaryReadyWsMessageSchema,
   askRequestSchema,
   askIntentSchema,
+  inningsSummaryHighlightSchema,
+  inningsSummarySchema,
   type CommentarySource,
   type CommentaryItem,
   type CommentaryListResponse,
@@ -72,6 +74,9 @@ export {
   type AskAnswerSource,
   type AskEvidence,
   type AskResponse,
+  type InningsSummary,
+  type InningsSummariesResponse,
+  type CatchUpSummaryResponse,
 } from './intelligence.js';
 
 export * from './cricket/index.js';

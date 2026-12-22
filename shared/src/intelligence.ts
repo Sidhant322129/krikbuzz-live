@@ -86,3 +86,43 @@ export interface AskResponse {
   readonly source: AskAnswerSource;
   readonly evidence: AskEvidence;
 }
+
+export const inningsSummaryHighlightSchema = z.string().min(4).max(200);
+
+export const inningsSummarySchema = z.object({
+  inningsId: z.string().min(1),
+  inningsNumber: z.number().int().min(1).max(2),
+  totalRuns: z.number().int().min(0),
+  wickets: z.number().int().min(0).max(10),
+  overs: z.string().min(1),
+  summaryText: z.string().min(4).max(400),
+  highlights: z.tuple([
+    inningsSummaryHighlightSchema,
+    inningsSummaryHighlightSchema,
+    inningsSummaryHighlightSchema,
+  ]),
+  source: z.enum(['ai', 'fallback']),
+  modelName: z.string().nullable(),
+  createdAt: z.string().min(1),
+});
+
+export type InningsSummary = z.infer<typeof inningsSummarySchema>;
+
+export interface InningsSummariesResponse {
+  readonly matchId: string;
+  readonly cycleId: string | null;
+  readonly summaries: InningsSummary[];
+}
+
+export interface CatchUpSummaryResponse {
+  readonly matchId: string;
+  readonly cycleId: string | null;
+  readonly fromSeq: number;
+  readonly toSeq: number;
+  readonly ballsMissed: number;
+  readonly runsScored: number;
+  readonly wicketsFallen: number;
+  readonly fours: number;
+  readonly sixes: number;
+  readonly summaryText: string;
+}

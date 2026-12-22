@@ -7,6 +7,7 @@ import { LeaderboardCard } from './LeaderboardCard';
 import { FanChatPanel } from './FanChatPanel';
 import { AiCommentaryFeed } from './AiCommentaryFeed';
 import { AskTheMatchPanel } from './AskTheMatchPanel';
+import { InningsSummaryCard } from './InningsSummaryCard';
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -273,6 +274,8 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           lastLeaderboardUpdate={stream.lastLeaderboardUpdate}
         />
       </div>
+
+      <InningsSummaryCard matchId={matchId} reconnectCount={stream.reconnectCount} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <AiCommentaryFeed

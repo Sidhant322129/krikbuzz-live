@@ -17,6 +17,7 @@ import {
 } from '../repositories/prediction.repository.js';
 import type { AskService } from '../services/ai/ask.service.js';
 import type { ModerationService } from '../services/ai/moderation.service.js';
+import type { SummaryService } from '../services/ai/summary.service.js';
 
 const sinceQuerySchema = z.coerce.number().int().min(0).default(0);
 const chatLimitSchema = z.coerce.number().int().min(1).max(100).default(30);
@@ -37,6 +38,7 @@ export interface ChatRouteDeps {
 export interface IntelligenceRouteDeps {
   commentaryRepository: CommentaryRepository | null;
   askService: AskService | null;
+  summaryService?: SummaryService | null;
 }
 
 export function createMatchRouter(
@@ -496,6 +498,71 @@ export function createMatchRouter(
     try {
       const response = await askService.answerQuestion(matchId, parsed.data.question);
       res.status(200).json(response);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('MATCH_NOT_FOUND:')) {
+        res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.get('/:id/summaries', async (req, res, next) => {
+    const summaryService = intelligenceDeps?.summaryService ?? null;
+    if (!summaryService) {
+      res.status(503).json({
+        error: 'Summary service is temporarily unavailable',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      res.status(400).json({ error: 'Invalid match ID', requestId: req.requestId });
+      return;
+    }
+
+    try {
+      const data = await summaryService.listSummaries(matchId);
+      res.status(200).json(data);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('MATCH_NOT_FOUND:')) {
+        res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.get('/:id/catch-up', async (req, res, next) => {
+    const summaryService = intelligenceDeps?.summaryService ?? null;
+    if (!summaryService) {
+      res.status(503).json({
+        error: 'Catch-up service is temporarily unavailable',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      res.status(400).json({ error: 'Invalid match ID', requestId: req.requestId });
+      return;
+    }
+
+    const parsedSince = sinceQuerySchema.safeParse(req.query.since ?? 0);
+    if (!parsedSince.success) {
+      res.status(400).json({
+        error: 'Query parameter "since" must be a non-negative integer',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    try {
+      const data = await summaryService.getCatchUp(matchId, parsedSince.data);
+      res.status(200).json(data);
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('MATCH_NOT_FOUND:')) {
         res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
