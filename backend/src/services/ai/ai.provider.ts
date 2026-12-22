@@ -35,6 +35,7 @@ export interface CircuitBreakerOptions {
 export class AiCircuitBreaker {
   private failures = 0;
   private openedAt: number | null = null;
+  private probeInFlight = false;
   private readonly failureThreshold: number;
   private readonly cooldownMs: number;
 
@@ -46,7 +47,9 @@ export class AiCircuitBreaker {
   canRequest(now: number = Date.now()): boolean {
     if (this.openedAt === null) return true;
     if (now - this.openedAt >= this.cooldownMs) {
-      // Half-open probe allowed
+      // Allow exactly ONE concurrent half-open probe to prevent thundering herd.
+      if (this.probeInFlight) return false;
+      this.probeInFlight = true;
       return true;
     }
     return false;
@@ -55,19 +58,23 @@ export class AiCircuitBreaker {
   recordSuccess(): void {
     this.failures = 0;
     this.openedAt = null;
+    this.probeInFlight = false;
   }
 
   recordFailure(now: number = Date.now()): boolean {
     this.failures += 1;
-    if (this.failures >= this.failureThreshold && this.openedAt === null) {
+    this.probeInFlight = false;
+    if (this.failures >= this.failureThreshold) {
+      const wasOpen = this.openedAt !== null;
       this.openedAt = now;
-      return true;
+      return !wasOpen;
     }
     return false;
   }
 
   isOpen(now: number = Date.now()): boolean {
-    return !this.canRequest(now);
+    if (this.openedAt === null) return false;
+    return now - this.openedAt < this.cooldownMs;
   }
 }
 

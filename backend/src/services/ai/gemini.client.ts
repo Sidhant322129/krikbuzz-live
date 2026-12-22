@@ -47,27 +47,27 @@ export function createGeminiProvider(options: GeminiClientOptions): AiProvider {
       }
 
       const start = performance.now();
-      let timer: NodeJS.Timeout | undefined;
-
-      const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(new AiServiceError('AI_TIMEOUT', 'Gemini request timed out', true));
-        }, request.timeoutMs);
-        timer.unref?.();
-      });
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, request.timeoutMs);
+      timer.unref?.();
 
       try {
-        const callPromise = client.models.generateContent({
+        const response = await client.models.generateContent({
           model: options.model,
           contents: request.prompt,
           config: {
             systemInstruction: request.systemInstruction,
             responseMimeType: 'application/json',
+            ...(request.jsonSchema ? { responseJsonSchema: request.jsonSchema } : {}),
             temperature: 0,
+            abortSignal: controller.signal,
           },
         });
 
-        const response = await Promise.race([callPromise, timeoutPromise]);
         const rawText = response.text ?? '';
         if (!rawText.trim()) {
           throw new AiServiceError('AI_MALFORMED_RESPONSE', 'Empty response from Gemini', false);
@@ -80,6 +80,13 @@ export function createGeminiProvider(options: GeminiClientOptions): AiProvider {
         };
       } catch (err) {
         if (err instanceof AiServiceError) throw err;
+        if (timedOut || controller.signal.aborted) {
+          throw new AiServiceError(
+            'AI_TIMEOUT',
+            'Gemini request timed out and was cancelled',
+            true,
+          );
+        }
         if (isRateLimitError(err)) {
           throw new AiServiceError(
             'AI_RATE_LIMITED',
@@ -94,7 +101,7 @@ export function createGeminiProvider(options: GeminiClientOptions): AiProvider {
           true,
         );
       } finally {
-        if (timer) clearTimeout(timer);
+        clearTimeout(timer);
       }
     },
   };
