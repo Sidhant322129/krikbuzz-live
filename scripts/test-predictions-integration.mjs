@@ -12,6 +12,8 @@ import {
   settleOverPredictionsInTx,
 } from '../backend/dist/repositories/prediction.repository.js';
 import { createDemoSimulatorRunner } from '../backend/dist/services/demo-simulator-runner.js';
+import { createModerationService } from '../backend/dist/services/ai/moderation.service.js';
+import { createLogger } from '../backend/dist/utils/logger.js';
 
 const { Pool } = pg;
 
@@ -65,11 +67,25 @@ async function run() {
 
   const pool = new Pool({ connectionString: dbUrl, max: 25 });
   const simRunner = createDemoSimulatorRunner(pool);
+  const deterministicModeration = createModerationService({
+    provider: {
+      name: 'ci-deterministic',
+      model: 'ci-mock-model',
+      isConfigured: true,
+      generateStructuredJson: async () => ({
+        rawText: JSON.stringify({ allowed: true, category: 'approved', reasonCode: 'safe_chat' }),
+        model: 'ci-mock-model',
+        latencyMs: 1,
+      }),
+    },
+    logger: createLogger('silent'),
+  });
   const app = createApp({
     nodeEnv: 'test',
     dbPool: pool,
     bcryptSaltRounds: 4,
     authRateLimit: { max: 1000, windowMs: 60_000 },
+    moderationService: deterministicModeration,
     onSimulate: (matchId) => simRunner(matchId, { force: true, nextIntervalMs: 2500 }),
     tokenConfig: {
       secret: testJwtSecret,
@@ -378,6 +394,76 @@ async function run() {
       cycle1Entries: lb1.length,
       cycle2Entries: lb2.length,
       topRankPoints: lb1[0].totalPoints,
+    };
+
+    // TEST G: Real PostgreSQL fan chat, moderation rejection, rate limit & cursor pagination
+    await pool.query(`DELETE FROM chat_messages WHERE match_id = 'demo'`);
+    const chatFanA = await signupFan(70);
+    const chatFanB = await signupFan(71);
+
+    // 6 concurrent messages from chatFanA -> exactly 5 accepted (201) and 1 rate-limited (429)
+    const burst = await Promise.all(
+      Array.from({ length: 6 }, (_, idx) =>
+        fetch(`${baseUrl}/api/matches/demo/chat`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${chatFanA.token}`,
+          },
+          body: JSON.stringify({ text: `Great shot ${idx + 1}!` }),
+        }),
+      ),
+    );
+    const burstStatuses = burst.map((r) => r.status);
+    assert.equal(burstStatuses.filter((s) => s === 201).length, 5, '5 chat msgs must pass');
+    assert.equal(burstStatuses.filter((s) => s === 429).length, 1, '6th chat msg must be 429');
+
+    // Separate fan has independent quota
+    const fanBPost = await fetch(`${baseUrl}/api/matches/demo/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${chatFanB.token}`,
+      },
+      body: JSON.stringify({ text: 'Fan B cheering!' }),
+    });
+    assert.equal(fanBPost.status, 201);
+
+    // Abusive message returns 422 and never enters public history
+    const fanC = await signupFan(72);
+    const badPost = await fetch(`${baseUrl}/api/matches/demo/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fanC.token}`,
+      },
+      body: JSON.stringify({ text: 'I will kill you!' }),
+    });
+    assert.equal(badPost.status, 422);
+
+    // Cursor pagination collects all 6 approved messages with zero duplicates or omissions
+    const seenIds = new Set();
+    let cursor = null;
+    let pages = 0;
+    do {
+      const qs = cursor ? `?limit=2&cursor=${encodeURIComponent(cursor)}` : '?limit=2';
+      const pageRes = await fetch(`${baseUrl}/api/matches/demo/chat${qs}`).then((r) => r.json());
+      for (const m of pageRes.messages) {
+        assert.ok(!seenIds.has(m.id), `Duplicate chat message ID in pagination: ${m.id}`);
+        assert.ok(!m.text.includes('kill you'), 'Rejected message leaked into history');
+        seenIds.add(m.id);
+      }
+      cursor = pageRes.nextCursor;
+      pages += 1;
+    } while (cursor && pages < 10);
+    assert.equal(seenIds.size, 6, `Expected 6 unique approved messages, got ${seenIds.size}`);
+    results.chatIntegration = {
+      fanABurst201: 5,
+      fanABurst429: 1,
+      fanBIndependent201: true,
+      abusiveRejected422: true,
+      paginatedUniqueMessages: seenIds.size,
+      pages,
     };
 
     console.log(JSON.stringify({ status: 'PASS', results }, null, 2));

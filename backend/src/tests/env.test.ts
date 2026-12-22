@@ -22,6 +22,10 @@ describe('loadEnv Zod v4 validation', () => {
       SIMULATOR_ENABLED: true,
       SIMULATOR_INTERVAL_MS: 2500,
       DEMO_MATCH_ID: 'demo',
+      GEMINI_MODEL: 'gemini-3.5-flash-lite',
+      AI_ENABLED: true,
+      AI_REQUEST_TIMEOUT_MS: 5000,
+      AI_MAX_RETRIES: 2,
     });
   });
 
