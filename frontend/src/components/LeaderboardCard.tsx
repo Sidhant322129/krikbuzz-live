@@ -6,10 +6,15 @@ import { fetchLeaderboard } from '../lib/predictions';
 
 interface LeaderboardCardProps {
   matchId: string;
+  reconnectCount: number;
   lastLeaderboardUpdate: LeaderboardUpdatedWsMessage | null;
 }
 
-export function LeaderboardCard({ matchId, lastLeaderboardUpdate }: LeaderboardCardProps) {
+export function LeaderboardCard({
+  matchId,
+  reconnectCount,
+  lastLeaderboardUpdate,
+}: LeaderboardCardProps) {
   const { user } = useAuth();
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [cycleNumber, setCycleNumber] = useState<number>(1);
@@ -51,7 +56,7 @@ export function LeaderboardCard({ matchId, lastLeaderboardUpdate }: LeaderboardC
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [matchId]);
+  }, [matchId, reconnectCount]);
 
   useEffect(() => {
     if (!lastLeaderboardUpdate) return;

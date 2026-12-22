@@ -14,7 +14,7 @@ import { fetchMyPredictions, PredictionApiError, submitPrediction } from '../lib
 
 interface PredictionPanelProps {
   matchId: string;
-  currentSeq: number;
+  reconnectCount: number;
   lastPredictionLocked: PredictionLockedWsMessage | null;
   lastOverSettled: OverSettledWsMessage | null;
 }
@@ -33,7 +33,7 @@ function pointsTone(pts: 0 | 3 | 10 | null): string {
 
 export function PredictionPanel({
   matchId,
-  currentSeq,
+  reconnectCount,
   lastPredictionLocked,
   lastOverSettled,
 }: PredictionPanelProps) {
@@ -70,13 +70,12 @@ export function PredictionPanel({
     [matchId, token],
   );
 
-  // Initial fetch & reconcile on reconnect / over cadence / user switch
-  const overBucketTick = currentSeq > 0 ? Math.floor(currentSeq / 6) : 0;
+  // Initial fetch & authoritative reconcile on WebSocket reconnect (never infer overs from seq / 6)
   useEffect(() => {
     const controller = new AbortController();
     void loadMine(controller.signal);
     return () => controller.abort();
-  }, [loadMine, overBucketTick]);
+  }, [loadMine, reconnectCount]);
 
   // Update immediately when WebSocket announces over locked
   useEffect(() => {

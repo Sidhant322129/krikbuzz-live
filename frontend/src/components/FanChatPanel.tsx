@@ -1,0 +1,337 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { MessageSquare, Send, ShieldAlert } from 'lucide-react';
+import {
+  CHAT_MAX_LENGTH,
+  type ChatWsMessage,
+  type PublicChatMessage,
+  type WsConnectionState,
+} from '@krikbuzz/shared';
+import { useAuth } from '../context/AuthContext';
+import { ChatApiError, fetchChatHistory, postChatMessage } from '../lib/chat';
+
+interface FanChatPanelProps {
+  matchId: string;
+  connectionStatus: WsConnectionState;
+  reconnectCount: number;
+  lastChatMessage: ChatWsMessage | null;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
+function mergeDeduplicated(
+  existing: PublicChatMessage[],
+  incoming: PublicChatMessage[],
+): PublicChatMessage[] {
+  const byId = new Map<string, PublicChatMessage>();
+  for (const m of existing) byId.set(m.id, m);
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => {
+    const tDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+    if (tDiff !== 0) return tDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function FanChatPanel({
+  matchId,
+  connectionStatus,
+  reconnectCount,
+  lastChatMessage,
+}: FanChatPanelProps) {
+  const { user, token } = useAuth();
+  const [messages, setMessages] = useState<PublicChatMessage[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+
+  const scrollToBottom = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    setNewWhileScrolledUp(0);
+  }, []);
+
+  const loadLatest = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const res = await fetchChatHistory(matchId, { limit: 30, signal });
+        if (signal?.aborted) return;
+        setMessages((prev) => mergeDeduplicated(prev, res.messages));
+        setNextCursor((prev) => prev ?? res.nextCursor);
+        setError(null);
+      } catch (err) {
+        if (signal?.aborted) return;
+        setError(err instanceof Error ? err.message : 'Unable to load chat');
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [matchId],
+  );
+
+  // Initial fetch & reconcile on WebSocket reconnect
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadLatest(controller.signal);
+    return () => controller.abort();
+  }, [loadLatest, reconnectCount]);
+
+  // Append incoming WebSocket chat_message safely with deduplication
+  useEffect(() => {
+    if (!lastChatMessage || lastChatMessage.matchId !== matchId) return;
+    setMessages((prev) => {
+      if (prev.some((m) => m.id === lastChatMessage.message.id)) return prev;
+      return mergeDeduplicated(prev, [lastChatMessage.message]);
+    });
+    if (isNearBottomRef.current) {
+      requestAnimationFrame(scrollToBottom);
+    } else {
+      setNewWhileScrolledUp((n) => n + 1);
+    }
+  }, [lastChatMessage, matchId, scrollToBottom]);
+
+  // Rate-limit countdown timer
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const id = window.setTimeout(() => setCooldownSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(id);
+  }, [cooldownSeconds]);
+
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom) setNewWhileScrolledUp(0);
+  };
+
+  const handleLoadEarlier = async () => {
+    if (!nextCursor || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const res = await fetchChatHistory(matchId, { limit: 30, cursor: nextCursor });
+      setMessages((prev) => mergeDeduplicated(res.messages, prev));
+      setNextCursor(res.nextCursor);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load earlier messages');
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
+  const handleSend = async () => {
+    const trimmed = draft.trim();
+    if (!token || !trimmed || sending || cooldownSeconds > 0) return;
+
+    setSending(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const res = await postChatMessage(matchId, token, trimmed);
+      setMessages((prev) => mergeDeduplicated(prev, [res.message]));
+      setDraft('');
+      setNotice('Message posted.');
+      requestAnimationFrame(scrollToBottom);
+    } catch (err) {
+      if (err instanceof ChatApiError) {
+        if (err.status === 429 && err.retryAfterSeconds) {
+          setCooldownSeconds(err.retryAfterSeconds);
+        }
+        setError(err.message);
+      } else {
+        setError('Could not send message. Please try again.');
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSend();
+    }
+  };
+
+  return (
+    <section
+      aria-labelledby="fan-chat-heading"
+      className="flex flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
+        <div>
+          <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--kb-accent)] uppercase">
+            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            Live Fan Chat
+          </p>
+          <h2 id="fan-chat-heading" className="mt-0.5 text-lg font-bold text-[var(--kb-text)]">
+            Match Discussion
+          </h2>
+        </div>
+        <span className="rounded-full bg-[var(--kb-surface-muted)] px-2.5 py-1 text-[11px] font-semibold text-[var(--kb-text-muted)] uppercase">
+          {connectionStatus}
+        </span>
+      </div>
+
+      <div aria-live="polite" className="sr-only">
+        {notice ?? error ?? ''}
+      </div>
+
+      <div
+        ref={listRef}
+        onScroll={handleScroll}
+        className="mt-3 flex h-72 flex-col gap-2.5 overflow-y-auto pr-1"
+      >
+        {nextCursor && (
+          <button
+            type="button"
+            disabled={loadingEarlier}
+            onClick={() => void handleLoadEarlier()}
+            className="mx-auto mb-1 rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 py-1 text-[11px] font-semibold text-[var(--kb-text-muted)] hover:border-[var(--kb-accent)]"
+          >
+            {loadingEarlier ? 'Loading…' : 'Load earlier messages'}
+          </button>
+        )}
+
+        {loading && messages.length === 0 ? (
+          <p className="my-auto text-center text-sm text-[var(--kb-text-muted)]">Loading chat…</p>
+        ) : messages.length === 0 ? (
+          <p className="my-auto text-center text-sm text-[var(--kb-text-muted)]">
+            No messages yet. Be the first fan to react to the match!
+          </p>
+        ) : (
+          messages.map((msg) => {
+            const isOwn = user?.id === msg.userId;
+            return (
+              <div
+                key={msg.id}
+                className={`flex items-start gap-2.5 rounded-xl px-3 py-2 text-sm ${
+                  isOwn ? 'bg-[var(--kb-accent-soft)]' : 'bg-[var(--kb-surface-muted)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--kb-surface)] text-[10px] font-bold text-[var(--kb-text)]"
+                >
+                  {getInitials(msg.displayName)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-[var(--kb-text)]">
+                      {msg.displayName}
+                      {isOwn && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-[var(--kb-accent)] uppercase">
+                          You
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--kb-text-muted)]">
+                      {new Date(msg.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 break-words text-xs leading-relaxed text-[var(--kb-text)] sm:text-sm">
+                    {msg.text}
+                  </p>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {newWhileScrolledUp > 0 && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className="mt-2 self-center rounded-full bg-[var(--kb-accent)] px-3 py-1 text-[11px] font-semibold text-white"
+        >
+          {newWhileScrolledUp} new message{newWhileScrolledUp > 1 ? 's' : ''} ↓
+        </button>
+      )}
+
+      {error && (
+        <p
+          role="alert"
+          className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[var(--kb-danger)]"
+        >
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
+
+      <div className="mt-3 border-t border-[var(--kb-border)] pt-3">
+        {!user || !token ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[var(--kb-text-muted)]">
+              Sign in to join the moderated live fan chat.
+            </p>
+            <Link
+              to="/login"
+              className="inline-flex h-9 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--kb-accent-hover)]"
+            >
+              Sign in to chat
+            </Link>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <label htmlFor="fan-chat-input" className="sr-only">
+              Chat message
+            </label>
+            <div className="flex items-end gap-2">
+              <textarea
+                id="fan-chat-input"
+                rows={2}
+                maxLength={CHAT_MAX_LENGTH}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="React to the match… (Enter to send, Shift+Enter for newline)"
+                className="min-h-[44px] flex-1 resize-none rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 py-2 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
+              />
+              <button
+                type="button"
+                disabled={sending || cooldownSeconds > 0 || !draft.trim()}
+                onClick={() => void handleSend()}
+                aria-label="Send message"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--kb-accent)] text-white transition-colors hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Send className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-[var(--kb-text-muted)]">
+              <span>
+                {cooldownSeconds > 0
+                  ? `Rate limit: wait ${cooldownSeconds}s`
+                  : sending
+                    ? 'Moderating & sending…'
+                    : 'AI-moderated · English, Hindi & Hinglish'}
+              </span>
+              <span className="font-mono">
+                {draft.length}/{CHAT_MAX_LENGTH}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

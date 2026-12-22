@@ -4,6 +4,7 @@ import type { BallWsMessage, WsConnectionState } from '@krikbuzz/shared';
 import { useMatchStream } from '../hooks/useMatchStream';
 import { PredictionPanel } from './PredictionPanel';
 import { LeaderboardCard } from './LeaderboardCard';
+import { FanChatPanel } from './FanChatPanel';
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -260,12 +261,23 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <PredictionPanel
           matchId={matchId}
-          currentSeq={currentSeq}
+          reconnectCount={stream.reconnectCount}
           lastPredictionLocked={stream.lastPredictionLocked}
           lastOverSettled={stream.lastOverSettled}
         />
-        <LeaderboardCard matchId={matchId} lastLeaderboardUpdate={stream.lastLeaderboardUpdate} />
+        <LeaderboardCard
+          matchId={matchId}
+          reconnectCount={stream.reconnectCount}
+          lastLeaderboardUpdate={stream.lastLeaderboardUpdate}
+        />
       </div>
+
+      <FanChatPanel
+        matchId={matchId}
+        connectionStatus={stream.status}
+        reconnectCount={stream.reconnectCount}
+        lastChatMessage={stream.lastChatMessage}
+      />
     </div>
   );
 }

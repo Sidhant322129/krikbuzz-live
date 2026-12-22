@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ballWsMessageSchema,
+  chatWsMessageSchema,
   type BallWsMessage,
+  type ChatWsMessage,
   type LeaderboardUpdatedWsMessage,
   type OverSettledWsMessage,
   type PredictionLockedWsMessage,
@@ -11,11 +13,13 @@ import {
 export interface MatchStreamSnapshot {
   status: WsConnectionState;
   lastSeq: number;
+  reconnectCount: number;
   balls: BallWsMessage[];
   latestBall: BallWsMessage | null;
   lastPredictionLocked: PredictionLockedWsMessage | null;
   lastOverSettled: OverSettledWsMessage | null;
   lastLeaderboardUpdate: LeaderboardUpdatedWsMessage | null;
+  lastChatMessage: ChatWsMessage | null;
   error: string | null;
 }
 
@@ -73,12 +77,14 @@ function normalizeRestBall(
 export function useMatchStream(matchId: string, initialSince: number | null): MatchStreamSnapshot {
   const [status, setStatus] = useState<WsConnectionState>('CONNECTING');
   const [lastSeq, setLastSeq] = useState<number>(initialSince ?? 0);
+  const [reconnectCount, setReconnectCount] = useState<number>(0);
   const [balls, setBalls] = useState<BallWsMessage[]>([]);
   const [lastPredictionLocked, setLastPredictionLocked] =
     useState<PredictionLockedWsMessage | null>(null);
   const [lastOverSettled, setLastOverSettled] = useState<OverSettledWsMessage | null>(null);
   const [lastLeaderboardUpdate, setLastLeaderboardUpdate] =
     useState<LeaderboardUpdatedWsMessage | null>(null);
+  const [lastChatMessage, setLastChatMessage] = useState<ChatWsMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const lastSeqRef = useRef<number>(initialSince ?? 0);
@@ -242,7 +248,11 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
 
       socket.addEventListener('open', () => {
         if (!isActive()) return;
+        const wasReconnect = attemptRef.current > 0;
         attemptRef.current = 0;
+        if (wasReconnect) {
+          setReconnectCount((c) => c + 1);
+        }
         setError(null);
         setStatus(pendingBufferRef.current.size > 0 ? 'CATCHING_UP' : 'LIVE');
       });
@@ -265,6 +275,13 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
               }
               if (msgType === 'leaderboard_updated') {
                 setLastLeaderboardUpdate(raw as LeaderboardUpdatedWsMessage);
+                return;
+              }
+              if (msgType === 'chat_message') {
+                const parsedChat = chatWsMessageSchema.safeParse(raw);
+                if (parsedChat.success) {
+                  setLastChatMessage(parsedChat.data);
+                }
                 return;
               }
             }
@@ -351,11 +368,13 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   return {
     status,
     lastSeq,
+    reconnectCount,
     balls,
     latestBall: balls[0] ?? null,
     lastPredictionLocked,
     lastOverSettled,
     lastLeaderboardUpdate,
+    lastChatMessage,
     error,
   };
 }
