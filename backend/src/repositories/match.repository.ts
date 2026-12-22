@@ -67,7 +67,14 @@ export interface PersistBallInput {
 export interface MatchRepository {
   listMatches(): Promise<MatchSummary[]>;
   getMatchById(matchId: string): Promise<MatchSummary | null>;
+  getLastSeq(matchId: string): Promise<number | null>;
   getBallsSince(matchId: string, sinceSeq: number, limit?: number): Promise<PersistedBall[]>;
+  getBallsRange(
+    matchId: string,
+    afterSeq: number,
+    throughSeq: number,
+    pageSize?: number,
+  ): Promise<PersistedBall[]>;
   persistBallAtomically(input: PersistBallInput): Promise<PersistedBall>;
 }
 
@@ -203,6 +210,33 @@ export function createMatchRepository(pool: PgPool): MatchRepository {
       ]);
       const row = result.rows[0];
       return row ? mapMatchSummary(row) : null;
+    },
+
+    async getLastSeq(matchId: string): Promise<number | null> {
+      const result = await pool.query<{ last_seq: string }>(
+        'SELECT last_seq FROM matches WHERE id = $1',
+        [matchId],
+      );
+      const row = result.rows[0];
+      return row ? toSafeSeq(row.last_seq) : null;
+    },
+
+    async getBallsRange(
+      matchId: string,
+      afterSeq: number,
+      throughSeq: number,
+      pageSize: number = 200,
+    ): Promise<PersistedBall[]> {
+      const safePage = Math.min(Math.max(1, Math.floor(pageSize)), 500);
+      const result = await pool.query<BallRow>(
+        `SELECT *
+         FROM balls
+         WHERE match_id = $1 AND seq > $2 AND seq <= $3
+         ORDER BY seq ASC
+         LIMIT $4`,
+        [matchId, afterSeq, throughSeq, safePage],
+      );
+      return result.rows.map(mapBall);
     },
 
     async getBallsSince(

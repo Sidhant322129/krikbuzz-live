@@ -2,13 +2,21 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { closePool, createPool } from './db/pool.js';
-import { createDemoSimulatorRunner } from './services/demo-simulator-runner.js';
+import { attachWebSocketServer } from './realtime/websocket-server.js';
+import { createMatchRepository } from './repositories/match.repository.js';
+import {
+  createDemoSimulatorRunner,
+  type CommittedBallNotification,
+} from './services/demo-simulator-runner.js';
 import { createMatchSimulatorService } from './services/simulator.service.js';
 import { createLogger } from './utils/logger.js';
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
 const dbPool = createPool(env, logger);
+const matchRepository = dbPool ? createMatchRepository(dbPool) : null;
+
+let broadcastBall: ((msg: CommittedBallNotification['wsMessage']) => void) | null = null;
 
 const simulator =
   dbPool && env.SIMULATOR_ENABLED
@@ -18,6 +26,20 @@ const simulator =
         matchId: env.DEMO_MATCH_ID,
         logger,
         runTick: createDemoSimulatorRunner(dbPool),
+        onCommitted: (result) => {
+          const notif = result as CommittedBallNotification;
+          if (notif.wsMessage && broadcastBall) {
+            try {
+              broadcastBall(notif.wsMessage);
+            } catch (err) {
+              logger.error('Post-commit broadcast failed', {
+                matchId: notif.matchId,
+                seq: notif.seq,
+                error: err instanceof Error ? err.message : 'Unknown error',
+              });
+            }
+          }
+        },
       })
     : null;
 
@@ -25,6 +47,7 @@ const app = createApp({
   nodeEnv: env.NODE_ENV,
   logger,
   dbPool,
+  matchRepository,
   bcryptSaltRounds: env.BCRYPT_SALT_ROUNDS,
   onSimulate: simulator ? (matchId) => simulator.triggerManual(matchId) : undefined,
   tokenConfig: {
@@ -35,8 +58,14 @@ const app = createApp({
   },
 });
 
-// Single HTTP server so native WebSocket (ws) can attach on /ws in Phase 3.2
+// Single HTTP server serving REST (/api/*), compiled SPA, and native WebSocket (/ws)
 const server = http.createServer(app);
+const realtimeHub = attachWebSocketServer({
+  server,
+  matchRepository,
+  logger,
+});
+broadcastBall = (msg) => realtimeHub.broadcaster.broadcastBall(msg);
 
 let shuttingDown = false;
 
@@ -52,8 +81,12 @@ function shutdown(signal: NodeJS.Signals): void {
   }, 10_000);
   forceExitTimer.unref();
 
-  const stopSimulator = simulator ? simulator.stop() : Promise.resolve();
-  void stopSimulator.finally(() => {
+  const stopAll = Promise.all([
+    simulator ? simulator.stop() : Promise.resolve(),
+    realtimeHub.close(),
+  ]);
+
+  void stopAll.finally(() => {
     server.close((err) => {
       clearTimeout(forceExitTimer);
       if (err) {

@@ -127,10 +127,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
   // Never serve index.html for missing /api routes
   app.use('/api', apiNotFoundHandler);
 
-  // Reserve /ws path for WebSocket upgrade (handled on HTTP server in Phase 3)
+  // Reserve /ws path for WebSocket upgrade (handled by attachWebSocketServer on HTTP server)
   app.use('/ws', (_req, res) => {
     res.status(426).json({
-      error: 'Upgrade Required: WebSocket endpoint is not active in Phase 1.2',
+      error: 'Upgrade Required: connect with WebSocket protocol on /ws?matchId=<id>&since=<seq>',
     });
   });
 

@@ -21,3 +21,4 @@ export {
 } from './auth.js';
 
 export * from './cricket/index.js';
+export * from './realtime/index.js';

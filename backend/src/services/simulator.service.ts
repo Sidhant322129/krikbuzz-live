@@ -4,6 +4,8 @@ export interface SimulatorTickResult {
   applied: boolean;
   seq?: number;
   reason?: string;
+  /** Database-computed remaining wait duration when reason === 'not_due'. */
+  retryAfterMs?: number;
 }
 
 export interface SimulatorServiceOptions {
@@ -73,11 +75,18 @@ export function createMatchSimulatorService(
 
       if (!force) {
         const now = performance.now();
-        // Deadline-aware scheduling: advance from prior deadline so DB latency does not drift
-        // intervals outward, while clamping to >= now + 50ms so we never burst-fire catch-up balls.
-        const candidate = (nextDeadlineMs ?? now) + options.intervalMs;
-        nextDeadlineMs = Math.max(now + 50, candidate);
-        scheduleNext(nextDeadlineMs - now);
+        if (!result.applied && result.reason === 'not_due' && result.retryAfterMs !== undefined) {
+          // Wait the exact DB-computed remaining duration instead of skipping a full interval.
+          const waitMs = Math.max(50, Math.min(options.intervalMs, result.retryAfterMs));
+          nextDeadlineMs = now + waitMs;
+          scheduleNext(waitMs);
+        } else {
+          // Deadline-aware scheduling: advance from prior deadline so DB latency does not drift
+          // intervals outward, while clamping to >= now + 50ms so we never burst-fire catch-up balls.
+          const candidate = (nextDeadlineMs ?? now) + options.intervalMs;
+          nextDeadlineMs = Math.max(now + 50, candidate);
+          scheduleNext(nextDeadlineMs - now);
+        }
       }
       return result;
     } catch (err) {

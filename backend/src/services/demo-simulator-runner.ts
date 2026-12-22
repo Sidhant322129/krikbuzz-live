@@ -4,6 +4,7 @@ import {
   isLegalExtra,
   replayDeliveries,
   type BoundaryType,
+  type BallWsMessage,
   type DeliveryEventInput,
   type ExtraType,
   type MatchState,
@@ -24,6 +25,7 @@ interface LockedMatchRow {
   current_cycle_id: string | null;
   current_state: MatchState | null;
   is_due: boolean;
+  retry_after_ms: number;
 }
 
 interface CycleRow {
@@ -114,6 +116,14 @@ function isValidSnapshot(
   const s = snapshot as Partial<MatchState>;
   if (!s.config || s.config.matchId !== matchId) return false;
   if (!s.currentInnings || typeof s.currentInnings.totalRuns !== 'number') return false;
+  if (
+    typeof s.currentInnings.strikerId !== 'string' ||
+    typeof s.currentInnings.nonStrikerId !== 'string'
+  ) {
+    return false;
+  }
+  // Reject missing/null snapshot sequence when committed deliveries already exist.
+  if (expectedLastSeq > 0 && s.lastSeq !== expectedLastSeq) return false;
   if (s.lastSeq !== null && s.lastSeq !== undefined && s.lastSeq !== expectedLastSeq) return false;
   return true;
 }
@@ -155,16 +165,7 @@ export interface CommittedBallNotification extends SimulatorTickResult {
   applied: true;
   matchId: string;
   seq: number;
-  cycleId: string;
-  inningsNumber: number;
-  totalRuns: number;
-  wickets: number;
-  legalBalls: number;
-  isWicket: boolean;
-  isBoundary: boolean;
-  batterRuns: number;
-  extraRuns: number;
-  extraType: string;
+  wsMessage: BallWsMessage;
 }
 
 /**
@@ -193,7 +194,8 @@ export function createDemoSimulatorRunner(pool: PgPool) {
            last_seq,
            current_cycle_id,
            current_state,
-           (NOW() >= next_delivery_at) AS is_due
+           (NOW() >= next_delivery_at) AS is_due,
+           GREATEST(0, EXTRACT(EPOCH FROM (next_delivery_at - NOW())) * 1000)::int AS retry_after_ms
          FROM matches
          WHERE id = $1
          FOR UPDATE`,
@@ -206,7 +208,11 @@ export function createDemoSimulatorRunner(pool: PgPool) {
       }
 
       if (!opts.force && !match.is_due) {
-        return { applied: false, reason: 'not_due' };
+        return {
+          applied: false,
+          reason: 'not_due',
+          retryAfterMs: Math.max(50, match.retry_after_ms),
+        };
       }
 
       const prevSeq = Number(match.last_seq);
@@ -441,16 +447,46 @@ export function createDemoSimulatorRunner(pool: PgPool) {
         applied: true,
         matchId: match.id,
         seq: nextSeq,
-        cycleId,
-        inningsNumber: inningsJustBowled.inningsNumber,
-        totalRuns: inningsJustBowled.totalRuns,
-        wickets: inningsJustBowled.wickets,
-        legalBalls: inningsJustBowled.legalBalls,
-        isWicket: Boolean(delivery.isWicket),
-        isBoundary: delivery.batterRuns === 4 || delivery.batterRuns === 6,
-        batterRuns: delivery.batterRuns,
-        extraRuns: delivery.extraRuns,
-        extraType: delivery.extraType,
+        wsMessage: {
+          type: 'ball',
+          matchId: match.id,
+          seq: nextSeq,
+          cycleId,
+          inningsNumber: inningsJustBowled.inningsNumber,
+          overNumber,
+          deliveryIndex,
+          legalBallCount,
+          strikerId: delivery.strikerId,
+          nonStrikerId: delivery.nonStrikerId,
+          bowlerId: delivery.bowlerId,
+          batterRuns: delivery.batterRuns,
+          extraRuns: delivery.extraRuns,
+          extraType: delivery.extraType,
+          secondaryExtraType: delivery.secondaryExtraType ?? 'none',
+          secondaryExtraRuns: delivery.secondaryExtraRuns ?? 0,
+          totalRuns: totalRunsOnBall,
+          isLegalDelivery: isLegal,
+          isWicket: Boolean(delivery.isWicket),
+          wicketType: delivery.wicketType ?? null,
+          dismissedPlayerId: delivery.dismissedPlayerId ?? null,
+          boundaryType: delivery.boundary ?? 'none',
+          freeHitDelivery: inningsBefore.freeHitActive,
+          bowledAt: new Date().toISOString(),
+          replayed: false,
+          score: {
+            inningsNumber: inningsJustBowled.inningsNumber,
+            totalRuns: inningsJustBowled.totalRuns,
+            wickets: inningsJustBowled.wickets,
+            legalBalls: inningsJustBowled.legalBalls,
+            overs: `${Math.floor(inningsJustBowled.legalBalls / 6)}.${inningsJustBowled.legalBalls % 6}`,
+            runRate:
+              inningsJustBowled.legalBalls > 0
+                ? Number(
+                    ((inningsJustBowled.totalRuns * 6) / inningsJustBowled.legalBalls).toFixed(2),
+                  )
+                : 0,
+          },
+        },
       };
       return notification;
     });
