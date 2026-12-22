@@ -104,3 +104,41 @@ krikbuzz-live/
 4. **Replay-to-live correctness:** On `/ws?matchId=<id>&since=<seq>`, the server subscribes the socket to live events first (buffering them), queries PostgreSQL for `seq > since`, streams historical deliveries, then flushes buffered live events strictly deduplicated and sorted by `seq`.
 5. **Single-origin deployment:** In production on Render, the backend serves `/api/*`, `/ws`, and the compiled React SPA from one public origin, avoiding CORS complexity.
 6. **Zero secret leakage:** Strict `.gitignore`, strict TLS CA verification (`rejectUnauthorized: true`), parameterized SQL, and no backend secrets in `VITE_*` variables.
+
+## 4. Database ER Diagram (Phase 2.1 Schema)
+
+```mermaid
+erDiagram
+    users ||--o{ predictions : places
+    users ||--o{ chat_messages : posts
+    users ||--o{ push_subscriptions : owns
+
+    teams ||--o{ players : rosters
+    teams ||--o{ matches : plays
+
+    matches ||--o{ match_cycles : loops_as
+    matches ||--o{ balls : sequences
+    matches ||--o{ chat_messages : hosts
+    matches ||--o{ predictions : scopes
+
+    match_cycles ||--o{ innings : contains
+    match_cycles ||--o{ balls : groups
+    match_cycles ||--o{ predictions : isolates
+
+    innings ||--o{ balls : records
+    innings ||--o| innings_summaries : summarizes
+
+    balls ||--o| ball_commentary : annotates
+```
+
+## 5. Key Database Patterns
+
+- **Reconnect replay query:**
+  ```sql
+  SELECT * FROM balls
+  WHERE match_id = $1 AND seq > $2
+  ORDER BY seq ASC;
+  ```
+- **Sequence allocation:** `matches.last_seq` advances monotonically inside the same transaction that inserts into `balls` (`UPDATE matches SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq`). Because `UNIQUE (match_id, seq)` is enforced, concurrent writers cannot create duplicate sequence numbers, and looping the `'demo'` match creates a new `match_cycles` row without ever resetting `last_seq`.
+- **RLS note:** All 13 tables have `ENABLE ROW LEVEL SECURITY` and revoke `PUBLIC`/`anon`/`authenticated` access. The backend's privileged connection role bypasses RLS, so JWT RBAC + parameterized queries enforce authorization at the API layer.
+

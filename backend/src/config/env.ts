@@ -1,0 +1,83 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+
+const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const DEFAULT_ENV_FILE = path.join(BACKEND_ROOT, '.env');
+
+/**
+ * Loads backend/.env via Node.js 22 native process.loadEnvFile when present.
+ * Never overwrites already-set process.env variables (so Render env vars always win).
+ * Works identically whether invoked from monorepo root or backend/ workspace.
+ */
+export function loadLocalEnvFile(envFilePath: string = DEFAULT_ENV_FILE): boolean {
+  if (!fs.existsSync(envFilePath)) {
+    return false;
+  }
+  process.loadEnvFile(envFilePath);
+  return true;
+}
+
+/**
+ * Resolves a path relative to the backend/ package root if not already absolute.
+ */
+export function resolveBackendPath(targetPath: string): string {
+  return path.isAbsolute(targetPath) ? targetPath : path.resolve(BACKEND_ROOT, targetPath);
+}
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+  HOST: z.string().min(1).default('0.0.0.0'),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info'),
+  DATABASE_URL: z.string().min(1).optional(),
+  SUPABASE_CA_CERT_PATH: z.string().min(1).optional(),
+  PG_POOL_MAX: z.coerce.number().int().min(1).max(20).default(5),
+  PG_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5000),
+  PG_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300_000).default(30_000),
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters').optional(),
+  JWT_EXPIRES_IN: z.string().min(1).default('24h'),
+  JWT_ISSUER: z.string().min(1).default('krikbuzz-live'),
+  JWT_AUDIENCE: z.string().min(1).default('krikbuzz-live-api'),
+  BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(4).max(15).default(10),
+  DEMO_FAN_EMAIL: z.string().email().optional(),
+  DEMO_FAN_PASSWORD: z.string().min(8).optional(),
+  DEMO_FAN_NAME: z.string().min(1).max(120).optional(),
+  ADMIN_SEED_EMAIL: z.string().email().optional(),
+  ADMIN_SEED_PASSWORD: z.string().min(8).optional(),
+  ADMIN_SEED_NAME: z.string().min(1).max(120).optional(),
+});
+
+export type AppEnv = z.infer<typeof envSchema>;
+
+/**
+ * Parse and validate runtime environment variables.
+ * When called with no argument, loads backend/.env first (if it exists) without
+ * overriding platform-injected environment variables (Render, CI, shell).
+ * GET /api/health continues to work with zero external DB credentials configured.
+ */
+export function loadEnv(source?: NodeJS.ProcessEnv): AppEnv {
+  if (source === undefined) {
+    loadLocalEnvFile();
+  }
+  const normalized: NodeJS.ProcessEnv = { ...(source ?? process.env) };
+  if (normalized.DATABASE_URL === '') delete normalized.DATABASE_URL;
+  if (normalized.SUPABASE_CA_CERT_PATH === '') delete normalized.SUPABASE_CA_CERT_PATH;
+  if (normalized.JWT_SECRET === '') delete normalized.JWT_SECRET;
+  if (normalized.DEMO_FAN_EMAIL === '') delete normalized.DEMO_FAN_EMAIL;
+  if (normalized.DEMO_FAN_PASSWORD === '') delete normalized.DEMO_FAN_PASSWORD;
+  if (normalized.DEMO_FAN_NAME === '') delete normalized.DEMO_FAN_NAME;
+  if (normalized.ADMIN_SEED_EMAIL === '') delete normalized.ADMIN_SEED_EMAIL;
+  if (normalized.ADMIN_SEED_PASSWORD === '') delete normalized.ADMIN_SEED_PASSWORD;
+  if (normalized.ADMIN_SEED_NAME === '') delete normalized.ADMIN_SEED_NAME;
+
+  const result = envSchema.safeParse(normalized);
+  if (!result.success) {
+    const formatted = result.error.issues
+      .map((issue) => `${issue.path.join('.') || 'env'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid environment configuration: ${formatted}`);
+  }
+  return result.data;
+}

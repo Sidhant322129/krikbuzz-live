@@ -1,0 +1,77 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { loadEnv, loadLocalEnvFile, resolveBackendPath } from '../config/env.js';
+
+describe('loadEnv Zod v4 validation', () => {
+  it('applies safe defaults with no external credentials required', () => {
+    const env = loadEnv({});
+    expect(env).toEqual({
+      NODE_ENV: 'development',
+      PORT: 3001,
+      HOST: '0.0.0.0',
+      LOG_LEVEL: 'info',
+      PG_POOL_MAX: 5,
+      PG_CONNECTION_TIMEOUT_MS: 5000,
+      PG_IDLE_TIMEOUT_MS: 30_000,
+      JWT_EXPIRES_IN: '24h',
+      JWT_ISSUER: 'krikbuzz-live',
+      JWT_AUDIENCE: 'krikbuzz-live-api',
+      BCRYPT_SALT_ROUNDS: 10,
+    });
+  });
+
+  it('loads a local .env file without overriding pre-existing process.env values', () => {
+    const tmpEnv = path.join(os.tmpdir(), `krikbuzz-test-${Date.now()}.env`);
+    fs.writeFileSync(tmpEnv, 'KRIKBUZZ_TEST_A=from_file\nKRIKBUZZ_TEST_B=from_file\n');
+    const prevA = process.env.KRIKBUZZ_TEST_A;
+    const prevB = process.env.KRIKBUZZ_TEST_B;
+    process.env.KRIKBUZZ_TEST_A = 'from_platform';
+    delete process.env.KRIKBUZZ_TEST_B;
+
+    try {
+      expect(loadLocalEnvFile(tmpEnv)).toBe(true);
+      expect(process.env.KRIKBUZZ_TEST_A).toBe('from_platform');
+      expect(process.env.KRIKBUZZ_TEST_B).toBe('from_file');
+      expect(loadLocalEnvFile(path.join(os.tmpdir(), 'does-not-exist-krikbuzz.env'))).toBe(false);
+    } finally {
+      if (prevA === undefined) delete process.env.KRIKBUZZ_TEST_A;
+      else process.env.KRIKBUZZ_TEST_A = prevA;
+      if (prevB === undefined) delete process.env.KRIKBUZZ_TEST_B;
+      else process.env.KRIKBUZZ_TEST_B = prevB;
+      fs.unlinkSync(tmpEnv);
+    }
+  });
+
+  it('resolves relative paths against backend/ root regardless of cwd', () => {
+    const resolved = resolveBackendPath('./certs/prod-ca-2021.crt');
+    expect(resolved).toMatch(/backend[\\/]certs[\\/]prod-ca-2021\.crt$/);
+  });
+
+  it('coerces valid PORT string and accepts valid overrides', () => {
+    const env = loadEnv({
+      NODE_ENV: 'production',
+      PORT: '8080',
+      HOST: '127.0.0.1',
+      LOG_LEVEL: 'warn',
+    });
+    expect(env.PORT).toBe(8080);
+    expect(env.NODE_ENV).toBe('production');
+    expect(env.HOST).toBe('127.0.0.1');
+    expect(env.LOG_LEVEL).toBe('warn');
+  });
+
+  it('rejects invalid port values', () => {
+    expect(() => loadEnv({ PORT: '0' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadEnv({ PORT: '65536' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadEnv({ PORT: '-1' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadEnv({ PORT: 'abc' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadEnv({ PORT: '3001.5' })).toThrow(/Invalid environment configuration/);
+  });
+
+  it('rejects invalid NODE_ENV and LOG_LEVEL values', () => {
+    expect(() => loadEnv({ NODE_ENV: 'staging' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadEnv({ LOG_LEVEL: 'verbose' })).toThrow(/Invalid environment configuration/);
+  });
+});
