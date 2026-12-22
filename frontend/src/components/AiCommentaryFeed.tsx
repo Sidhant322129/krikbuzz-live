@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Bot, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bot, RefreshCw, Sparkles } from 'lucide-react';
 import type {
   CommentaryItem,
   CommentaryListResponse,
@@ -22,25 +22,50 @@ export function AiCommentaryFeed({
   const [nextBeforeSeq, setNextBeforeSeq] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Generation guard prevents stale HTTP responses from overwriting newer state.
+  const reqIdRef = useRef(0);
 
   const loadLatest = useCallback(
     async (signal?: AbortSignal) => {
+      const myReqId = ++reqIdRef.current;
       try {
         const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/commentary?limit=12`, {
           headers: { Accept: 'application/json' },
           cache: 'no-store',
           signal,
         });
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`Commentary unavailable (HTTP ${res.status})`);
         const data = (await res.json()) as CommentaryListResponse;
-        if (signal?.aborted) return;
-        setCycleId(data.cycleId);
-        setItems(data.items);
-        setNextBeforeSeq(data.nextBeforeSeq);
-      } catch {
-        // Keep current list on transient error
+        if (signal?.aborted || reqIdRef.current !== myReqId) return;
+
+        setCycleId((prevCycle) => {
+          if (prevCycle && data.cycleId && prevCycle !== data.cycleId) {
+            // New match cycle rolled over: replace prior cycle items cleanly.
+            setItems(data.items);
+            setNextBeforeSeq(data.nextBeforeSeq);
+            return data.cycleId;
+          }
+          setItems((prev) => {
+            const byKey = new Map<string, CommentaryItem>();
+            for (const item of prev) byKey.set(`${item.cycleId}:${item.seq}`, item);
+            for (const item of data.items) byKey.set(`${item.cycleId}:${item.seq}`, item);
+            return [...byKey.values()].sort((a, b) => b.seq - a.seq);
+          });
+          setNextBeforeSeq((prevBefore) =>
+            prevBefore !== null && data.nextBeforeSeq !== null
+              ? Math.min(prevBefore, data.nextBeforeSeq)
+              : (prevBefore ?? data.nextBeforeSeq),
+          );
+          return data.cycleId;
+        });
+        setError(null);
+      } catch (err) {
+        if (signal?.aborted || reqIdRef.current !== myReqId) return;
+        setError(err instanceof Error ? err.message : 'Unable to load commentary.');
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal?.aborted && reqIdRef.current === myReqId) setLoading(false);
       }
     },
     [matchId],
@@ -52,15 +77,24 @@ export function AiCommentaryFeed({
     return () => controller.abort();
   }, [loadLatest, reconnectCount]);
 
+  // Patch live commentary_ready updates in place without refetching the whole feed on every ball.
   useEffect(() => {
     if (!lastCommentaryReady || lastCommentaryReady.matchId !== matchId) return;
     if (cycleId && lastCommentaryReady.cycleId !== cycleId) return;
+
     setItems((prev) => {
-      const idx = prev.findIndex((i) => i.seq === lastCommentaryReady.seq);
+      const idx = prev.findIndex(
+        (i) => i.cycleId === lastCommentaryReady.cycleId && i.seq === lastCommentaryReady.seq,
+      );
       if (idx >= 0) {
+        const existing = prev[idx]!;
+        // Never let a late fallback replace a verified AI commentary item.
+        if (existing.source === 'ai' && lastCommentaryReady.source === 'fallback') {
+          return prev;
+        }
         const next = [...prev];
         next[idx] = {
-          ...next[idx]!,
+          ...existing,
           text: lastCommentaryReady.text,
           source: lastCommentaryReady.source,
           status: lastCommentaryReady.source === 'ai' ? 'generated' : 'fallback',
@@ -69,8 +103,7 @@ export function AiCommentaryFeed({
       }
       return prev;
     });
-    void loadLatest();
-  }, [lastCommentaryReady, matchId, cycleId, loadLatest]);
+  }, [lastCommentaryReady, matchId, cycleId]);
 
   const handleLoadMore = async () => {
     if (!nextBeforeSeq || loadingMore) return;
@@ -80,15 +113,18 @@ export function AiCommentaryFeed({
         `/api/matches/${encodeURIComponent(matchId)}/commentary?limit=12&beforeSeq=${nextBeforeSeq}`,
         { headers: { Accept: 'application/json' }, cache: 'no-store' },
       );
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`Unable to load earlier commentary (HTTP ${res.status})`);
       const data = (await res.json()) as CommentaryListResponse;
       setItems((prev) => {
-        const bySeq = new Map<number, CommentaryItem>();
-        for (const item of prev) bySeq.set(item.seq, item);
-        for (const item of data.items) bySeq.set(item.seq, item);
-        return [...bySeq.values()].sort((a, b) => b.seq - a.seq);
+        const byKey = new Map<string, CommentaryItem>();
+        for (const item of prev) byKey.set(`${item.cycleId}:${item.seq}`, item);
+        for (const item of data.items) byKey.set(`${item.cycleId}:${item.seq}`, item);
+        return [...byKey.values()].sort((a, b) => b.seq - a.seq);
       });
       setNextBeforeSeq(data.nextBeforeSeq);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load earlier commentary.');
     } finally {
       setLoadingMore(false);
     }
@@ -109,12 +145,28 @@ export function AiCommentaryFeed({
             Live Match Feed
           </h2>
         </div>
-        <span className="text-[11px] font-medium text-[var(--kb-text-muted)]">
-          AI & verified fallback labeled
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-medium text-[var(--kb-text-muted)]">
+            AI &amp; fallback labeled
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadLatest()}
+            aria-label="Refresh commentary"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-accent)] hover:text-[var(--kb-text)]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      <div className="mt-3 flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
+      {error && (
+        <p role="alert" className="mt-2 text-xs font-medium text-[var(--kb-danger)]">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-3 flex max-h-72 flex-col gap-2 overflow-y-auto pr-1" aria-live="polite">
         {loading && items.length === 0 ? (
           <p className="text-sm text-[var(--kb-text-muted)]">Loading commentary…</p>
         ) : items.length === 0 ? (

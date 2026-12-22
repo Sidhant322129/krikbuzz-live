@@ -33,6 +33,15 @@ interface CommentaryRow {
   model_name: string | null;
 }
 
+export interface CommentaryCoverageStats {
+  total: number;
+  pending: number;
+  generated: number;
+  fallback: number;
+  failed: number;
+  aiCoveragePct: number;
+}
+
 export interface CommentaryRepository {
   saveCommentaryBySeq(params: {
     matchId: string;
@@ -48,6 +57,9 @@ export interface CommentaryRepository {
     limit?: number;
     beforeSeq?: number;
   }): Promise<CommentaryListResponse>;
+  listPendingCommentary(matchId: string, limit?: number): Promise<CommentaryRow[]>;
+  claimPendingCommentary(matchId: string, limit?: number): Promise<CommentaryRow[]>;
+  getCommentaryCoverageStats(matchId: string): Promise<CommentaryCoverageStats>;
   getPlayerNames(playerIds: string[]): Promise<Map<string, string>>;
 }
 
@@ -65,7 +77,8 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
                commentary_text = EXCLUDED.commentary_text,
                model_name = EXCLUDED.model_name,
                error_code = EXCLUDED.error_code,
-               updated_at = NOW()`,
+               updated_at = NOW()
+           WHERE NOT (ball_commentary.source = 'ai' AND EXCLUDED.source = 'fallback')`,
         [
           params.matchId,
           params.seq,
@@ -77,6 +90,125 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
         ],
       );
       return (res.rowCount ?? 0) > 0;
+    },
+
+    async listPendingCommentary(matchId: string, limit = 10): Promise<CommentaryRow[]> {
+      const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 50);
+      const res = await pool.query<CommentaryRow>(
+        `SELECT
+           b.seq,
+           b.match_id,
+           b.match_cycle_id,
+           i.innings_number,
+           b.over_number,
+           b.legal_ball_count,
+           b.batter_runs,
+           b.extra_runs,
+           b.extra_type,
+           b.total_runs,
+           b.is_wicket,
+           b.wicket_type,
+           b.boundary_type,
+           b.free_hit_delivery,
+           b.bowled_at,
+           ps.name AS striker_name,
+           pb.name AS bowler_name,
+           bc.commentary_text,
+           bc.status,
+           bc.source,
+           bc.model_name
+         FROM ball_commentary bc
+         INNER JOIN balls b ON b.id = bc.ball_id
+         INNER JOIN innings i ON i.id = b.innings_id
+         INNER JOIN players ps ON ps.id = b.striker_id
+         INNER JOIN players pb ON pb.id = b.bowler_id
+         WHERE b.match_id = $1
+           AND bc.status = 'pending'
+         ORDER BY b.seq ASC
+         LIMIT $2`,
+        [matchId, safeLimit],
+      );
+      return res.rows;
+    },
+
+    /**
+     * Atomically claims pending commentary rows using FOR UPDATE SKIP LOCKED
+     * so concurrent workers never claim or process the same ball simultaneously.
+     * Bumps updated_at to act as a lightweight lease timestamp.
+     */
+    async claimPendingCommentary(matchId: string, limit = 10): Promise<CommentaryRow[]> {
+      const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 50);
+      const res = await pool.query<CommentaryRow>(
+        `WITH claimable AS (
+           SELECT bc.id
+           FROM ball_commentary bc
+           INNER JOIN balls b ON b.id = bc.ball_id
+           WHERE b.match_id = $1
+             AND bc.status = 'pending'
+             AND (bc.error_code IS NULL OR bc.updated_at < NOW() - INTERVAL '30 seconds')
+           ORDER BY b.seq ASC
+           LIMIT $2
+           FOR UPDATE OF bc SKIP LOCKED
+         ),
+         claimed AS (
+           UPDATE ball_commentary bc
+           SET error_code = 'claimed',
+               updated_at = NOW()
+           FROM claimable c
+           WHERE bc.id = c.id
+           RETURNING bc.ball_id, bc.commentary_text, bc.status, bc.source, bc.model_name
+         )
+         SELECT
+           b.seq,
+           b.match_id,
+           b.match_cycle_id,
+           i.innings_number,
+           b.over_number,
+           b.legal_ball_count,
+           b.batter_runs,
+           b.extra_runs,
+           b.extra_type,
+           b.total_runs,
+           b.is_wicket,
+           b.wicket_type,
+           b.boundary_type,
+           b.free_hit_delivery,
+           b.bowled_at,
+           ps.name AS striker_name,
+           pb.name AS bowler_name,
+           cl.commentary_text,
+           cl.status,
+           cl.source,
+           cl.model_name
+         FROM claimed cl
+         INNER JOIN balls b ON b.id = cl.ball_id
+         INNER JOIN innings i ON i.id = b.innings_id
+         INNER JOIN players ps ON ps.id = b.striker_id
+         INNER JOIN players pb ON pb.id = b.bowler_id
+         ORDER BY b.seq ASC`,
+        [matchId, safeLimit],
+      );
+      return res.rows;
+    },
+
+    async getCommentaryCoverageStats(matchId: string): Promise<CommentaryCoverageStats> {
+      const res = await pool.query<{ status: string; cnt: string }>(
+        `SELECT bc.status, COUNT(*)::text AS cnt
+         FROM ball_commentary bc
+         INNER JOIN balls b ON b.id = bc.ball_id
+         WHERE b.match_id = $1
+         GROUP BY bc.status`,
+        [matchId],
+      );
+      const counts = { pending: 0, generated: 0, fallback: 0, failed: 0 };
+      for (const r of res.rows) {
+        if (r.status in counts) {
+          counts[r.status as keyof typeof counts] = Number(r.cnt);
+        }
+      }
+      const total = counts.pending + counts.generated + counts.fallback + counts.failed;
+      const aiCoveragePct = total > 0 ? Number(((counts.generated * 100) / total).toFixed(2)) : 0;
+      return { total, ...counts, aiCoveragePct };
     },
 
     async listCommentary(params): Promise<CommentaryListResponse> {

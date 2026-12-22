@@ -13,13 +13,36 @@ export interface AiQuotaConfig {
  * Default free-tier friendly budgets (total <= 15 RPM / 500 RPD by default).
  * Commentary has a strict cap so it can NEVER starve chat moderation or Ask the Match Q&A.
  */
-export const DEFAULT_AI_QUOTA_CONFIG: AiQuotaConfig = {
-  budgets: {
-    moderation: { maxPerMinute: 7, maxPerDay: 220 },
-    ask: { maxPerMinute: 5, maxPerDay: 160 },
-    commentary: { maxPerMinute: 3, maxPerDay: 120 },
-  },
-};
+function envPositiveInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : fallback;
+}
+
+/**
+ * Loads workload budgets from environment variables with safe free-tier defaults
+ * (total <= 15 RPM / 500 RPD). Commentary is strictly capped so it never starves
+ * chat moderation or Ask the Match Q&A.
+ */
+export function loadAiQuotaConfigFromEnv(): AiQuotaConfig {
+  return {
+    budgets: {
+      moderation: {
+        maxPerMinute: envPositiveInt('AI_MODERATION_RPM', 7),
+        maxPerDay: envPositiveInt('AI_MODERATION_RPD', 220),
+      },
+      ask: {
+        maxPerMinute: envPositiveInt('AI_ASK_RPM', 5),
+        maxPerDay: envPositiveInt('AI_ASK_RPD', 160),
+      },
+      commentary: {
+        maxPerMinute: envPositiveInt('AI_COMMENTARY_RPM', 3),
+        maxPerDay: envPositiveInt('AI_COMMENTARY_RPD', 120),
+      },
+    },
+  };
+}
 
 export interface AiQuotaStats {
   aiAccepted: number;
@@ -54,7 +77,7 @@ export class AiQuotaManager {
     ask: { aiAccepted: 0, quotaRejected: 0, fallbackUsed: 0 },
   };
 
-  constructor(private readonly config: AiQuotaConfig = DEFAULT_AI_QUOTA_CONFIG) {}
+  constructor(private readonly config: AiQuotaConfig = loadAiQuotaConfigFromEnv()) {}
 
   tryConsume(workload: AiWorkload, now: number = Date.now()): boolean {
     const budget = this.config.budgets[workload];

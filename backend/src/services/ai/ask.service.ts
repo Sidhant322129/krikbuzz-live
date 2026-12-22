@@ -344,7 +344,7 @@ export function buildGroundedAnswer(
     case 'last_over':
       if (snap.lastOverNumber === null || snap.lastOverRuns === null) {
         return {
-          answer: 'No over has been completed or started yet in this innings.',
+          answer: 'No over has been completed yet in this innings.',
           intent,
           source: 'direct_db',
           evidence: { ...baseEvidence, toolName: 'getLastOverSummary' },
@@ -386,7 +386,24 @@ export function buildGroundedAnswer(
 
     case 'player_stats': {
       const qLower = question.toLowerCase();
-      const matched = snap.players.find((p) => qLower.includes(p.name.toLowerCase()));
+      let matched = snap.players.find((p) => qLower.includes(p.name.toLowerCase()));
+      if (!matched) {
+        const partialMatches = snap.players.filter((p) =>
+          p.name
+            .toLowerCase()
+            .split(/\s+/)
+            .some((part) => part.length >= 4 && qLower.includes(part)),
+        );
+        if (partialMatches.length > 1) {
+          return {
+            answer: `Multiple players match that name (${partialMatches.map((p) => p.name).join(', ')}). Please specify the full player name.`,
+            intent: 'unsupported',
+            source: 'unsupported',
+            evidence: { ...baseEvidence, toolName: 'getPlayerStats' },
+          };
+        }
+        matched = partialMatches[0];
+      }
       if (!matched) {
         return {
           answer: 'That player could not be found in the current match roster.',
@@ -489,12 +506,16 @@ async function loadMatchSnapshot(pool: PgPool, matchId: string): Promise<AskSnap
               b.is_wicket, b.wicket_type, b.dismissed_player_id
        FROM balls b
        INNER JOIN innings i ON i.id = b.innings_id
-       WHERE b.match_cycle_id = $1 AND i.innings_number = $2
+       WHERE b.match_cycle_id = $1
+         AND i.innings_number = $2
+         AND b.seq <= $3
        ORDER BY b.seq ASC`,
-      [match.current_cycle_id, inningsNumber],
+      [match.current_cycle_id, inningsNumber, Number(match.last_seq)],
     );
 
     const byOver = new Map<number, { runs: number; wickets: number }>();
+    const currentOverNumber = inn?.currentOver?.overNumber ?? 0;
+    let lastCompletedOverNumber: number | null = null;
     for (const r of bRes.rows) {
       if (r.boundary_type === 'four') fours += 1;
       if (r.boundary_type === 'six') sixes += 1;
@@ -510,9 +531,12 @@ async function loadMatchSnapshot(pool: PgPool, matchId: string): Promise<AskSnap
         });
       }
       byOver.set(r.over_number, ov);
-      lastOverNumber = r.over_number;
+      if (r.over_number < currentOverNumber || r.legal_ball_count >= 6) {
+        lastCompletedOverNumber = r.over_number;
+      }
     }
-    if (lastOverNumber !== null) {
+    lastOverNumber = lastCompletedOverNumber;
+    if (lastOverNumber !== null && byOver.has(lastOverNumber)) {
       const ov = byOver.get(lastOverNumber)!;
       lastOverRuns = ov.runs;
       lastOverWickets = ov.wickets;

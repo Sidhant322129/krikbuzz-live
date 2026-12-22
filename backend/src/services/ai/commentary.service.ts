@@ -19,6 +19,7 @@ export interface CommentaryContext {
   readonly totalRuns: number;
   readonly isWicket: boolean;
   readonly wicketType: WicketType | null;
+  readonly dismissedPlayerName?: string | null;
   readonly boundaryType: BoundaryType;
   readonly freeHitDelivery: boolean;
 }
@@ -55,8 +56,12 @@ export function buildFallbackCommentary(ctx: CommentaryContext): string {
   const fhPrefix = ctx.freeHitDelivery ? 'Free hit! ' : '';
 
   if (ctx.isWicket) {
+    const victim = ctx.dismissedPlayerName || ctx.batterName;
+    if (ctx.wicketType === 'run_out') {
+      return `${fhPrefix}${ballLabel}: WICKET! ${victim} is run out.`;
+    }
     const how = ctx.wicketType ? ctx.wicketType.replace('_', ' ') : 'out';
-    return `${fhPrefix}${ballLabel}: WICKET! ${ctx.bowlerName} dismisses ${ctx.batterName} (${how}).`;
+    return `${fhPrefix}${ballLabel}: WICKET! ${ctx.bowlerName} dismisses ${victim} (${how}).`;
   }
   if (ctx.extraType === 'wide') {
     return `${fhPrefix}${ballLabel}: Wide from ${ctx.bowlerName}, ${ctx.totalRuns} extra run${ctx.totalRuns === 1 ? '' : 's'} added.`;
@@ -134,6 +139,7 @@ export function createCommentaryService(options: {
           innings: ctx.inningsNumber,
           batter: ctx.batterName,
           bowler: ctx.bowlerName,
+          ...(ctx.isWicket ? { dismissedPlayer: ctx.dismissedPlayerName || ctx.batterName } : {}),
           batterRuns: ctx.batterRuns,
           extraType: ctx.extraType,
           extraRuns: ctx.extraRuns,
@@ -170,6 +176,30 @@ export function createCommentaryService(options: {
         }
         if (!ctx.isWicket && /\b(wicket|dismissed|bowled out)\b/i.test(text)) {
           return fallback('contradicted_wicket');
+        }
+        if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && /\bsix\b/i.test(text)) {
+          return fallback('contradicted_boundary');
+        }
+        if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && /\bfour\b/i.test(text)) {
+          return fallback('contradicted_boundary');
+        }
+        if (
+          ctx.isWicket &&
+          ctx.wicketType === 'run_out' &&
+          new RegExp(
+            `dismissed by\\s+${ctx.bowlerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+            'i',
+          ).test(text)
+        ) {
+          return fallback('run_out_attributed_to_bowler');
+        }
+        if (
+          ctx.isWicket &&
+          ctx.wicketType === 'run_out' &&
+          ctx.dismissedPlayerName &&
+          !text.toLowerCase().includes(ctx.dismissedPlayerName.toLowerCase())
+        ) {
+          return fallback('missing_dismissed_player');
         }
         if (
           ctx.isWicket &&

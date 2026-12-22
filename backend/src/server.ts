@@ -45,6 +45,7 @@ const moderationService = createModerationService({
   logger,
   timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
   maxRetries: env.AI_MAX_RETRIES,
+  quotaManager,
 });
 const commentaryRepository = dbPool ? createCommentaryRepository(dbPool) : null;
 const commentaryService = createCommentaryService({
@@ -81,10 +82,9 @@ const simulator =
                 const ws = notif.wsMessage;
                 void (async () => {
                   try {
-                    const names = await commentaryRepository.getPlayerNames([
-                      ws.strikerId,
-                      ws.bowlerId,
-                    ]);
+                    const idsToLookup = [ws.strikerId, ws.bowlerId];
+                    if (ws.dismissedPlayerId) idsToLookup.push(ws.dismissedPlayerId);
+                    const names = await commentaryRepository.getPlayerNames(idsToLookup);
                     const generated = await commentaryService.generateForDelivery({
                       matchId: ws.matchId,
                       cycleId: ws.cycleId,
@@ -94,6 +94,9 @@ const simulator =
                       legalBallCount: ws.legalBallCount,
                       batterName: names.get(ws.strikerId) ?? 'Batter',
                       bowlerName: names.get(ws.bowlerId) ?? 'Bowler',
+                      dismissedPlayerName: ws.dismissedPlayerId
+                        ? (names.get(ws.dismissedPlayerId) ?? null)
+                        : null,
                       batterRuns: ws.batterRuns,
                       extraRuns: ws.extraRuns,
                       extraType: ws.extraType,
@@ -231,6 +234,68 @@ server.listen(env.PORT, env.HOST, () => {
     simulatorEnabled: Boolean(simulator),
   });
   simulator?.start();
+
+  // Recover any unfinished pending commentary jobs left behind by a prior crash/restart.
+  if (commentaryRepository) {
+    void (async () => {
+      try {
+        const pendingRows = await commentaryRepository.claimPendingCommentary(
+          env.DEMO_MATCH_ID,
+          20,
+        );
+        for (const row of pendingRows) {
+          const seq = Number(row.seq);
+          const generated = await commentaryService.generateForDelivery({
+            matchId: row.match_id,
+            cycleId: row.match_cycle_id,
+            seq,
+            inningsNumber: row.innings_number,
+            overNumber: row.over_number,
+            legalBallCount: row.legal_ball_count,
+            batterName: row.striker_name,
+            bowlerName: row.bowler_name,
+            batterRuns: row.batter_runs,
+            extraRuns: row.extra_runs,
+            extraType: row.extra_type,
+            totalRuns: row.total_runs,
+            isWicket: row.is_wicket,
+            wicketType: row.wicket_type,
+            boundaryType: row.boundary_type ?? 'none',
+            freeHitDelivery: Boolean(row.free_hit_delivery),
+          });
+          const saved = await commentaryRepository.saveCommentaryBySeq({
+            matchId: row.match_id,
+            seq,
+            text: generated.text,
+            status: generated.status,
+            source: generated.source,
+            modelName: generated.modelName,
+            errorCode: generated.errorCode,
+          });
+          if (saved && broadcastMatchEvent) {
+            broadcastMatchEvent({
+              type: 'commentary_ready',
+              matchId: row.match_id,
+              cycleId: row.match_cycle_id,
+              seq,
+              text: generated.text,
+              source: generated.source,
+            });
+          }
+        }
+        if (pendingRows.length > 0) {
+          logger.info('Recovered pending commentary jobs after startup', {
+            matchId: env.DEMO_MATCH_ID,
+            count: pendingRows.length,
+          });
+        }
+      } catch (err) {
+        logger.warn('Pending commentary startup recovery failed', {
+          error: err instanceof Error ? err.message : 'Unknown error',
+        });
+      }
+    })();
+  }
 });
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

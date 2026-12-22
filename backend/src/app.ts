@@ -24,6 +24,7 @@ import {
   type SlidingWindowRateLimiter,
 } from './middleware/chat-rate-limit.js';
 import { createAskService, type AskService } from './services/ai/ask.service.js';
+import { createSummaryService, type SummaryService } from './services/ai/summary.service.js';
 import type { AiProvider } from './services/ai/ai.provider.js';
 import type { AiQuotaManager } from './services/ai/ai.quota.js';
 import type { ModerationService } from './services/ai/moderation.service.js';
@@ -48,6 +49,7 @@ export interface CreateAppOptions {
   chatRepository?: ChatRepository | null;
   commentaryRepository?: CommentaryRepository | null;
   askService?: AskService | null;
+  summaryService?: SummaryService | null;
   aiProvider?: AiProvider | null;
   aiQuotaManager?: AiQuotaManager;
   moderationService?: ModerationService | null;
@@ -76,6 +78,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  if (isProduction) {
+    // Trust strictly one reverse-proxy hop (Render) so rate limiting uses the real client IP
+    // without trusting arbitrary spoofed X-Forwarded-For headers.
+    app.set('trust proxy', 1);
+  }
   app.use(
     helmet({
       contentSecurityPolicy: isProduction
@@ -178,6 +185,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
           })
         : null;
 
+  const summaryService =
+    options.summaryService !== undefined
+      ? options.summaryService
+      : options.dbPool
+        ? createSummaryService(options.dbPool)
+        : null;
+
   const chatRateLimiter = options.chatRateLimiter ?? createSlidingWindowRateLimiter();
 
   app.use(
@@ -196,6 +210,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       {
         commentaryRepository,
         askService,
+        summaryService,
       },
     ),
   );

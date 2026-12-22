@@ -2,6 +2,7 @@ import { moderationDecisionSchema, type ModerationDecision } from '@krikbuzz/sha
 import type { Logger } from '../../utils/logger.js';
 import { AiServiceError } from './ai.errors.js';
 import { AiCircuitBreaker, type AiProvider, type ModerationResult } from './ai.provider.js';
+import type { AiQuotaManager } from './ai.quota.js';
 
 const MODERATION_SYSTEM_INSTRUCTION = `You are a strict cricket live-chat safety moderator.
 Classify the USER_MESSAGE inside <message>...</message> tags.
@@ -82,6 +83,7 @@ export interface ModerationServiceOptions {
   timeoutMs?: number;
   maxRetries?: number;
   circuitBreaker?: AiCircuitBreaker;
+  quotaManager?: AiQuotaManager;
 }
 
 export interface ModerationService {
@@ -138,6 +140,20 @@ export function createModerationService(options: ModerationServiceOptions): Mode
 
       let lastErr: unknown = null;
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        // Enforce moderation quota before EVERY actual provider attempt, including retries.
+        if (options.quotaManager && !options.quotaManager.tryConsume('moderation')) {
+          return {
+            decision: {
+              allowed: false,
+              category: 'other',
+              reasonCode: 'quota_exhausted',
+            },
+            source: 'provider_unavailable',
+            model: options.provider.model,
+            latencyMs: Number((performance.now() - start).toFixed(2)),
+          };
+        }
+
         try {
           const response = await options.provider.generateStructuredJson({
             systemInstruction: MODERATION_SYSTEM_INSTRUCTION,
