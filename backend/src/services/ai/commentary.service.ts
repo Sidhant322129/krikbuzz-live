@@ -39,6 +39,82 @@ const commentaryOutputSchema = z.strictObject({
     .refine((s) => s.length >= 6 && s.length <= 240, 'Commentary length out of range'),
 });
 
+const batchCommentaryJsonSchema = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          seq: { type: 'integer' },
+          text: { type: 'string' },
+        },
+        required: ['seq', 'text'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+const batchCommentaryOutputSchema = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      seq: z.number().int().positive(),
+      text: z
+        .string()
+        .transform((s) => s.trim())
+        .refine((s) => s.length >= 6 && s.length <= 240, 'Commentary length out of range'),
+    }),
+  ),
+});
+
+const BATCH_COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factually grounded cricket commentator.
+For EACH delivery in the input array, write ONE vivid but strictly factual sentence describing ONLY that delivery's verified data.
+Return ONLY JSON: {"items":[{"seq":<seq>,"text":"..."}]}. Include every input seq exactly once.
+NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.`;
+
+/**
+ * Shared factual validator for both single-delivery and batched AI commentary.
+ * Returns null if grounded and valid, otherwise a concise rejection errorCode.
+ */
+export function validateCommentaryText(ctx: CommentaryContext, text: string): string | null {
+  if (FORBIDDEN_HALLUCINATIONS.test(text)) {
+    return 'hallucinated_fact';
+  }
+  if (!ctx.isWicket && /\b(wicket|dismissed|bowled out)\b/i.test(text)) {
+    return 'contradicted_wicket';
+  }
+  if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && /\bsix\b/i.test(text)) {
+    return 'contradicted_boundary';
+  }
+  if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && /\bfour\b/i.test(text)) {
+    return 'contradicted_boundary';
+  }
+  if (
+    ctx.isWicket &&
+    ctx.wicketType === 'run_out' &&
+    new RegExp(
+      `dismissed by\\s+${ctx.bowlerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+      'i',
+    ).test(text)
+  ) {
+    return 'run_out_attributed_to_bowler';
+  }
+  if (
+    ctx.isWicket &&
+    ctx.wicketType === 'run_out' &&
+    ctx.dismissedPlayerName &&
+    !text.toLowerCase().includes(ctx.dismissedPlayerName.toLowerCase())
+  ) {
+    return 'missing_dismissed_player';
+  }
+  if (ctx.isWicket && !/\b(wicket|out|dismiss|bowled|caught|lbw|run out|stumped)\b/i.test(text)) {
+    return 'missing_wicket_fact';
+  }
+  return null;
+}
+
 const COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factually grounded cricket commentator.
 Write ONE vivid but strictly factual sentence describing ONLY the verified delivery data provided.
 NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.
@@ -98,6 +174,9 @@ export interface GeneratedCommentaryResult {
 
 export interface CommentaryService {
   generateForDelivery(ctx: CommentaryContext): Promise<GeneratedCommentaryResult>;
+  generateForBatch(
+    contexts: readonly CommentaryContext[],
+  ): Promise<Map<number, GeneratedCommentaryResult>>;
 }
 
 export function createCommentaryService(options: {
@@ -170,42 +249,9 @@ export function createCommentaryService(options: {
         }
 
         const text = validated.data.text;
-        // Reject hallucinated speeds/weather/crowd or wicket contradictions
-        if (FORBIDDEN_HALLUCINATIONS.test(text)) {
-          return fallback('hallucinated_fact');
-        }
-        if (!ctx.isWicket && /\b(wicket|dismissed|bowled out)\b/i.test(text)) {
-          return fallback('contradicted_wicket');
-        }
-        if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && /\bsix\b/i.test(text)) {
-          return fallback('contradicted_boundary');
-        }
-        if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && /\bfour\b/i.test(text)) {
-          return fallback('contradicted_boundary');
-        }
-        if (
-          ctx.isWicket &&
-          ctx.wicketType === 'run_out' &&
-          new RegExp(
-            `dismissed by\\s+${ctx.bowlerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
-            'i',
-          ).test(text)
-        ) {
-          return fallback('run_out_attributed_to_bowler');
-        }
-        if (
-          ctx.isWicket &&
-          ctx.wicketType === 'run_out' &&
-          ctx.dismissedPlayerName &&
-          !text.toLowerCase().includes(ctx.dismissedPlayerName.toLowerCase())
-        ) {
-          return fallback('missing_dismissed_player');
-        }
-        if (
-          ctx.isWicket &&
-          !/\b(wicket|out|dismiss|bowled|caught|lbw|run out|stumped)\b/i.test(text)
-        ) {
-          return fallback('missing_wicket_fact');
+        const rejection = validateCommentaryText(ctx, text);
+        if (rejection) {
+          return fallback(rejection);
         }
 
         breaker.recordSuccess();
@@ -224,6 +270,125 @@ export function createCommentaryService(options: {
           error: err instanceof Error ? err.message : 'Unknown error',
         });
         return fallback('provider_error');
+      }
+    },
+
+    async generateForBatch(
+      contexts: readonly CommentaryContext[],
+    ): Promise<Map<number, GeneratedCommentaryResult>> {
+      const results = new Map<number, GeneratedCommentaryResult>();
+      if (contexts.length === 0) return results;
+
+      const fillAllFallback = (errorCode: string): Map<number, GeneratedCommentaryResult> => {
+        for (const ctx of contexts) {
+          options.quotaManager.recordFallback('commentary');
+          results.set(ctx.seq, {
+            text: buildFallbackCommentary(ctx),
+            source: 'fallback',
+            status: 'fallback',
+            modelName: null,
+            errorCode,
+          });
+        }
+        return results;
+      };
+
+      if (!options.provider.isConfigured) {
+        return fillAllFallback('provider_disabled');
+      }
+      if (!options.quotaManager.tryConsume('commentary')) {
+        return fillAllFallback('quota_exhausted');
+      }
+      if (!breaker.canRequest()) {
+        return fillAllFallback('circuit_open');
+      }
+
+      try {
+        const prompt = JSON.stringify({
+          deliveries: contexts.map((ctx) => ({
+            seq: ctx.seq,
+            over: `${ctx.overNumber}.${ctx.legalBallCount}`,
+            innings: ctx.inningsNumber,
+            batter: ctx.batterName,
+            bowler: ctx.bowlerName,
+            ...(ctx.isWicket ? { dismissedPlayer: ctx.dismissedPlayerName || ctx.batterName } : {}),
+            batterRuns: ctx.batterRuns,
+            extraType: ctx.extraType,
+            extraRuns: ctx.extraRuns,
+            totalRuns: ctx.totalRuns,
+            isWicket: ctx.isWicket,
+            wicketType: ctx.wicketType,
+            boundaryType: ctx.boundaryType,
+            freeHit: ctx.freeHitDelivery,
+          })),
+        });
+
+        const response = await options.provider.generateStructuredJson({
+          systemInstruction: BATCH_COMMENTARY_SYSTEM_INSTRUCTION,
+          prompt,
+          timeoutMs,
+          jsonSchema: batchCommentaryJsonSchema,
+        });
+
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(response.rawText);
+        } catch {
+          return fillAllFallback('malformed_json');
+        }
+
+        const validated = batchCommentaryOutputSchema.safeParse(parsedJson);
+        if (!validated.success) {
+          return fillAllFallback('invalid_schema');
+        }
+
+        breaker.recordSuccess();
+        const bySeq = new Map(validated.data.items.map((item) => [item.seq, item.text]));
+
+        for (const ctx of contexts) {
+          const text = bySeq.get(ctx.seq);
+          if (!text) {
+            options.quotaManager.recordFallback('commentary');
+            results.set(ctx.seq, {
+              text: buildFallbackCommentary(ctx),
+              source: 'fallback',
+              status: 'fallback',
+              modelName: null,
+              errorCode: 'missing_batch_item',
+            });
+            continue;
+          }
+
+          const rejection = validateCommentaryText(ctx, text);
+          if (rejection) {
+            options.quotaManager.recordFallback('commentary');
+            results.set(ctx.seq, {
+              text: buildFallbackCommentary(ctx),
+              source: 'fallback',
+              status: 'fallback',
+              modelName: null,
+              errorCode: rejection,
+            });
+            continue;
+          }
+
+          results.set(ctx.seq, {
+            text,
+            source: 'ai',
+            status: 'generated',
+            modelName: response.model,
+            errorCode: null,
+          });
+        }
+
+        return results;
+      } catch (err) {
+        breaker.recordFailure();
+        options.logger.warn('Batched commentary AI failed; using explicit fallbacks', {
+          count: contexts.length,
+          error: err instanceof Error ? err.message : 'Unknown error',
+        });
+        return fillAllFallback('provider_error');
       }
     },
   };
