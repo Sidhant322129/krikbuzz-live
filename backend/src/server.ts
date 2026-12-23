@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { closePool, createPool } from './db/pool.js';
 import { attachWebSocketServer } from './realtime/websocket-server.js';
+import { createRedisRealtimeBridge } from './realtime/redis-bridge.js';
 import { createMatchRepository } from './repositories/match.repository.js';
 import { createCommentaryRepository } from './repositories/commentary.repository.js';
 import { AiQuotaManager } from './services/ai/ai.quota.js';
@@ -205,8 +206,24 @@ const realtimeHub = attachWebSocketServer({
   matchRepository,
   logger,
 });
-broadcastBall = (msg) => realtimeHub.broadcaster.broadcastBall(msg);
-broadcastMatchEvent = (msg) => realtimeHub.broadcaster.broadcastMatchEvent(msg);
+
+// Optional Redis Pub/Sub bridge for horizontal cross-instance WebSocket fan-out (G1).
+// Never blocks startup or crashes if Redis is unset/unavailable.
+const redisBridge = await createRedisRealtimeBridge({
+  redisUrl: env.REDIS_URL,
+  logger,
+  onRemoteBall: (msg) => realtimeHub.broadcaster.broadcastBall(msg),
+  onRemoteMatchEvent: (msg) => realtimeHub.broadcaster.broadcastMatchEvent(msg),
+});
+
+broadcastBall = (msg) => {
+  realtimeHub.broadcaster.broadcastBall(msg);
+  void redisBridge.publishBall(msg);
+};
+broadcastMatchEvent = (msg) => {
+  realtimeHub.broadcaster.broadcastMatchEvent(msg);
+  void redisBridge.publishMatchEvent(msg);
+};
 
 let shuttingDown = false;
 
@@ -224,6 +241,7 @@ function shutdown(signal: NodeJS.Signals): void {
 
   const stopAll = Promise.all([
     simulator ? simulator.stop() : Promise.resolve(),
+    redisBridge.close(),
     realtimeHub.close(),
   ]);
 

@@ -53,6 +53,7 @@ const envSchema = z.object({
     .default(true),
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(60_000).default(2500),
   DEMO_MATCH_ID: z.string().min(1).max(64).default('demo'),
+  REDIS_URL: z.string().min(1).optional(),
   GEMINI_API_KEY: z.string().min(1).optional(),
   GEMINI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
   AI_ENABLED: z
@@ -87,6 +88,7 @@ export function loadEnv(source?: NodeJS.ProcessEnv): AppEnv {
   if (normalized.ADMIN_SEED_NAME === '') delete normalized.ADMIN_SEED_NAME;
   if (normalized.GEMINI_API_KEY === '') delete normalized.GEMINI_API_KEY;
   if (normalized.GEMINI_MODEL === '') delete normalized.GEMINI_MODEL;
+  if (normalized.REDIS_URL === '') delete normalized.REDIS_URL;
 
   const result = envSchema.safeParse(normalized);
   if (!result.success) {
