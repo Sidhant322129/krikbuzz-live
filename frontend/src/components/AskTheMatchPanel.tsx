@@ -5,6 +5,8 @@ import {
   ChevronUp,
   Copy,
   HelpCircle,
+  Mic,
+  MicOff,
   Send,
   ShieldCheck,
   Trash2,
@@ -27,6 +29,28 @@ interface AskHistoryItem {
   response: AskResponse;
 }
 
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
 export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   const { user } = useAuth();
   const [question, setQuestion] = useState('');
@@ -35,6 +59,8 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   const [history, setHistory] = useState<AskHistoryItem[]>([]);
   const [showEvidence, setShowEvidence] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const speechSupported = getSpeechRecognitionCtor() !== null;
 
   // Clear scoped Q&A history on logout so another user session never inherits it.
   useEffect(() => {
@@ -96,6 +122,35 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
     }
   };
 
+  const handleVoiceAsk = () => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor || listening || loading) return;
+    try {
+      const rec = new Ctor();
+      rec.lang = 'en-IN';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      setListening(true);
+      setError(null);
+      rec.onresult = (event) => {
+        const transcript = event.results[0]?.[0]?.transcript?.trim();
+        if (transcript) {
+          setQuestion(transcript);
+          void ask(transcript);
+        }
+      };
+      rec.onerror = () => {
+        setListening(false);
+        setError('Voice input was unavailable. Please type your question.');
+      };
+      rec.onend = () => setListening(false);
+      rec.start();
+    } catch {
+      setListening(false);
+      setError('Voice input could not start in this browser.');
+    }
+  };
+
   return (
     <section
       aria-labelledby="ask-match-heading"
@@ -144,6 +199,26 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           placeholder="Ask in English or Hinglish about score, wickets, sixes…"
           className="h-11 flex-1 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
         />
+        {speechSupported && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleVoiceAsk}
+            aria-label={listening ? 'Listening for question' : 'Ask with voice'}
+            aria-pressed={listening}
+            className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors disabled:opacity-60 ${
+              listening
+                ? 'border-[var(--kb-danger)] bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]'
+                : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text)] hover:border-[var(--kb-accent)]'
+            }`}
+          >
+            {listening ? (
+              <MicOff className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Mic className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
         <button
           type="submit"
           disabled={loading || !question.trim()}

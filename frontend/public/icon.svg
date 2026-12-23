@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#090d16"/>
+  <circle cx="64" cy="64" r="42" fill="#10b981"/>
+  <path d="M40 44c18 14 30 26 48 40M44 36c18 14 30 26 48 40" stroke="#090d16" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <text x="64" y="114" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#e5e7eb">KL</text>
+</svg>
