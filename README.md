@@ -5,9 +5,10 @@ Real-time cricket match centre with AI-powered commentary, live predictions, fan
 
 ## Project Status
 
-- **Build status:** All mandatory (**M1–M7**), good-to-have (**G1–G2**), differentiating (**D3**, **D9**), and bonus (**B1** PWA manifest, **B3** Voice Ask) features implemented and verified on `main`.
-- **Verification:** `111/111` unit/API tests · `7/7` Playwright E2E · live dual-browser offline reconnect E2E · live 2-instance Docker Redis Pub/Sub · real PostgreSQL concurrency & MCC reconciliation · **20/20** consecutive green GitHub Actions CI runs.
-- **Deployment:** Single public origin ready on Render (pending external Render Web Service creation — see [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)).
+- **Build status:** All mandatory (**M1–M7**), good-to-have (**G1–G2**), differentiating (**D1**, **D2**, **D3**, **D6**, **D9**), and bonus (**B1** offline PWA, **B2** Web Push infra, **B3** EN/HI Voice Ask) features implemented on `main` (`7228ec9`).
+- **Verification (local + CI):** `117/117` unit/API tests · `7/7` Playwright E2E · live dual-browser offline reconnect E2E · live 2-instance Docker Redis Pub/Sub (`50` clients across `3021`/`3022`, `30` balls, `0` missing/dup/out-of-order) · local 50×30 WS benchmark (`1,500/1,500`, `7.859ms` max) · **28/28** consecutive green GitHub Actions CI runs.
+- **Repository compliance:** Created `2026-12-21T19:10:37Z` (`22 Dec 2026, 00:40 IST` — after the `21 Dec 2026, 00:00 IST` start rule), `PUBLIC`, `50` commits.
+- **Deployment:** Single public origin ready on Render (pending external Render Web Service creation — see [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) and [docs/OPERATIONS_RUNBOOK.md](./docs/OPERATIONS_RUNBOOK.md)).
 - **Target submission:** 27 December 2026 (internal: 6:00 PM IST; final: 11:59 PM IST) · operational target through 31 January 2027.
 
 ## System Architecture
@@ -35,7 +36,24 @@ flowchart LR
 - **G2 — 3 Grounded Innings Highlights:** Post-commit allowlist-validated generator with `ON CONFLICT (innings_id) DO NOTHING`, dedicated `'summary'` quota budget, and non-ball `innings_summary_ready` WS broadcast.
 - **D3 — "What Did I Miss?" Replay Catch-Up:** Fixed `(fromSeq, throughSeq]` high-water mark, cross-cycle/innings segments, optional-auth private settlements, deduped single banner on real reconnect, and return-to-live controls.
 - **D9 — Full Scorecard & Analytics:** Cycle-isolated batting/bowling tables cached by `{ cycleId, lastSeq }`, MCC reconciliation badge, fall of wickets, partnerships, match results, plus zero-dependency Worm & Manhattan SVG charts.
-- **B1 / B3 — Bonus:** Installable PWA manifest + SVG icon and browser Web Speech API Voice Ask button.
+- **B1 / B2 / B3 — Bonus:** Offline PWA (`sw.js` + bounded IndexedDB public scorecard, excluding auth/private data), Web Push wicket alert routes/service/toggle (requires `web-push` + `VAPID_*` keys on HTTPS), and EN/HI Voice Ask with editable transcript confirmation & optional TTS playback.
+
+## Safe Evaluator Access & API Contract
+
+Evaluators can sign up as a disposable `fan` account via `/signup` or `POST /api/auth/signup` (server-side RBAC always assigns `fan`; admin privileges cannot be self-granted). Never commit or publish real admin credentials.
+
+Core endpoints verified locally and covered by [scripts/smoke-public.mjs](./scripts/smoke-public.mjs):
+- `GET /api/health` → `{"status":"ok"}`
+- `POST /api/auth/signup`, `POST /api/auth/login` → `{ token, user }`
+- `GET /api/matches`, `GET /api/matches/demo/balls?since=<seq>`
+- `WS /ws?matchId=demo&since=<seq>` → `{ type: "ball", seq: <increasingInteger>, ... }`
+- `POST /api/matches/demo/predictions` (`"0-5" | "6-10" | "11+"`), `GET /api/matches/demo/leaderboard`
+- `POST /api/matches/demo/chat`, `POST /api/matches/demo/ask`, `POST /api/matches/demo/simulate` (admin only)
+
+## Honest Limitations
+
+- **Free-tier Gemini commentary quota:** At `2.5s` ticks (`34,560` balls/day), a `120 RPD` commentary budget covers `~0.35%` unbatched or `~2.08%` with 6-ball batching. Deterministic fallbacks are explicitly labeled and never masquerade as AI output.
+- **Public deployment pending:** Local benchmarks are not substitutes for public `wss://` verification on Render.
 
 ## Quickstart (Windows PowerShell)
 
@@ -57,6 +75,7 @@ npm run build
 
 ## Documentation
 
+- [docs/OPERATIONS_RUNBOOK.md](./docs/OPERATIONS_RUNBOOK.md) — Monitoring, incident recovery & uptime plan through 31 Jan 2027
 - [docs/INTERVIEW_WALKTHROUGH.md](./docs/INTERVIEW_WALKTHROUGH.md) — Technical walkthrough cheat-sheet & Q&A
 - [docs/REMAINING_WORK.md](./docs/REMAINING_WORK.md) — Verified traceability matrix
 - [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) — Render single-origin deployment checklist (env var names only)
