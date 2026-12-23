@@ -297,6 +297,28 @@ describe('buildScorecardInnings', () => {
       balls: 8,
       isCurrent: false,
     });
+
+    // Over-by-over cumulative analytics summaries
+    expect(sc.overSummaries).toEqual([
+      {
+        overNumber: 0,
+        runs: 1,
+        cumulativeRuns: 1,
+        wickets: 0,
+        cumulativeWickets: 0,
+        legalBalls: 6,
+        runRate: 1,
+      },
+      {
+        overNumber: 1,
+        runs: 8,
+        cumulativeRuns: 9,
+        wickets: 1,
+        cumulativeWickets: 1,
+        legalBalls: 2,
+        runRate: 6.75,
+      },
+    ]);
   });
 
   it('computes won by runs, won by wickets, and tie results accurately', () => {

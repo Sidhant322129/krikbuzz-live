@@ -24,6 +24,7 @@ import { AiCommentaryFeed } from './AiCommentaryFeed';
 import { AskTheMatchPanel } from './AskTheMatchPanel';
 import { InningsSummaryCard } from './InningsSummaryCard';
 import { ScorecardPanel } from './ScorecardPanel';
+import { MatchAnalyticsPanel } from './MatchAnalyticsPanel';
 import { WhatDidIMissBanner } from './WhatDidIMissBanner';
 
 interface ScorecardSnapshot {
@@ -402,6 +403,8 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         result={snapshot.result}
         currentInningsNumber={inningsNumber}
       />
+
+      <MatchAnalyticsPanel innings={snapshot.innings ?? []} currentInningsNumber={inningsNumber} />
 
       <div id="section-ask" className="grid scroll-mt-24 grid-cols-1 gap-6 lg:grid-cols-2">
         <AiCommentaryFeed

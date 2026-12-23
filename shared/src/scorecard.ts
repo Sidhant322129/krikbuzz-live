@@ -90,6 +90,16 @@ export interface ScorecardReconciliation {
   matchesTotal: boolean;
 }
 
+export interface ScorecardOverSummary {
+  overNumber: number;
+  runs: number;
+  cumulativeRuns: number;
+  wickets: number;
+  cumulativeWickets: number;
+  legalBalls: number;
+  runRate: number;
+}
+
 export interface ScorecardInnings {
   inningsNumber: 1 | 2;
   status: 'pending' | 'live' | 'completed';
@@ -107,6 +117,7 @@ export interface ScorecardInnings {
   bowling: ScorecardBowlerRow[];
   fallOfWickets: ScorecardFallOfWicket[];
   partnerships: ScorecardPartnership[];
+  overSummaries?: ScorecardOverSummary[];
   reconciliation: ScorecardReconciliation;
 }
 
@@ -275,10 +286,10 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
   let partnershipRuns = 0;
   let partnershipBalls = 0;
 
-  // Track bowler runs & legal deliveries per over for exact maiden calculation.
+  // Track bowler runs & legal deliveries per over for exact maiden calculation + over-by-over charts.
   const overTracker = new Map<
     number,
-    { bowlerId: string; legalBalls: number; bowlerRuns: number }
+    { bowlerId: string; legalBalls: number; bowlerRuns: number; totalRuns: number; wickets: number }
   >();
 
   const orderedBalls = [...input.balls].sort((a, b) => a.seq - b.seq);
@@ -351,8 +362,14 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
       bowlerId: ball.bowlerId,
       legalBalls: 0,
       bowlerRuns: 0,
+      totalRuns: 0,
+      wickets: 0,
     };
     overStat.bowlerRuns += bowlerBallRuns;
+    overStat.totalRuns += ball.totalRuns;
+    if (ball.isWicket) {
+      overStat.wickets += 1;
+    }
     if (ball.isLegalDelivery) {
       overStat.legalBalls += 1;
     }
@@ -476,6 +493,27 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
   const wickets = orderedBalls.length > 0 ? wicketCount : input.persistedWickets;
   const computedTotal = batterRunsTotal + extras.total;
 
+  // Build sorted over-by-over cumulative summaries for Worm & Manhattan charts.
+  const overSummaries: ScorecardOverSummary[] = [];
+  let cumRuns = 0;
+  let cumWickets = 0;
+  let cumBalls = 0;
+  const sortedOvers = [...overTracker.entries()].sort((a, b) => a[0] - b[0]);
+  for (const [overNumber, stat] of sortedOvers) {
+    cumRuns += stat.totalRuns;
+    cumWickets += stat.wickets;
+    cumBalls += stat.legalBalls;
+    overSummaries.push({
+      overNumber,
+      runs: stat.totalRuns,
+      cumulativeRuns: cumRuns,
+      wickets: stat.wickets,
+      cumulativeWickets: cumWickets,
+      legalBalls: stat.legalBalls,
+      runRate: calculateRunRate(cumRuns, cumBalls, ballsPerOver),
+    });
+  }
+
   return {
     inningsNumber: input.inningsNumber,
     status: input.status,
@@ -493,6 +531,7 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
     bowling,
     fallOfWickets,
     partnerships,
+    overSummaries,
     reconciliation: {
       batterRuns: batterRunsTotal,
       extrasTotal: extras.total,
