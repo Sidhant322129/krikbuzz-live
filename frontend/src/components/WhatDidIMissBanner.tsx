@@ -79,7 +79,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
     <section
       role="region"
       aria-label="What Did I Miss"
-      className="kb-animate-enter rounded-2xl border border-[var(--kb-accent)]/40 bg-[var(--kb-accent-soft)] p-4 shadow-[var(--kb-shadow-sm)] sm:p-5"
+      className="kb-animate-enter rounded-[24px] bg-[var(--kb-accent-soft)] p-5 shadow-[var(--kb-shadow-sm)]"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
@@ -199,7 +199,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
           <button
             type="button"
             onClick={handleReturnToLive}
-            className="kb-press inline-flex items-center gap-1.5 rounded-lg bg-[var(--kb-accent)] px-3 py-1 text-xs font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)]"
+            className="kb-press inline-flex items-center gap-1.5 rounded-full bg-[var(--kb-accent)] px-3.5 py-1.5 text-xs font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)]"
           >
             <Radio className="h-3 w-3" aria-hidden="true" />
             Return to live{newerLiveBalls > 0 ? ` (+${newerLiveBalls})` : ''}

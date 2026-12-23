@@ -40,30 +40,27 @@ export function InningsSummaryCard({
   if (summaries.length === 0) return null;
 
   return (
-    <section
-      aria-labelledby="innings-summary-heading"
-      className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
-    >
-      <div className="mb-4 flex items-center gap-2.5 border-b border-[var(--kb-border)] pb-3">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-six-soft)] text-[var(--kb-six)]">
+    <section aria-labelledby="innings-summary-heading" className="kb-card p-6">
+      <div className="mb-4 flex items-center gap-2.5 pb-2">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-orange-soft)] text-[var(--kb-warning)]">
           <Sparkles className="h-4 w-4" aria-hidden="true" />
         </span>
         <div>
-          <h2 id="innings-summary-heading" className="text-base font-bold text-[var(--kb-text)]">
-            Grounded Match Highlights
+          <h2
+            id="innings-summary-heading"
+            className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+          >
+            Match highlights
           </h2>
-          <p className="text-[11px] text-[var(--kb-text-muted)]">
-            Key verified innings summaries &amp; turning points
+          <p className="text-[12px] text-[var(--kb-text-muted)]">
+            Verified innings summaries &amp; turning points
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
         {summaries.map((s) => (
-          <div
-            key={s.inningsId}
-            className="rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/70 p-4"
-          >
+          <div key={s.inningsId} className="rounded-[18px] bg-[var(--kb-surface-elevated)] p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="kb-num text-sm font-extrabold text-[var(--kb-text)]">
                 Innings {s.inningsNumber} · {s.totalRuns}/{s.wickets} ({s.overs})

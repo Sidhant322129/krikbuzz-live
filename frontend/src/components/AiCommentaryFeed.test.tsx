@@ -159,4 +159,53 @@ describe('AiCommentaryFeed live updates & cycle isolation (Part A #1)', () => {
     );
     expect(screen.queryByText('Old cycle ball.')).not.toBeInTheDocument();
   });
+
+  it('updates an existing commentary row in-place on commentary_ready without issuing an extra fetch', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        makeResponse('cycle-1', [
+          makeItem({ seq: 100, text: 'Fallback commentary.', source: 'fallback' }),
+        ]),
+      );
+
+    const { rerender } = render(
+      <AiCommentaryFeed
+        matchId="demo"
+        reconnectCount={0}
+        lastCommentaryReady={null}
+        latestSeq={100}
+        currentCycleId="cycle-1"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Fallback commentary.')).toBeInTheDocument();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Upgrade the already-loaded seq 100 to AI text: must update in-place with NO extra fetch.
+    rerender(
+      <AiCommentaryFeed
+        matchId="demo"
+        reconnectCount={0}
+        lastCommentaryReady={{
+          type: 'commentary_ready',
+          matchId: 'demo',
+          cycleId: 'cycle-1',
+          seq: 100,
+          text: 'Crisp AI upgraded commentary!',
+          source: 'ai',
+        }}
+        latestSeq={100}
+        currentCycleId="cycle-1"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Crisp AI upgraded commentary!')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Fallback commentary.')).not.toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
 });

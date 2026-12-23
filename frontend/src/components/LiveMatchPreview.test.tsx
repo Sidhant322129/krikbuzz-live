@@ -279,4 +279,347 @@ describe('LiveMatchPreview throttled scorecard reconciliation (Part A #2)', () =
       expect(screen.getAllByText('17').length).toBeGreaterThanOrEqual(2);
     });
   });
+
+  it('fetches the latest scorecard state with a trailing request after a burst while in-flight', async () => {
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 10,
+      latestBall: null,
+    };
+
+    let scorecardCalls = 0;
+    let resolveSecond: ((r: Response) => void) | null = null;
+    let resolveThird: ((r: Response) => void) | null = null;
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes('/scorecard')) {
+        scorecardCalls += 1;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        if (scorecardCalls === 1) {
+          inFlight -= 1;
+          return Promise.resolve(
+            new Response(JSON.stringify(makeScorecard(10, 20, 12)), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (scorecardCalls === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveSecond = (res) => {
+              inFlight -= 1;
+              resolve(res);
+            };
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveThird = (res) => {
+            inFlight -= 1;
+            resolve(res);
+          };
+        });
+      }
+      if (url.includes('/commentary')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ matchId: 'demo', cycleId: 'cycle-1', items: [], nextBeforeSeq: null }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/leaderboard')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ matchId: 'demo', cycleNumber: 1, leaderboard: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/chat')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ messages: [], nextCursor: null }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/summaries')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ summaries: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ enabled: false, publicKey: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    const { rerender } = renderPreview();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('20/1')).toBeInTheDocument();
+    });
+
+    // Ball 11 starts request #2.
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 11,
+      latestBall: {
+        type: 'ball',
+        matchId: 'demo',
+        seq: 11,
+        cycleId: 'cycle-1',
+        inningsNumber: 1,
+        overNumber: 2,
+        legalBallCount: 1,
+        isWicket: false,
+        score: { inningsNumber: 1, totalRuns: 21, wickets: 1, overs: '2.1', runRate: 9.7 },
+      },
+    };
+    rerender(
+      <AuthProvider>
+        <MatchUiProvider>
+          <BrowserRouter>
+            <LiveMatchPreview matchId="demo" />
+          </BrowserRouter>
+        </MatchUiProvider>
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(scorecardCalls).toBe(2);
+    });
+
+    // Burst: balls 12 and 13 arrive while request #2 is still in flight.
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 13,
+      latestBall: {
+        ...mockStreamState.latestBall,
+        seq: 13,
+        legalBallCount: 3,
+        score: { inningsNumber: 1, totalRuns: 29, wickets: 1, overs: '2.3', runRate: 11.6 },
+      },
+    };
+    rerender(
+      <AuthProvider>
+        <MatchUiProvider>
+          <BrowserRouter>
+            <LiveMatchPreview matchId="demo" />
+          </BrowserRouter>
+        </MatchUiProvider>
+      </AuthProvider>,
+    );
+
+    // Never more than 1 request in flight.
+    expect(scorecardCalls).toBe(2);
+    expect(maxInFlight).toBe(1);
+
+    // Request #2 resolves with older snapshot (seq 11); trailing request #3 must fire.
+    await act(async () => {
+      resolveSecond?.(
+        new Response(JSON.stringify(makeScorecard(11, 21, 13)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await waitFor(
+      () => {
+        expect(scorecardCalls).toBe(3);
+      },
+      { timeout: 2500 },
+    );
+    expect(maxInFlight).toBe(1);
+
+    // Trailing request #3 resolves with latest burst state (seq 13, batter runs 21).
+    await act(async () => {
+      resolveThird?.(
+        new Response(JSON.stringify(makeScorecard(13, 29, 21)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('21').length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it('triggers a trailing fetch when an in-flight response belongs to the previous cycle', async () => {
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 50,
+      latestBall: null,
+    };
+
+    let scorecardCalls = 0;
+    let resolveSecond: ((r: Response) => void) | null = null;
+    let resolveThird: ((r: Response) => void) | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes('/scorecard')) {
+        scorecardCalls += 1;
+        if (scorecardCalls === 1) {
+          return Promise.resolve(
+            new Response(JSON.stringify(makeScorecard(50, 90, 40)), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (scorecardCalls === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveSecond = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveThird = resolve;
+        });
+      }
+      if (url.includes('/commentary')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ matchId: 'demo', cycleId: 'cycle-1', items: [], nextBeforeSeq: null }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/leaderboard')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ matchId: 'demo', cycleNumber: 1, leaderboard: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/chat')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ messages: [], nextCursor: null }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/summaries')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ summaries: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ enabled: false, publicKey: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    const { rerender } = renderPreview();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('90/1')).toBeInTheDocument();
+    });
+
+    // Ball 51 starts request #2 in cycle-1.
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 51,
+      latestBall: {
+        type: 'ball',
+        matchId: 'demo',
+        seq: 51,
+        cycleId: 'cycle-1',
+        inningsNumber: 1,
+        overNumber: 8,
+        legalBallCount: 1,
+        isWicket: false,
+        score: { inningsNumber: 1, totalRuns: 91, wickets: 1, overs: '8.1', runRate: 11.1 },
+      },
+    };
+    rerender(
+      <AuthProvider>
+        <MatchUiProvider>
+          <BrowserRouter>
+            <LiveMatchPreview matchId="demo" />
+          </BrowserRouter>
+        </MatchUiProvider>
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(scorecardCalls).toBe(2);
+    });
+
+    // Cycle rollover arrives with lower seq 1 in cycle-2 while cycle-1 fetch is in flight.
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 1,
+      latestBall: {
+        ...mockStreamState.latestBall,
+        seq: 1,
+        cycleId: 'cycle-2',
+        overNumber: 0,
+        legalBallCount: 1,
+        score: { inningsNumber: 1, totalRuns: 4, wickets: 0, overs: '0.1', runRate: 24 },
+      },
+    };
+    rerender(
+      <AuthProvider>
+        <MatchUiProvider>
+          <BrowserRouter>
+            <LiveMatchPreview matchId="demo" />
+          </BrowserRouter>
+        </MatchUiProvider>
+      </AuthProvider>,
+    );
+
+    // Request #2 returns stale cycle-1 data; trailing request #3 MUST fire for cycle-2.
+    await act(async () => {
+      resolveSecond?.(
+        new Response(JSON.stringify(makeScorecard(51, 91, 41)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await waitFor(
+      () => {
+        expect(scorecardCalls).toBe(3);
+      },
+      { timeout: 2500 },
+    );
+
+    await act(async () => {
+      resolveThird?.(
+        new Response(
+          JSON.stringify({
+            ...makeScorecard(1, 4, 4),
+            cycleId: 'cycle-2',
+            wickets: 0,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('4/0')).toBeInTheDocument();
+    });
+  });
 });

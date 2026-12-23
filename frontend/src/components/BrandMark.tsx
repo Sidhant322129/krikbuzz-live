@@ -4,40 +4,28 @@ interface BrandMarkProps {
 }
 
 /**
- * Original Krikbuzz Live SVG brand mark:
- * Combines a crisp K-shaped geometric monogram, cricket ball seam arc,
- * and a live broadcast signal node.
+ * Original Krikbuzz Live SVG brand mark from Krikbuzz-Motion.html:
+ * Emerald cricket ball with dashed lime seam and crisp geometric K glyph.
  */
-export function BrandMark({ size = 32, className = '' }: BrandMarkProps) {
+export function BrandMark({ size = 34, className = '' }: BrandMarkProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 128 128"
+      viewBox="0 0 40 40"
       fill="none"
       aria-hidden="true"
       className={className}
     >
-      <rect width="128" height="128" rx="30" fill="#080D16" />
-      <rect x="3" y="3" width="122" height="122" rx="27" stroke="#26364A" strokeWidth="3" />
-      <circle cx="64" cy="64" r="38" fill="#101925" stroke="#24D69A" strokeWidth="4" />
-      <path d="M46 40V88" stroke="#F5F7FA" strokeWidth="8" strokeLinecap="round" />
+      <circle cx="20" cy="20" r="19" fill="#00844C" />
       <path
-        d="M79 42L52 64L81 86"
-        stroke="#24D69A"
-        strokeWidth="8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        d="M6 8Q10 28 32 34M9 6Q13 25 34 31"
+        fill="none"
+        stroke="#C5FF84"
+        strokeWidth="2"
+        strokeDasharray="2 2"
       />
-      <path
-        d="M35 50C44 58 46 70 37 82"
-        stroke="#FB5B68"
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeDasharray="3.5 4.5"
-      />
-      <circle cx="91" cy="37" r="6.5" fill="#24D69A" />
-      <circle cx="91" cy="37" r="11.5" stroke="#24D69A" strokeWidth="2.2" strokeOpacity="0.45" />
+      <path d="M17 7l1 12 11-12h-5l-3 4-.3-4M22 16l7 7h-6l-4-4" fill="#FFFFFF" />
     </svg>
   );
 }

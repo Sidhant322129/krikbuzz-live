@@ -80,23 +80,26 @@ describe('Krikbuzz Live application shell', () => {
     expect(healthCalls).toHaveLength(2);
   });
 
-  it('toggles between dark and light themes and supports keyboard activation', async () => {
+  it('defaults to warm light theme, toggles to dark theme, persists, and supports keyboard activation', async () => {
+    window.localStorage.removeItem('krikbuzz-theme');
     mockFetchOk();
     const user = userEvent.setup();
 
     render(<App />);
 
-    const toggle = screen.getByRole('button', { name: /switch to light theme/i });
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    const toggle = screen.getByRole('button', { name: /switch to dark theme/i });
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
 
     toggle.focus();
     expect(toggle).toHaveFocus();
 
     await user.keyboard('{Enter}');
-    expect(document.documentElement.classList.contains('dark')).toBe(false);
-    expect(screen.getByRole('button', { name: /switch to dark theme/i })).toBeInTheDocument();
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(window.localStorage.getItem('krikbuzz-theme')).toBe('dark');
+    expect(screen.getByRole('button', { name: /switch to light theme/i })).toBeInTheDocument();
 
     await user.keyboard(' ');
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(window.localStorage.getItem('krikbuzz-theme')).toBe('light');
   });
 });

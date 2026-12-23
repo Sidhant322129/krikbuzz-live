@@ -274,22 +274,21 @@ export function AskTheMatchPanel({
   return (
     <section
       aria-labelledby="ask-match-heading"
-      className={
-        embedded
-          ? 'flex flex-col p-4 sm:p-5'
-          : 'flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6'
-      }
+      className={embedded ? 'flex flex-col p-4 sm:p-5' : 'kb-card flex flex-col p-6'}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]">
             <HelpCircle className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
-            <h2 id="ask-match-heading" className="text-base font-bold text-[var(--kb-text)]">
-              Ask the Match
+            <h2
+              id="ask-match-heading"
+              className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+            >
+              Ask the match
             </h2>
-            <p className="text-xs text-[var(--kb-text-muted)]">
+            <p className="text-[12px] text-[var(--kb-text-muted)]">
               English &amp; Hinglish factual Q&amp;A
             </p>
           </div>
@@ -375,7 +374,7 @@ export function AskTheMatchPanel({
           type="submit"
           disabled={loading || !question.trim()}
           aria-label="Ask question"
-          className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--kb-accent)] text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+          className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--kb-accent)] text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Send className="h-4 w-4" aria-hidden="true" />
         </button>

@@ -1,11 +1,11 @@
 /**
- * Formats a cricket delivery outcome with semantically distinct broadcast tokens:
- * - Dot: quiet slate
- * - 1/2/3: clean neutral elevated
- * - 4: electric sky blue (#38BDF8 dark / #0284C7 light)
- * - 6: championship gold (#FBBF24 dark / #B45309 light)
- * - W: crisp crimson red (#FB5B68 dark / #BE123C light)
- * - Wd/Nb: warm amber outline
+ * Formats a cricket delivery outcome matching the Krikbuzz-Motion.html palette:
+ * - Dot: quiet circle
+ * - 1/2/3: clean neutral chip
+ * - 4: sky blue (#90CEFF) with dark navy ink (#082949)
+ * - 6: lime (#BAFF6D) with forest ink (#192711)
+ * - W: coral (#FF8C75) with dark espresso ink (#34140E)
+ * - Wd/Nb: warm amber / indigo outline
  */
 export function getDeliveryChipMeta(b: {
   totalRuns: number;
@@ -22,7 +22,7 @@ export function getDeliveryChipMeta(b: {
       text: 'W',
       label: 'Wicket',
       className:
-        'bg-[var(--kb-wicket)] text-white border-[var(--kb-wicket)] font-extrabold shadow-xs',
+        'bg-[var(--kb-wicket)] text-[var(--kb-wicket-ink)] font-extrabold border border-transparent rounded-lg',
     };
   }
   if (b.extraType === 'wide') {
@@ -30,7 +30,7 @@ export function getDeliveryChipMeta(b: {
       text: b.totalRuns > 1 ? `${b.totalRuns}Wd` : 'Wd',
       label: `Wide, ${b.totalRuns} run${b.totalRuns === 1 ? '' : 's'}`,
       className:
-        'bg-[var(--kb-warning-soft)] text-[var(--kb-warning)] border-[var(--kb-warning)]/45 font-bold',
+        'bg-[var(--kb-warning-soft)] text-[var(--kb-warning)] font-bold border border-[var(--kb-warning)]/35 rounded-full',
     };
   }
   if (b.extraType === 'no_ball') {
@@ -38,7 +38,7 @@ export function getDeliveryChipMeta(b: {
       text: b.totalRuns > 1 ? `${b.totalRuns}Nb` : 'Nb',
       label: `No ball, ${b.totalRuns} run${b.totalRuns === 1 ? '' : 's'}`,
       className:
-        'bg-[var(--kb-freehit-soft)] text-[var(--kb-freehit)] border-[var(--kb-freehit)]/45 font-bold',
+        'bg-[var(--kb-freehit-soft)] text-[var(--kb-freehit)] font-bold border border-[var(--kb-freehit)]/35 rounded-full',
     };
   }
   if (b.totalRuns === 6) {
@@ -46,7 +46,7 @@ export function getDeliveryChipMeta(b: {
       text: '6',
       label: 'Six',
       className:
-        'bg-[var(--kb-six)] text-[#0B1320] border-[var(--kb-six)] font-extrabold shadow-xs',
+        'bg-[var(--kb-six)] text-[var(--kb-six-ink)] font-extrabold border border-transparent rounded-full',
     };
   }
   if (b.totalRuns === 4) {
@@ -54,7 +54,7 @@ export function getDeliveryChipMeta(b: {
       text: '4',
       label: 'Four',
       className:
-        'bg-[var(--kb-four)] text-[#08121E] border-[var(--kb-four)] font-extrabold shadow-xs',
+        'bg-[var(--kb-four)] text-[var(--kb-four-ink)] font-extrabold border border-transparent rounded-full',
     };
   }
   if (b.totalRuns === 0) {
@@ -62,13 +62,13 @@ export function getDeliveryChipMeta(b: {
       text: '•',
       label: 'Dot ball',
       className:
-        'bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] border-[var(--kb-border)] font-semibold',
+        'bg-[var(--kb-surface-elevated)] text-[var(--kb-text-muted)] font-bold border border-transparent rounded-full',
     };
   }
   return {
     text: String(b.totalRuns),
     label: `${b.totalRuns} run${b.totalRuns === 1 ? '' : 's'}`,
     className:
-      'bg-[var(--kb-surface-elevated)] text-[var(--kb-text)] border-[var(--kb-border-strong)] font-semibold',
+      'bg-[var(--kb-surface-elevated)] text-[var(--kb-text)] font-bold border border-transparent rounded-full',
   };
 }

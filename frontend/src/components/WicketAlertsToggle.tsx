@@ -108,10 +108,10 @@ export function WicketAlertsToggle() {
         disabled={busy}
         onClick={() => void handleToggle()}
         aria-pressed={subscribed}
-        className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+        className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition-colors disabled:opacity-60 ${
           subscribed
-            ? 'border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
-            : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]'
+            ? 'bg-[var(--kb-lime)] text-[var(--kb-lime-ink)]'
+            : 'bg-white/10 text-white hover:bg-white/20'
         }`}
       >
         {subscribed ? (

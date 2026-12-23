@@ -30,26 +30,26 @@ export function HomePage() {
   }, [checkHealth]);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-[18px]">
       {connection.status === 'connected' ? (
         <LiveMatchPreview matchId="demo" />
       ) : (
         <section
           aria-live="polite"
-          className="kb-animate-enter flex flex-col gap-4 rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:flex-row sm:items-center sm:justify-between sm:p-6"
+          className="kb-card kb-animate-enter flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex min-w-0 items-start gap-3">
             {connection.status === 'loading' ? (
               <>
                 <Loader2
-                  className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-[var(--kb-warning)]"
+                  className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-[var(--kb-accent-text)]"
                   aria-hidden="true"
                 />
                 <div>
-                  <p className="text-sm font-semibold text-[var(--kb-text)]">
+                  <p className="text-[15px] font-bold text-[var(--kb-text)]">
                     Checking backend health…
                   </p>
-                  <p className="mt-0.5 text-xs text-[var(--kb-text-muted)]">
+                  <p className="mt-0.5 text-[12px] text-[var(--kb-text-muted)]">
                     Connecting to Krikbuzz Live real-time API.
                   </p>
                 </div>
@@ -61,8 +61,10 @@ export function HomePage() {
                   aria-hidden="true"
                 />
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[var(--kb-danger)]">Backend Unavailable</p>
-                  <p className="mt-0.5 break-words text-xs text-[var(--kb-text-muted)]">
+                  <p className="text-[15px] font-bold text-[var(--kb-danger)]">
+                    Backend Unavailable
+                  </p>
+                  <p className="mt-0.5 break-words text-[12px] text-[var(--kb-text-muted)]">
                     {connection.message}
                   </p>
                 </div>
@@ -74,7 +76,7 @@ export function HomePage() {
             type="button"
             onClick={() => void checkHealth()}
             disabled={connection.status === 'loading'}
-            className="kb-press inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[var(--kb-accent)] px-4 text-sm font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+            className="kb-press inline-flex h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[var(--kb-accent)] px-5 text-[13px] font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             Retry

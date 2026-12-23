@@ -30,15 +30,18 @@ export function ScorecardPanel({
       <section
         id="section-scorecard"
         aria-labelledby="scorecard-heading"
-        className="scroll-mt-24 rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
+        className="kb-card scroll-mt-24 p-6"
       >
         <div className="flex items-center gap-2">
-          <ClipboardList className="h-4 w-4 text-[var(--kb-accent)]" aria-hidden="true" />
-          <h2 id="scorecard-heading" className="text-base font-bold text-[var(--kb-text)]">
-            Full Scorecard
+          <ClipboardList className="h-4 w-4 text-[var(--kb-accent-text)]" aria-hidden="true" />
+          <h2
+            id="scorecard-heading"
+            className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+          >
+            Full scorecard
           </h2>
         </div>
-        <p className="mt-3 text-sm text-[var(--kb-text-muted)]">
+        <p className="mt-3 text-[13px] text-[var(--kb-text-muted)]">
           Detailed batting and bowling figures appear once deliveries are recorded for this cycle.
         </p>
       </section>
@@ -58,19 +61,22 @@ export function ScorecardPanel({
     <section
       id="section-scorecard"
       aria-labelledby="scorecard-heading"
-      className="scroll-mt-24 rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
+      className="kb-card scroll-mt-24 p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--kb-border)] pb-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]">
             <ClipboardList className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
-            <h2 id="scorecard-heading" className="text-base font-bold text-[var(--kb-text)]">
-              Full Scorecard
+            <h2
+              id="scorecard-heading"
+              className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+            >
+              Full scorecard
             </h2>
-            <p className="text-[11px] text-[var(--kb-text-muted)]">
-              MCC-reconciled batting, bowling, fall of wickets &amp; partnerships
+            <p className="text-[12px] text-[var(--kb-text-muted)]">
+              Reconciled batting, bowling &amp; partnerships
             </p>
           </div>
         </div>
@@ -78,7 +84,7 @@ export function ScorecardPanel({
         <div
           role="tablist"
           aria-label="Select innings"
-          className="flex flex-wrap items-center gap-1.5"
+          className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[var(--kb-surface-elevated)] p-1"
         >
           {innings.map((inn) => {
             const isSelected = inn.inningsNumber === activeInnings.inningsNumber;
@@ -89,10 +95,10 @@ export function ScorecardPanel({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => setSelectedInningsNumber(inn.inningsNumber)}
-                className={`kb-press kb-num rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                className={`kb-press kb-num rounded-full px-3.5 py-1.5 text-[12px] font-bold transition-all ${
                   isSelected
-                    ? 'border-[var(--kb-accent)] bg-[var(--kb-accent)] text-[#080D16]'
-                    : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]'
+                    ? 'bg-[var(--kb-surface)] text-[var(--kb-text)] shadow-[0_1px_4px_rgba(0,0,0,0.1)]'
+                    : 'text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]'
                 }`}
               >
                 {inn.battingTeam.shortCode} {inn.totalRuns}/{inn.wickets} ({inn.overs})
@@ -156,7 +162,7 @@ export function ScorecardPanel({
             <>
               {' '}
               · Required Run Rate:{' '}
-              <strong className="text-[var(--kb-four)]">{requiredRunRate.toFixed(2)}</strong>
+              <strong className="text-[var(--kb-four-text)]">{requiredRunRate.toFixed(2)}</strong>
             </>
           )}
         </p>
@@ -171,7 +177,7 @@ export function ScorecardPanel({
           {activeInnings.reconciliation.matchesTotal && (
             <span
               title="Batter runs + Extras equals total runs"
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--kb-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-accent)]"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-accent-text)]"
             >
               <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
               Reconciled
@@ -179,7 +185,7 @@ export function ScorecardPanel({
           )}
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-[var(--kb-border)]">
+        <div className="overflow-x-auto rounded-[16px] bg-[var(--kb-surface-elevated)]/40">
           <table className="w-full max-w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-xs font-semibold text-[var(--kb-text-muted)]">
@@ -195,10 +201,13 @@ export function ScorecardPanel({
                 <th scope="col" className="w-14 px-2.5 py-2.5 text-right">
                   B
                 </th>
-                <th scope="col" className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-four)]">
+                <th
+                  scope="col"
+                  className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-four-text)]"
+                >
                   4s
                 </th>
-                <th scope="col" className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-six)]">
+                <th scope="col" className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-six-text)]">
                   6s
                 </th>
                 <th scope="col" className="w-16 px-3.5 py-2.5 text-right">
@@ -240,10 +249,10 @@ export function ScorecardPanel({
                   <td className="kb-num px-2.5 py-2.5 text-right font-mono text-[var(--kb-text-muted)]">
                     {b.ballsFaced}
                   </td>
-                  <td className="kb-num px-2.5 py-2.5 text-right font-mono font-semibold text-[var(--kb-four)]">
+                  <td className="kb-num px-2.5 py-2.5 text-right font-mono font-semibold text-[var(--kb-four-text)]">
                     {b.fours}
                   </td>
-                  <td className="kb-num px-2.5 py-2.5 text-right font-mono font-semibold text-[var(--kb-six)]">
+                  <td className="kb-num px-2.5 py-2.5 text-right font-mono font-semibold text-[var(--kb-six-text)]">
                     {b.sixes}
                   </td>
                   <td className="kb-num px-3.5 py-2.5 text-right font-mono text-[var(--kb-text-secondary)]">
@@ -285,7 +294,7 @@ export function ScorecardPanel({
         <h3 className="mb-2 text-[11px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
           Bowling — {activeInnings.bowlingTeam.name}
         </h3>
-        <div className="overflow-x-auto rounded-xl border border-[var(--kb-border)]">
+        <div className="overflow-x-auto rounded-[16px] bg-[var(--kb-surface-elevated)]/40">
           <table className="w-full max-w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-xs font-semibold text-[var(--kb-text-muted)]">
@@ -304,7 +313,10 @@ export function ScorecardPanel({
                 <th scope="col" className="w-12 px-2.5 py-2.5 text-right">
                   R
                 </th>
-                <th scope="col" className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-wicket)]">
+                <th
+                  scope="col"
+                  className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-wicket-text)]"
+                >
                   W
                 </th>
                 <th scope="col" className="w-16 px-2.5 py-2.5 text-right">
@@ -339,7 +351,7 @@ export function ScorecardPanel({
                   <td className="kb-num px-2.5 py-2.5 text-right font-mono text-[var(--kb-text)]">
                     {bw.runsConceded}
                   </td>
-                  <td className="kb-num px-2.5 py-2.5 text-right font-mono text-sm font-extrabold text-[var(--kb-wicket)]">
+                  <td className="kb-num px-2.5 py-2.5 text-right font-mono text-sm font-extrabold text-[var(--kb-wicket-text)]">
                     {bw.wickets}
                   </td>
                   <td className="kb-num px-2.5 py-2.5 text-right font-mono text-[var(--kb-text-secondary)]">

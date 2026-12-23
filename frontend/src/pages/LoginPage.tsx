@@ -44,11 +44,11 @@ export function LoginPage() {
   }
 
   return (
-    <section className="kb-animate-enter kb-scoreboard-surface mx-auto mt-4 w-full max-w-md rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-6 shadow-[var(--kb-shadow-md)] sm:mt-8 sm:p-8">
+    <section className="kb-card kb-animate-enter mx-auto mt-6 w-full max-w-md p-7 sm:mt-10 sm:p-8">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-[var(--kb-accent)]">
+        <div className="flex items-center gap-2 text-[var(--kb-accent-text)]">
           <LogIn className="h-4 w-4" aria-hidden="true" />
-          <span className="text-[11px] font-bold tracking-wider uppercase">Account Access</span>
+          <span className="text-[11px] font-bold tracking-[0.08em] uppercase">Account access</span>
         </div>
         <BrandMark size={30} />
       </div>
@@ -127,7 +127,7 @@ export function LoginPage() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="kb-press mt-2 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--kb-accent)] px-4 text-sm font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+          className="kb-press mt-2 inline-flex h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--kb-accent)] px-5 text-sm font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {isSubmitting ? 'Signing in…' : 'Sign in'}
@@ -136,7 +136,7 @@ export function LoginPage() {
 
       <p className="mt-6 text-center text-sm text-[var(--kb-text-muted)]">
         New to Krikbuzz Live?{' '}
-        <Link to="/signup" className="font-bold text-[var(--kb-accent)] hover:underline">
+        <Link to="/signup" className="font-bold text-[var(--kb-accent-text)] hover:underline">
           Create an account
         </Link>
       </p>

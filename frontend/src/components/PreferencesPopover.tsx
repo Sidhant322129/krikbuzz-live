@@ -47,10 +47,10 @@ export function PreferencesPopover({
         aria-label="Viewing preferences"
         title="Viewing preferences & shortcuts"
         onClick={() => setOpen((v) => !v)}
-        className={`kb-press inline-flex h-8 w-8 items-center justify-center rounded-lg border text-xs transition-colors ${
+        className={`kb-press inline-flex h-8 w-8 items-center justify-center rounded-full text-xs transition-colors ${
           open
-            ? 'border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
-            : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]'
+            ? 'bg-[var(--kb-lime)] text-[var(--kb-lime-ink)]'
+            : 'bg-white/10 text-white hover:bg-white/20'
         }`}
       >
         <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -60,7 +60,7 @@ export function PreferencesPopover({
         <div
           role="dialog"
           aria-label="Viewing preferences"
-          className="kb-animate-enter absolute right-0 z-40 mt-2 w-72 rounded-xl border border-[var(--kb-border-strong)] bg-[var(--kb-surface-elevated)] p-3.5 shadow-[var(--kb-shadow-lg)]"
+          className="kb-animate-enter absolute right-0 z-40 mt-2 w-72 rounded-[20px] bg-[var(--kb-surface)] p-4 text-[var(--kb-text)] shadow-[var(--kb-shadow-lg)]"
         >
           <div className="mb-2.5 flex items-center justify-between border-b border-[var(--kb-border)] pb-2">
             <span className="text-xs font-bold text-[var(--kb-text)]">Viewing Preferences</span>

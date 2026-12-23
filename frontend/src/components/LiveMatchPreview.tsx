@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {
   BallWsMessage,
+  MyPredictionsResponse,
   ScorecardInnings,
   ScorecardMatchResult,
   ScorecardTeamInfo,
@@ -23,7 +24,9 @@ import { shareOrDownloadScorecard } from '../lib/share-scorecard';
 import { loadOfflineScorecard, saveOfflineScorecard } from '../lib/offline-scorecard';
 import { ScoreboardSkeleton } from './Skeletons';
 import { MatchHeroScoreboard } from './MatchHeroScoreboard';
+import { AtTheCreaseCard } from './AtTheCreaseCard';
 import { PredictionPanel } from './PredictionPanel';
+import { StreakCard } from './StreakCard';
 import { LeaderboardCard } from './LeaderboardCard';
 import { FanChatPanel } from './FanChatPanel';
 import { AiCommentaryFeed } from './AiCommentaryFeed';
@@ -138,6 +141,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const [showCompactTicker, setShowCompactTicker] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTabId>('live');
   const [railTab, setRailTab] = useState<RailTabId>('chat');
+  const [userPredictionStats, setUserPredictionStats] = useState<
+    MyPredictionsResponse['stats'] | null
+  >(null);
 
   const scoreboardRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
@@ -145,6 +151,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const reconcileInFlightRef = useRef(false);
   const reconcileLastAtRef = useRef(0);
   const reconcilePendingSeqRef = useRef(0);
+  const reconcilePendingCycleRef = useRef<string | null>(null);
   const reconcileTimerRef = useRef<number | null>(null);
   const snapshotCycleRef = useRef<string | null>(null);
 
@@ -279,8 +286,16 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       if (!mountedRef.current || controller.signal.aborted) return;
       if (typeof data.totalRuns === 'number' && typeof data.lastSeq === 'number') {
         applyScorecardData(data);
-        if (reconcilePendingSeqRef.current <= Math.max(targetSeq, data.lastSeq)) {
+        const cycleMatchesPending =
+          !reconcilePendingCycleRef.current ||
+          !data.cycleId ||
+          data.cycleId === reconcilePendingCycleRef.current;
+        if (
+          cycleMatchesPending &&
+          reconcilePendingSeqRef.current <= Math.max(targetSeq, data.lastSeq)
+        ) {
           reconcilePendingSeqRef.current = 0;
+          reconcilePendingCycleRef.current = null;
         }
       }
     } catch {
@@ -309,7 +324,12 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       Boolean(incomingCycle) && Boolean(snapshot.cycleId) && incomingCycle !== snapshot.cycleId;
     if (!cycleChanged && stream.lastSeq <= snapshot.lastSeq) return;
 
-    reconcilePendingSeqRef.current = Math.max(reconcilePendingSeqRef.current, stream.lastSeq);
+    if (cycleChanged) {
+      reconcilePendingCycleRef.current = incomingCycle;
+      reconcilePendingSeqRef.current = stream.lastSeq;
+    } else {
+      reconcilePendingSeqRef.current = Math.max(reconcilePendingSeqRef.current, stream.lastSeq);
+    }
     if (reconcileInFlightRef.current) return;
 
     const elapsed = Date.now() - reconcileLastAtRef.current;
@@ -531,42 +551,40 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   };
 
   return (
-    <div className="flex flex-col gap-5 sm:gap-6">
-      {/* Compact Sticky Broadcast Ticker */}
+    <div className="flex flex-col gap-[18px]">
+      {/* Compact Sticky Score Strip (only when main hero scrolls offscreen) */}
       {shouldShowTicker && (
         <div
           role="region"
           aria-label="Compact live score"
-          className={`kb-animate-slide-down fixed top-14 right-0 left-0 z-20 border-b border-[var(--kb-border)] bg-[var(--kb-surface)]/95 backdrop-blur-md sm:top-16 ${
+          className={`kb-animate-slide-down fixed top-[68px] right-0 left-0 z-20 border-b border-[var(--kb-border)] bg-[var(--kb-surface)]/95 backdrop-blur-md sm:top-[78px] ${
             !showCompactTicker ? 'md:hidden' : ''
           }`}
         >
-          <div className="mx-auto flex h-11 max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-6">
+          <div className="mx-auto flex h-11 max-w-[1220px] items-center justify-between gap-3 px-3.5 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5 text-xs sm:text-sm">
-              <span className="rounded bg-[var(--kb-accent-soft)] px-2 py-0.5 text-xs font-bold text-[var(--kb-accent)]">
+              <span className="rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-accent-text)]">
                 {homeCode}
               </span>
-              <span className="kb-num font-extrabold text-[var(--kb-text)]">
+              <span className="kb-num font-bold text-[var(--kb-text)]">
                 {totalRuns}/{wickets}
               </span>
               <span className="kb-num text-xs text-[var(--kb-text-muted)]">({overs} ov)</span>
               <span className="kb-num hidden text-xs text-[var(--kb-text-muted)] sm:inline">
-                · CRR {runRate.toFixed(2)}
+                · RR {runRate.toFixed(2)}
               </span>
               {runsNeeded !== null && (
-                <span className="hidden text-xs font-semibold text-[var(--kb-four)] md:inline">
+                <span className="hidden text-xs font-bold text-[var(--kb-four-text)] md:inline">
                   · Need {runsNeeded}
                 </span>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold tracking-wide uppercase ${badge.className}`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} aria-hidden="true" />
-                {badge.label}
-              </span>
-            </div>
+            <span
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wide uppercase ${badge.className}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} aria-hidden="true" />
+              {badge.label}
+            </span>
           </div>
         </div>
       )}
@@ -584,7 +602,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         <div
           role="status"
           aria-live="polite"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--kb-warning)]/40 bg-[var(--kb-warning-soft)] px-4 py-2.5 text-xs font-semibold text-[var(--kb-warning)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] bg-[var(--kb-warning-soft)] px-4 py-2.5 text-xs font-semibold text-[var(--kb-warning)]"
         >
           <span className="flex items-center gap-2">
             <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -596,45 +614,40 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         </div>
       )}
 
-      {/* Hero Scoreboard — visible on all >=768px screens, and on Mobile Live tab */}
-      <div className={mobileTab === 'live' ? 'block' : 'hidden md:block'}>
-        <MatchHeroScoreboard
-          scoreboardRef={scoreboardRef}
-          cleanTitle={cleanTitle}
-          homeCode={homeCode}
-          awayCode={awayCode}
-          inningsNumber={inningsNumber}
-          totalRuns={totalRuns}
-          wickets={wickets}
-          overs={overs}
-          runRate={runRate}
-          requiredRunRate={snapshot.requiredRunRate}
-          remainingLegalBalls={snapshot.remainingLegalBalls}
-          targetRuns={snapshot.targetRuns}
-          runsNeeded={runsNeeded}
-          chaseProgress={chaseProgress}
-          result={snapshot.result}
-          currentBatters={currentBatters}
-          currentBowler={currentBowler}
-          currentPartnership={currentPartnership}
-          recentBalls={recent}
-          isFreeHit={Boolean(stream.latestBall?.freeHitDelivery)}
-          status={stream.status}
-          badge={badge}
-          activeEvent={activeEvent}
-          shareState={shareState}
-          onShare={() => void handleShare()}
-          prefs={prefs}
-          onToggleCelebrations={toggleCelebrations}
-          onToggleLowData={toggleLowDataMode}
-          onToggleMotion={toggleMotionReduced}
-          onToggleFocus={toggleFocusMode}
-        />
-      </div>
-
-      {/* Focus Mode: Distraction-free Scoreboard + Live Commentary */}
+      {/* Focus Mode: Distraction-free Charcoal Hero + Live Commentary */}
       {prefs.focusMode ? (
-        <div className="kb-animate-enter">
+        <div className="flex flex-col gap-[18px]">
+          <MatchHeroScoreboard
+            scoreboardRef={scoreboardRef}
+            cleanTitle={cleanTitle}
+            homeCode={homeCode}
+            awayCode={awayCode}
+            inningsNumber={inningsNumber}
+            totalRuns={totalRuns}
+            wickets={wickets}
+            overs={overs}
+            runRate={runRate}
+            requiredRunRate={snapshot.requiredRunRate}
+            remainingLegalBalls={snapshot.remainingLegalBalls}
+            targetRuns={snapshot.targetRuns}
+            runsNeeded={runsNeeded}
+            chaseProgress={chaseProgress}
+            result={snapshot.result}
+            recentBalls={recent}
+            isFreeHit={Boolean(stream.latestBall?.freeHitDelivery)}
+            status={stream.status}
+            badge={badge}
+            activeEvent={activeEvent}
+            shareState={shareState}
+            onShare={() => void handleShare()}
+            prefs={prefs}
+            onToggleCelebrations={toggleCelebrations}
+            onToggleLowData={toggleLowDataMode}
+            onToggleMotion={toggleMotionReduced}
+            onToggleFocus={toggleFocusMode}
+            latestSeq={currentSeq}
+            cycleId={currentCycleId}
+          />
           <AiCommentaryFeed
             matchId={matchId}
             reconnectCount={stream.reconnectCount}
@@ -644,21 +657,104 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           />
         </div>
       ) : (
-        /* Main Responsive Match Workspace
-           Desktop (>=1024px): 8/12 Main Column + 4/12 Sticky Right Rail
-           Tablet (768–1023px): Single column with Predict + Leaderboard side-by-side
-           Mobile (<768px): All panels stay mounted; toggled cleanly by bottom 5-tab bar */
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12 lg:gap-6">
-          {/* MAIN COLUMN (Desktop 8/12) */}
-          <div className="flex flex-col gap-5 lg:col-span-8 lg:gap-6">
-            {/* Commentary & Grounded Highlights (Mobile: Live tab) */}
+        /* Primary Cream Bento Grid Workspace
+           Desktop (>=1024px): 3-col grid [1fr 1fr 0.95fr], 18px gap
+           - Row 1: Charcoal Hero (span 2) + Perforated Prediction Ticket (col 3)
+           - Row 2: At the crease (col 1) + Run flow (col 2) + Right Rail [Streak + Leaderboard] (col 3, span 2)
+           - Row 3: Ball-by-ball Commentary (span 2)
+           - Below: Grounded Highlights, Full Scorecard, Discussion (Chat + Ask AI)
+           Tablet (768–1023px): 2-col balanced Bento
+           Mobile (<768px): Single column with bottom 5-tab bar */
+        <>
+          <div className="grid grid-cols-1 items-start gap-[18px] md:grid-cols-2 lg:grid-cols-[1fr_1fr_0.95fr]">
+            {/* Row 1, Col 1–2: Charcoal Hero Scoreboard */}
             <div
-              className={
-                mobileTab === 'live'
-                  ? 'flex flex-col gap-5 lg:gap-6'
-                  : 'hidden md:flex md:flex-col md:gap-5 lg:gap-6'
-              }
+              className={`h-full md:col-span-2 ${mobileTab === 'live' ? 'block' : 'hidden md:block'}`}
             >
+              <MatchHeroScoreboard
+                scoreboardRef={scoreboardRef}
+                cleanTitle={cleanTitle}
+                homeCode={homeCode}
+                awayCode={awayCode}
+                inningsNumber={inningsNumber}
+                totalRuns={totalRuns}
+                wickets={wickets}
+                overs={overs}
+                runRate={runRate}
+                requiredRunRate={snapshot.requiredRunRate}
+                remainingLegalBalls={snapshot.remainingLegalBalls}
+                targetRuns={snapshot.targetRuns}
+                runsNeeded={runsNeeded}
+                chaseProgress={chaseProgress}
+                result={snapshot.result}
+                recentBalls={recent}
+                isFreeHit={Boolean(stream.latestBall?.freeHitDelivery)}
+                status={stream.status}
+                badge={badge}
+                activeEvent={activeEvent}
+                shareState={shareState}
+                onShare={() => void handleShare()}
+                prefs={prefs}
+                onToggleCelebrations={toggleCelebrations}
+                onToggleLowData={toggleLowDataMode}
+                onToggleMotion={toggleMotionReduced}
+                onToggleFocus={toggleFocusMode}
+                latestSeq={currentSeq}
+                cycleId={currentCycleId}
+              />
+            </div>
+
+            {/* Row 1, Col 3: Perforated Over Prediction Ticket */}
+            <div
+              id="section-predict"
+              className={`h-full scroll-mt-24 ${
+                mobileTab === 'live' || mobileTab === 'predict' ? 'block' : 'hidden md:block'
+              }`}
+            >
+              <PredictionPanel
+                matchId={matchId}
+                reconnectCount={stream.reconnectCount}
+                lastPredictionLocked={stream.lastPredictionLocked}
+                lastOverSettled={stream.lastOverSettled}
+                onStatsChange={setUserPredictionStats}
+              />
+            </div>
+
+            {/* Row 2, Col 1: At the crease (Compact Player Rows) */}
+            <div className={`${mobileTab === 'live' ? 'block' : 'hidden md:block'}`}>
+              <AtTheCreaseCard
+                battingTeamName={activeInningsData?.battingTeam.name}
+                currentBatters={currentBatters}
+                currentBowler={currentBowler}
+                currentPartnership={currentPartnership}
+              />
+            </div>
+
+            {/* Row 2, Col 2: Run flow (Orange rounded bars / Green cumulative line) */}
+            <div className={`${mobileTab === 'stats' ? 'block' : 'hidden md:block'}`}>
+              <MatchAnalyticsPanel
+                innings={snapshot.innings ?? []}
+                currentInningsNumber={inningsNumber}
+              />
+            </div>
+
+            {/* Row 2–3, Col 3: Streak (real authenticated data only) + Leaderboard */}
+            <aside
+              aria-label="Prediction streak and leaderboard"
+              className={`flex flex-col gap-[18px] lg:col-start-3 lg:row-span-2 lg:row-start-2 ${
+                mobileTab === 'predict' ? 'flex' : 'hidden md:flex'
+              }`}
+            >
+              {userPredictionStats && <StreakCard stats={userPredictionStats} />}
+              <LeaderboardCard
+                matchId={matchId}
+                reconnectCount={stream.reconnectCount}
+                lastLeaderboardUpdate={stream.lastLeaderboardUpdate}
+              />
+            </aside>
+
+            {/* Row 3, Col 1–2: Ball-by-ball Commentary */}
+            <div className={`md:col-span-2 ${mobileTab === 'live' ? 'block' : 'hidden md:block'}`}>
               <AiCommentaryFeed
                 matchId={matchId}
                 reconnectCount={stream.reconnectCount}
@@ -666,138 +762,92 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 latestSeq={currentSeq}
                 currentCycleId={currentCycleId}
               />
-              <InningsSummaryCard
-                matchId={matchId}
-                reconnectCount={stream.reconnectCount}
-                lastSummaryReady={stream.lastSummaryReady}
-              />
-            </div>
-
-            {/* Scorecard (Mobile: Scorecard tab) */}
-            <div className={mobileTab === 'scorecard' ? 'block' : 'hidden md:block'}>
-              <ScorecardPanel
-                innings={snapshot.innings ?? []}
-                homeTeam={snapshot.homeTeam}
-                awayTeam={snapshot.awayTeam}
-                targetRuns={snapshot.targetRuns}
-                requiredRunRate={snapshot.requiredRunRate}
-                result={snapshot.result}
-                currentInningsNumber={inningsNumber}
-              />
-            </div>
-
-            {/* Analytics (Mobile: Stats tab) */}
-            <div className={mobileTab === 'stats' ? 'block' : 'hidden md:block'}>
-              <MatchAnalyticsPanel
-                innings={snapshot.innings ?? []}
-                currentInningsNumber={inningsNumber}
-              />
             </div>
           </div>
 
-          {/* RIGHT RAIL (Desktop 4/12, Sticky & Internally Scrollable) */}
-          <aside
-            aria-label="Predictions, leaderboard, chat and AI Q&A"
-            className={`kb-scroll flex flex-col gap-5 lg:sticky lg:col-span-4 lg:overflow-y-auto lg:pr-1 ${
-              showCompactTicker
-                ? 'lg:top-[7.25rem] lg:max-h-[calc(100vh-8rem)]'
-                : 'lg:top-20 lg:max-h-[calc(100vh-6rem)]'
+          {/* Grounded Match Highlights (shown only when summaries exist) */}
+          <div className={mobileTab === 'live' ? 'block' : 'hidden md:block'}>
+            <InningsSummaryCard
+              matchId={matchId}
+              reconnectCount={stream.reconnectCount}
+              lastSummaryReady={stream.lastSummaryReady}
+            />
+          </div>
+
+          {/* Full MCC-Reconciled Scorecard */}
+          <div className={mobileTab === 'scorecard' ? 'block' : 'hidden md:block'}>
+            <ScorecardPanel
+              innings={snapshot.innings ?? []}
+              homeTeam={snapshot.homeTeam}
+              awayTeam={snapshot.awayTeam}
+              targetRuns={snapshot.targetRuns}
+              requiredRunRate={snapshot.requiredRunRate}
+              result={snapshot.result}
+              currentInningsNumber={inningsNumber}
+            />
+          </div>
+
+          {/* Discussion Row: Fan Chat + Ask the Match (items-start prevents half-empty stretch!) */}
+          <div
+            id="section-chat"
+            className={`scroll-mt-24 grid grid-cols-1 items-start gap-[18px] lg:grid-cols-2 ${
+              mobileTab === 'chat' ? 'grid' : 'hidden md:grid'
             }`}
           >
-            {/* Predictions + Leaderboard (Tablet: side by side; Mobile: Predict tab) */}
+            {/* Mobile tab switcher inside Chat section */}
             <div
-              className={
-                mobileTab === 'predict'
-                  ? 'grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-1'
-                  : 'hidden gap-5 md:grid md:grid-cols-2 lg:grid-cols-1'
-              }
+              role="tablist"
+              aria-label="Discussion and AI Q&A"
+              className="grid grid-cols-2 gap-1 rounded-full bg-[var(--kb-surface)] p-1 shadow-[var(--kb-shadow-sm)] lg:hidden"
             >
-              <div id="section-predict" className="scroll-mt-24">
-                <PredictionPanel
-                  matchId={matchId}
-                  reconnectCount={stream.reconnectCount}
-                  lastPredictionLocked={stream.lastPredictionLocked}
-                  lastOverSettled={stream.lastOverSettled}
-                />
-              </div>
-              <LeaderboardCard
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'chat'}
+                onClick={() => setRailTab('chat')}
+                className={`kb-press inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full text-[13px] font-bold ${
+                  railTab === 'chat'
+                    ? 'bg-[var(--kb-text)] text-[var(--kb-surface)]'
+                    : 'text-[var(--kb-text-muted)]'
+                }`}
+              >
+                <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                Chat
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'ask'}
+                onClick={() => setRailTab('ask')}
+                className={`kb-press inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full text-[13px] font-bold ${
+                  railTab === 'ask'
+                    ? 'bg-[var(--kb-accent)] text-[var(--kb-accent-ink)]'
+                    : 'text-[var(--kb-text-muted)]'
+                }`}
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                Ask AI
+              </button>
+            </div>
+
+            <div className={railTab === 'chat' ? 'block' : 'hidden lg:block'}>
+              <FanChatPanel
                 matchId={matchId}
+                connectionStatus={stream.status}
                 reconnectCount={stream.reconnectCount}
-                lastLeaderboardUpdate={stream.lastLeaderboardUpdate}
+                lastChatMessage={stream.lastChatMessage}
+                latestBall={stream.latestBall}
               />
             </div>
 
-            {/* Unified Tabbed Panel: Chat | Ask AI (Mobile: Chat tab) */}
-            <div
-              id="section-chat"
-              className={`scroll-mt-24 flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] shadow-[var(--kb-shadow-sm)] ${
-                mobileTab === 'chat' ? 'flex' : 'hidden md:flex'
-              }`}
-            >
-              <div
-                role="tablist"
-                aria-label="Discussion and AI Q&A"
-                className="grid grid-cols-2 gap-1 border-b border-[var(--kb-border)] p-1.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={railTab === 'chat'}
-                  onClick={() => setRailTab('chat')}
-                  className={`kb-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl text-xs font-bold transition-colors sm:text-sm ${
-                    railTab === 'chat'
-                      ? 'bg-[var(--kb-accent)] text-[#080D16]'
-                      : 'text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface-elevated)] hover:text-[var(--kb-text)]'
-                  }`}
-                >
-                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
-                  Chat
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={railTab === 'ask'}
-                  onClick={() => setRailTab('ask')}
-                  className={`kb-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl text-xs font-bold transition-colors sm:text-sm ${
-                    railTab === 'ask'
-                      ? 'bg-[var(--kb-blue)] text-white'
-                      : 'text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface-elevated)] hover:text-[var(--kb-text)]'
-                  }`}
-                >
-                  <HelpCircle className="h-4 w-4" aria-hidden="true" />
-                  Ask AI
-                </button>
-              </div>
-
-              <div
-                role="tabpanel"
-                aria-label="Fan Chat"
-                className={railTab === 'chat' ? 'kb-animate-tab block' : 'hidden'}
-              >
-                <FanChatPanel
-                  matchId={matchId}
-                  connectionStatus={stream.status}
-                  reconnectCount={stream.reconnectCount}
-                  lastChatMessage={stream.lastChatMessage}
-                  latestBall={stream.latestBall}
-                  embedded
-                />
-              </div>
-
-              <div
-                id="section-ask"
-                role="tabpanel"
-                aria-label="Ask the Match"
-                className={railTab === 'ask' ? 'kb-animate-tab block' : 'hidden'}
-              >
-                <AskTheMatchPanel matchId={matchId} embedded />
-              </div>
+            <div id="section-ask" className={railTab === 'ask' ? 'block' : 'hidden lg:block'}>
+              <AskTheMatchPanel matchId={matchId} />
             </div>
-          </aside>
-        </div>
+          </div>
+        </>
       )}
 
-      {/* Mobile Bottom 5-Tab Navigation (<768px — matches AppShell desktop nav hidden md:flex) */}
+      {/* Mobile Bottom 5-Tab Navigation (<768px) */}
       {!prefs.focusMode && (
         <nav
           aria-label="Match centre sections"
@@ -812,17 +862,17 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 type="button"
                 onClick={() => handleMobileTabClick(tab)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
-                  isActive ? 'text-[var(--kb-accent)]' : 'text-[var(--kb-text-muted)]'
+                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+                  isActive ? 'text-[var(--kb-accent-text)]' : 'text-[var(--kb-text-muted)]'
                 }`}
               >
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 h-0.5 w-10 rounded-full bg-[var(--kb-accent)]"
+                    className="absolute top-0 h-[3px] w-8 rounded-full bg-[var(--kb-accent)]"
                   />
                 )}
-                <Icon className="h-4 w-4" aria-hidden="true" />
+                <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
                 <span>{label}</span>
               </button>
             );

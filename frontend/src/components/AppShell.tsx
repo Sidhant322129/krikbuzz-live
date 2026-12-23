@@ -60,58 +60,67 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
     <div className="flex min-h-screen flex-col bg-[var(--kb-bg)] text-[var(--kb-text)]">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[var(--kb-accent)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[#080D16]"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:bg-[var(--kb-accent)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--kb-accent-ink)]"
       >
         Skip to main content
       </a>
 
-      <header className="sticky top-0 z-30 border-b border-[var(--kb-border)] bg-[var(--kb-surface)]/92 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-5 lg:gap-7">
-            <Link
-              to="/"
-              className="kb-press flex min-w-0 shrink-0 items-center gap-2.5 rounded-lg py-1 text-base font-extrabold tracking-tight text-[var(--kb-text)] sm:text-[17px]"
-            >
-              <BrandMark size={30} className="shrink-0 sm:h-8 sm:w-8" />
-              <span className="truncate leading-none">
-                Krikbuzz <span className="text-[var(--kb-accent)]">Live</span>
-              </span>
-            </Link>
+      <header className="sticky top-0 z-30 bg-[var(--kb-bg)]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-[68px] max-w-[1220px] items-center justify-between gap-2 px-3.5 sm:h-[78px] sm:gap-4 sm:px-6">
+          <Link
+            to="/"
+            className="kb-press flex min-w-0 shrink-0 items-center gap-2 rounded-full py-1 text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)] sm:text-[22px]"
+          >
+            <BrandMark size={30} className="shrink-0 sm:h-[34px] sm:w-[34px]" />
+            <span className="truncate leading-none">
+              Krikbuzz <span className="text-[var(--kb-accent-text)]">Live</span>
+            </span>
+          </Link>
 
-            {isHome && (
-              <nav aria-label="Match sections" className="hidden items-center gap-1 md:flex">
-                {visibleDesktopNav.map((item) => {
-                  const isActive = activeSectionId === item.id;
-                  return (
-                    <a
-                      key={item.href}
-                      href={item.href}
-                      aria-current={isActive ? 'true' : undefined}
-                      onClick={() => setActiveSectionId(item.id)}
-                      className={`kb-press relative rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors lg:text-[13px] ${
-                        isActive
-                          ? 'bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
-                          : 'text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface-elevated)] hover:text-[var(--kb-text)]'
-                      }`}
-                    >
-                      {item.label}
-                      {isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute right-2.5 bottom-0 left-2.5 h-0.5 rounded-full bg-[var(--kb-accent)]"
-                        />
-                      )}
-                    </a>
-                  );
-                })}
-              </nav>
-            )}
-          </div>
+          {isHome && (
+            <nav
+              aria-label="Match sections"
+              className="hidden items-center gap-1 rounded-full border border-[var(--kb-nav-border)] bg-[var(--kb-nav-bg)] p-[5px] backdrop-blur-sm lg:flex"
+            >
+              {visibleDesktopNav.map((item) => {
+                const isActive = activeSectionId === item.id;
+                return (
+                  <a
+                    key={item.href}
+                    href={item.href}
+                    aria-current={isActive ? 'true' : undefined}
+                    onClick={() => setActiveSectionId(item.id)}
+                    className={`kb-press rounded-full px-4 py-2 text-[13px] font-bold transition-colors ${
+                      isActive
+                        ? 'bg-[var(--kb-text)] text-[var(--kb-surface)]'
+                        : 'text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-text)]'
+                    }`}
+                  >
+                    {item.label}
+                  </a>
+                );
+              })}
+            </nav>
+          )}
 
           <nav
             aria-label="Primary navigation"
             className="flex shrink-0 items-center gap-1.5 sm:gap-2"
           >
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="kb-press inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full bg-[var(--kb-surface)] text-[var(--kb-text)] shadow-[var(--kb-shadow-sm)] hover:bg-[var(--kb-lime-soft)] hover:text-[var(--kb-lime-ink)]"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-[18px] w-[18px]" aria-hidden="true" />
+              ) : (
+                <Moon className="h-[18px] w-[18px]" aria-hidden="true" />
+              )}
+            </button>
+
             {user ? (
               <div className="flex items-center gap-1.5 sm:gap-2" ref={menuRef}>
                 <div className="relative">
@@ -120,11 +129,11 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
                     aria-expanded={menuOpen}
                     aria-haspopup="menu"
                     onClick={() => setMenuOpen((o) => !o)}
-                    className="kb-press inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2 text-xs font-semibold text-[var(--kb-text)] hover:border-[var(--kb-border-strong)] sm:h-10 sm:px-2.5"
+                    className="kb-press inline-flex h-[40px] items-center gap-2 rounded-full bg-[var(--kb-surface)] px-2.5 text-[13px] font-bold text-[var(--kb-text)] shadow-[var(--kb-shadow-sm)] hover:bg-[var(--kb-lime-soft)] hover:text-[var(--kb-lime-ink)] sm:px-3"
                   >
                     <span
                       aria-hidden="true"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--kb-accent-soft)] text-[10px] font-bold text-[var(--kb-accent)]"
+                      className="kb-face-mint flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
                     >
                       {getInitials(user.name)}
                     </span>
@@ -140,14 +149,14 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
                   {menuOpen && (
                     <div
                       role="menu"
-                      className="kb-animate-enter absolute right-0 mt-2 w-56 rounded-xl border border-[var(--kb-border-strong)] bg-[var(--kb-surface-elevated)] p-2 shadow-[var(--kb-shadow-lg)]"
+                      className="kb-animate-enter absolute right-0 mt-2 w-56 rounded-[20px] bg-[var(--kb-surface)] p-2.5 shadow-[var(--kb-shadow-lg)]"
                     >
                       <div className="border-b border-[var(--kb-border)] px-2.5 py-2">
                         <p className="truncate text-xs font-bold text-[var(--kb-text)]">
                           {user.name}
                         </p>
                         <p className="truncate text-xs text-[var(--kb-text-muted)]">{user.email}</p>
-                        <span className="mt-1.5 inline-flex items-center gap-1 rounded bg-[var(--kb-accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--kb-accent)] capitalize">
+                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--kb-accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--kb-accent-text)] capitalize">
                           <User className="h-3 w-3" aria-hidden="true" />
                           {user.role}
                         </span>
@@ -159,7 +168,7 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
                           setMenuOpen(false);
                           logout();
                         }}
-                        className="mt-1.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-[var(--kb-danger)] hover:bg-[var(--kb-danger-soft)]"
+                        className="mt-1.5 flex w-full items-center gap-2 rounded-full px-3 py-2 text-xs font-bold text-[var(--kb-danger)] hover:bg-[var(--kb-danger-soft)]"
                       >
                         <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                         Sign out
@@ -168,12 +177,11 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
                   )}
                 </div>
 
-                {/* Direct Sign out button kept accessible for keyboard & E2E clarity */}
                 <button
                   type="button"
                   onClick={logout}
                   aria-label="Sign out"
-                  className="kb-press inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 text-xs font-semibold text-[var(--kb-text)] hover:border-[var(--kb-danger)] hover:text-[var(--kb-danger)] sm:h-10 sm:px-3"
+                  className="kb-press inline-flex h-[40px] items-center gap-1.5 rounded-full bg-[var(--kb-surface)] px-3 text-[13px] font-bold text-[var(--kb-text)] shadow-[var(--kb-shadow-sm)] hover:bg-[var(--kb-danger-soft)] hover:text-[var(--kb-danger)]"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   <span className="hidden lg:inline">Sign out</span>
@@ -183,32 +191,18 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
               <>
                 <Link
                   to="/login"
-                  className="kb-press inline-flex h-9 items-center justify-center rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 text-xs font-semibold text-[var(--kb-text)] hover:border-[var(--kb-border-strong)] sm:h-10 sm:px-3.5 sm:text-sm"
+                  className="kb-press inline-flex h-[40px] items-center justify-center rounded-full bg-[var(--kb-surface)] px-4 text-[13px] font-bold text-[var(--kb-text)] shadow-[var(--kb-shadow-sm)] hover:bg-[var(--kb-lime-soft)] hover:text-[var(--kb-lime-ink)]"
                 >
                   Sign in
                 </Link>
                 <Link
                   to="/signup"
-                  className="kb-press hidden h-10 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-3.5 text-sm font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)] sm:inline-flex"
+                  className="kb-press hidden h-[40px] items-center justify-center rounded-full bg-[var(--kb-accent)] px-4 text-[13px] font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] sm:inline-flex"
                 >
                   Sign up
                 </Link>
               </>
             )}
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="kb-press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text)] hover:border-[var(--kb-border-strong)] sm:h-10 sm:w-10"
-            >
-              {theme === 'dark' ? (
-                <Sun className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Moon className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
           </nav>
         </div>
       </header>
@@ -216,7 +210,7 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
       {sessionWarning && (
         <div
           role="status"
-          className="border-b border-[var(--kb-warning)]/30 bg-[var(--kb-warning-soft)] px-4 py-2 text-center text-xs font-medium text-[var(--kb-warning)]"
+          className="bg-[var(--kb-warning-soft)] px-4 py-2 text-center text-xs font-semibold text-[var(--kb-warning)]"
         >
           <span>{sessionWarning}</span>{' '}
           {!user && (
@@ -229,21 +223,21 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
 
       <main
         id="main-content"
-        className="mx-auto w-full max-w-[1440px] flex-1 px-3 py-4 sm:px-6 sm:py-6"
+        className="mx-auto w-full max-w-[1220px] flex-1 px-3.5 pt-1 pb-8 sm:px-6 sm:pt-2 sm:pb-10"
       >
         {children}
       </main>
 
-      <footer className="border-t border-[var(--kb-border)] bg-[var(--kb-surface)]/70 pb-[calc(env(safe-area-inset-bottom,0px)+4.5rem)] md:pb-0">
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-1.5 px-4 py-4 text-xs text-[var(--kb-text-muted)] sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <footer className="pb-[calc(env(safe-area-inset-bottom,0px)+4.75rem)] md:pb-6">
+        <div className="mx-auto flex max-w-[1220px] flex-col gap-1 px-3.5 py-4 text-xs text-[var(--kb-text-muted)] sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-center gap-2">
-            <BrandMark size={20} />
-            <span className="font-semibold text-[var(--kb-text-secondary)]">Krikbuzz Live</span>
+            <BrandMark size={18} />
+            <span className="font-bold text-[var(--kb-text-secondary)]">Krikbuzz Live</span>
             <span aria-hidden="true">·</span>
             <span>Real-time cricket match centre</span>
           </div>
           <p className="text-xs text-[var(--kb-text-muted)]">
-            Live scores, commentary &amp; analysis
+            Live scores, commentary &amp; over predictions
           </p>
         </div>
       </footer>

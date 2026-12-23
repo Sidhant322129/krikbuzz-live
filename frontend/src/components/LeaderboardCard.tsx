@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Trophy } from 'lucide-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { LeaderboardEntry, LeaderboardUpdatedWsMessage } from '@krikbuzz/shared';
 import { useAuth } from '../context/AuthContext';
 import { fetchLeaderboard } from '../lib/predictions';
@@ -10,11 +10,14 @@ interface LeaderboardCardProps {
   lastLeaderboardUpdate: LeaderboardUpdatedWsMessage | null;
 }
 
-const PODIUM_STYLES = [
-  'border-[var(--kb-six)]/45 bg-[var(--kb-six-soft)]',
-  'border-[var(--kb-border-strong)] bg-[var(--kb-surface-elevated)]',
-  'border-[var(--kb-four)]/35 bg-[var(--kb-four-soft)]',
-];
+const FACE_TONES = ['kb-face-peach', 'kb-face-blue', 'kb-face-mint', 'kb-face-coral'] as const;
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '—';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
 
 export function LeaderboardCard({
   matchId,
@@ -28,7 +31,7 @@ export function LeaderboardCard({
   const [error, setError] = useState<string | null>(null);
   const prevCycleRef = useRef<number>(1);
   const prevRanksRef = useRef<Map<string, number>>(new Map());
-  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const prevTopsRef = useRef<Map<string, number>>(new Map());
   const [rankDelta, setRankDelta] = useState<Map<string, number>>(new Map());
 
@@ -49,7 +52,6 @@ export function LeaderboardCard({
         if (Math.abs(deltaY) > 1) {
           el.style.transition = 'none';
           el.style.transform = `translateY(${deltaY}px)`;
-          // Force reflow so browser registers the inverted start position.
           void el.getBoundingClientRect();
           el.style.transition = 'transform var(--kb-dur-move) var(--kb-ease-out)';
           el.style.transform = 'translateY(0)';
@@ -104,133 +106,94 @@ export function LeaderboardCard({
   }, [lastLeaderboardUpdate]);
 
   return (
-    <section
+    <article
       aria-labelledby="leaderboard-heading"
-      className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
+      className="kb-card kb-animate-enter p-6"
+      style={{ animationDelay: '220ms' }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-six-soft)] text-[var(--kb-six)]">
-            <Trophy className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div>
-            <h2 id="leaderboard-heading" className="text-base font-bold text-[var(--kb-text)]">
-              Match Leaderboard
-            </h2>
-            <p className="text-xs text-[var(--kb-text-muted)]">Live fan prediction standings</p>
-          </div>
-        </div>
-        <span className="kb-num rounded-md bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-xs font-semibold text-[var(--kb-text-muted)]">
+      <div className="flex items-center justify-between gap-2">
+        <h2
+          id="leaderboard-heading"
+          className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+        >
+          Leaderboard
+        </h2>
+        <span className="kb-num rounded-full bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text-secondary)]">
           Cycle #{cycleNumber}
         </span>
       </div>
 
       {loading && entries.length === 0 ? (
-        <div className="mt-4 flex flex-col gap-2">
-          <div className="kb-skeleton h-10 w-full rounded-lg" />
-          <div className="kb-skeleton h-10 w-full rounded-lg" />
+        <div className="mt-4 flex flex-col gap-2.5">
+          <div className="kb-skeleton h-9 w-full rounded-full" />
+          <div className="kb-skeleton h-9 w-full rounded-full" />
+          <div className="kb-skeleton h-9 w-full rounded-full" />
         </div>
       ) : error ? (
-        <p className="mt-4 text-xs font-medium text-[var(--kb-danger)]" role="alert">
+        <p className="mt-4 text-xs font-semibold text-[var(--kb-danger)]" role="alert">
           {error}
         </p>
       ) : entries.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-[var(--kb-border-strong)] bg-[var(--kb-surface-muted)]/50 px-4 py-6 text-center">
-          <p className="text-xs font-medium text-[var(--kb-text-muted)]">
-            No settled predictions yet in this cycle. Predict the next over to climb the podium.
-          </p>
-        </div>
+        <p className="mt-4 rounded-[14px] bg-[var(--kb-surface-elevated)] px-3.5 py-5 text-center text-[12px] text-[var(--kb-text-muted)]">
+          No settled predictions yet. Predict the next over to appear here.
+        </p>
       ) : (
-        <div className="mt-4 overflow-x-auto">
-          {entries.length >= 3 && (
-            <div
-              className="mb-3.5 grid grid-cols-3 gap-2 text-center text-xs"
-              aria-label="Top three predictors"
-            >
-              {entries.slice(0, 3).map((top, idx) => (
-                <div
-                  key={`top-${top.userId}`}
-                  className={`rounded-xl border px-2 py-2.5 ${PODIUM_STYLES[idx] ?? ''}`}
-                >
-                  <p className="kb-num font-mono text-xs font-extrabold text-[var(--kb-text)]">
-                    #{top.rank}
-                  </p>
-                  <p className="mt-0.5 truncate font-bold text-[var(--kb-text)]">
-                    {top.displayName}
-                  </p>
-                  <p className="kb-num font-mono text-xs font-semibold text-[var(--kb-text-secondary)]">
-                    {top.totalPoints} pts
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-          <table className="w-full min-w-[260px] border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-[var(--kb-border)] text-xs font-semibold text-[var(--kb-text-muted)]">
-                <th className="py-2 pr-2">#</th>
-                <th className="py-2 pr-2">Fan</th>
-                <th className="px-2 py-2 text-right">Pts</th>
-                <th className="px-2 py-2 text-right">Exact</th>
-                <th className="py-2 pl-2 text-right">Acc</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.slice(0, 15).map((entry) => {
-                const isMe = user?.id === entry.userId;
-                const delta = rankDelta.get(entry.userId) ?? 0;
-                return (
-                  <tr
-                    key={entry.userId}
-                    ref={(el) => {
-                      if (el) rowRefs.current.set(entry.userId, el);
-                      else rowRefs.current.delete(entry.userId);
-                    }}
-                    className={`border-b border-[var(--kb-border)]/60 transition-colors last:border-b-0 ${
-                      isMe ? 'bg-[var(--kb-accent-soft)] font-semibold' : ''
-                    }`}
+        <div className="mt-2 divide-y divide-[var(--kb-border)]">
+          {entries.slice(0, 6).map((entry, idx) => {
+            const isMe = user?.id === entry.userId;
+            const delta = rankDelta.get(entry.userId) ?? 0;
+            const rankLabel = String(entry.rank).padStart(2, '0');
+            return (
+              <div
+                key={entry.userId}
+                ref={(el) => {
+                  if (el) rowRefs.current.set(entry.userId, el);
+                  else rowRefs.current.delete(entry.userId);
+                }}
+                className={`flex items-center justify-between gap-2 py-3.5 first:pt-3 last:pb-0 ${
+                  isMe ? 'rounded-[12px] bg-[var(--kb-accent-soft)]/70 px-2' : ''
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <small className="kb-num w-5 shrink-0 text-[12px] text-[var(--kb-text-muted)]">
+                    {rankLabel}
+                  </small>
+                  <span
+                    aria-hidden="true"
+                    className={`${FACE_TONES[idx % FACE_TONES.length]} flex h-[31px] w-[31px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold`}
                   >
-                    <td className="kb-num py-2 pr-2 font-mono text-[var(--kb-text)]">
-                      <span className="inline-flex items-center gap-1">
-                        {entry.rank}
-                        {delta > 0 && (
-                          <ArrowUp
-                            className="h-3 w-3 text-[var(--kb-accent)]"
-                            aria-label={`Moved up ${delta}`}
-                          />
-                        )}
-                        {delta < 0 && (
-                          <ArrowDown
-                            className="h-3 w-3 text-[var(--kb-wicket)]"
-                            aria-label={`Moved down ${Math.abs(delta)}`}
-                          />
-                        )}
+                    {getInitials(entry.displayName)}
+                  </span>
+                  <span className="truncate text-[14px] font-bold text-[var(--kb-text)]">
+                    {entry.displayName}
+                    {isMe && (
+                      <span className="ml-1.5 rounded-full bg-[var(--kb-accent)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--kb-accent-ink)]">
+                        You
                       </span>
-                    </td>
-                    <td className="max-w-[130px] truncate py-2 pr-2 font-medium text-[var(--kb-text)]">
-                      {entry.displayName}
-                      {isMe && (
-                        <span className="ml-1.5 rounded bg-[var(--kb-accent)] px-1 py-0.5 text-[9px] font-bold text-[#080D16] uppercase">
-                          You
-                        </span>
-                      )}
-                    </td>
-                    <td className="kb-num py-2 px-2 text-right font-mono font-extrabold text-[var(--kb-text)]">
-                      {entry.totalPoints}
-                    </td>
-                    <td className="kb-num py-2 px-2 text-right font-mono text-[var(--kb-text-muted)]">
-                      {entry.exactPredictions}/{entry.settledPredictions}
-                    </td>
-                    <td className="kb-num py-2 pl-2 text-right font-mono text-[var(--kb-text-muted)]">
-                      {entry.accuracyPercentage}%
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    )}
+                  </span>
+                  {delta > 0 && (
+                    <ArrowUp
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--kb-accent-text)]"
+                      aria-label={`Moved up ${delta}`}
+                    />
+                  )}
+                  {delta < 0 && (
+                    <ArrowDown
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--kb-wicket-text)]"
+                      aria-label={`Moved down ${Math.abs(delta)}`}
+                    />
+                  )}
+                </div>
+                <b className="kb-num shrink-0 text-[14px] font-bold text-[var(--kb-text)]">
+                  {entry.totalPoints}{' '}
+                  <small className="text-[12px] font-normal text-[var(--kb-text-muted)]">pts</small>
+                </b>
+              </div>
+            );
+          })}
         </div>
       )}
-    </section>
+    </article>
   );
 }

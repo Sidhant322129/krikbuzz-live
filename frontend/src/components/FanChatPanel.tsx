@@ -221,25 +221,24 @@ export function FanChatPanel({
   return (
     <section
       aria-labelledby="fan-chat-heading"
-      className={
-        embedded
-          ? 'flex flex-col p-4 sm:p-5'
-          : 'flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6'
-      }
+      className={embedded ? 'flex flex-col p-4 sm:p-5' : 'kb-card flex flex-col p-6'}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]">
             <MessageSquare className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
-            <h2 id="fan-chat-heading" className="text-base font-bold text-[var(--kb-text)]">
-              Match Discussion
+            <h2
+              id="fan-chat-heading"
+              className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+            >
+              Fan chat
             </h2>
-            <p className="text-xs text-[var(--kb-text-muted)]">AI-moderated live fan chat</p>
+            <p className="text-[12px] text-[var(--kb-text-muted)]">AI-moderated live discussion</p>
           </div>
         </div>
-        <span className="rounded-md bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-xs font-semibold text-[var(--kb-text-muted)] uppercase">
+        <span className="rounded-full bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text-secondary)] uppercase">
           {connectionStatus}
         </span>
       </div>
@@ -364,7 +363,7 @@ export function FanChatPanel({
             </p>
             <Link
               to="/login"
-              className="kb-press inline-flex h-9 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-3.5 text-xs font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)]"
+              className="kb-press inline-flex h-[40px] items-center justify-center rounded-full bg-[var(--kb-accent)] px-4 text-[12px] font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)]"
             >
               Sign in to chat
             </Link>
@@ -403,7 +402,7 @@ export function FanChatPanel({
                 disabled={sending || cooldownSeconds > 0 || !draft.trim()}
                 onClick={() => void handleSend()}
                 aria-label="Send message"
-                className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--kb-accent)] text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--kb-accent)] text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
               </button>

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, RefreshCw, Sparkles } from 'lucide-react';
+import { Bot, RefreshCw } from 'lucide-react';
 import type {
   CommentaryItem,
   CommentaryListResponse,
@@ -20,32 +20,31 @@ function getOutcomeBadge(item: CommentaryItem): { text: string; className: strin
   if (item.isWicket) {
     return {
       text: 'W',
-      className: 'bg-[var(--kb-wicket)] text-white border-[var(--kb-wicket)] font-extrabold',
+      className: 'rounded-lg bg-[var(--kb-wicket)] text-[var(--kb-wicket-ink)] font-extrabold',
     };
   }
   if (item.boundaryType === 'six' || item.totalRuns === 6) {
     return {
       text: '6',
-      className: 'bg-[var(--kb-six)] text-[#080D16] border-[var(--kb-six)] font-extrabold',
+      className: 'rounded-full bg-[var(--kb-six)] text-[var(--kb-six-ink)] font-extrabold',
     };
   }
   if (item.boundaryType === 'four' || item.totalRuns === 4) {
     return {
       text: '4',
-      className: 'bg-[var(--kb-four)] text-[#080D16] border-[var(--kb-four)] font-extrabold',
+      className: 'rounded-full bg-[var(--kb-four)] text-[var(--kb-four-ink)] font-extrabold',
     };
   }
   if (item.totalRuns === 0) {
     return {
       text: '•',
       className:
-        'bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] border-[var(--kb-border)] font-bold',
+        'rounded-full bg-[var(--kb-surface-elevated)] text-[var(--kb-text-muted)] font-bold',
     };
   }
   return {
     text: String(item.totalRuns),
-    className:
-      'bg-[var(--kb-surface-elevated)] text-[var(--kb-text)] border-[var(--kb-border-strong)] font-bold',
+    className: 'rounded-full bg-[var(--kb-surface-elevated)] text-[var(--kb-text)] font-bold',
   };
 }
 
@@ -272,31 +271,30 @@ export function AiCommentaryFeed({
     }
 
     const key = `${lastCommentaryReady.cycleId}:${lastCommentaryReady.seq}`;
-    let found = false;
+
+    if (!seenKeysRef.current.has(key)) {
+      scheduleThrottledRefetch();
+      return;
+    }
 
     setItems((prev) => {
       const idx = prev.findIndex((i) => `${i.cycleId}:${i.seq}` === key);
-      if (idx >= 0) {
-        found = true;
-        const existing = prev[idx]!;
-        if (existing.source === 'ai' && lastCommentaryReady.source === 'fallback') {
-          return prev;
-        }
-        const next = [...prev];
-        next[idx] = {
-          ...existing,
-          text: lastCommentaryReady.text,
-          source: lastCommentaryReady.source,
-          status: lastCommentaryReady.source === 'ai' ? 'generated' : 'fallback',
-        };
-        return next;
+      if (idx < 0) {
+        return prev;
       }
-      return prev;
+      const existing = prev[idx]!;
+      if (existing.source === 'ai' && lastCommentaryReady.source === 'fallback') {
+        return prev;
+      }
+      const next = [...prev];
+      next[idx] = {
+        ...existing,
+        text: lastCommentaryReady.text,
+        source: lastCommentaryReady.source,
+        status: lastCommentaryReady.source === 'ai' ? 'generated' : 'fallback',
+      };
+      return next;
     });
-
-    if (!found) {
-      scheduleThrottledRefetch();
-    }
   }, [lastCommentaryReady, matchId, scheduleThrottledRefetch]);
 
   const handleLoadMore = async () => {
@@ -321,51 +319,52 @@ export function AiCommentaryFeed({
   };
 
   return (
-    <section
+    <article
       aria-labelledby="commentary-heading"
-      className="flex flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-4 shadow-[var(--kb-shadow-sm)] sm:p-6"
+      className="kb-card kb-animate-enter flex flex-col p-6"
+      style={{ animationDelay: '185ms' }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
+          <h2
+            id="commentary-heading"
+            className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+          >
+            Ball by ball
+          </h2>
+          <span className="rounded-full bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text-secondary)]">
+            Live commentary
           </span>
-          <div>
-            <h2 id="commentary-heading" className="text-base font-bold text-[var(--kb-text)]">
-              Live Match Feed
-            </h2>
-            <p className="text-xs text-[var(--kb-text-muted)]">Ball-by-ball commentary</p>
-          </div>
         </div>
         <button
           type="button"
           onClick={() => void loadLatest()}
           aria-label="Refresh commentary"
           title="Refresh commentary"
-          className="kb-press inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
+          className="kb-press inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-surface-elevated)] text-[var(--kb-text-muted)] hover:bg-[var(--kb-lime-soft)] hover:text-[var(--kb-lime-ink)]"
         >
           <RefreshCw className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
       {error && (
-        <p role="alert" className="mt-2.5 text-xs font-medium text-[var(--kb-danger)]">
+        <p role="alert" className="mt-2 text-xs font-semibold text-[var(--kb-danger)]">
           {error}
         </p>
       )}
 
       <div
-        className="kb-scroll mt-2 flex max-h-[520px] flex-col divide-y divide-[var(--kb-border)]/60 overflow-y-auto pr-1"
+        className="kb-scroll mt-2 flex max-h-[420px] flex-col divide-y divide-[var(--kb-border)] overflow-y-auto pr-1"
         aria-live="polite"
       >
         {loading && items.length === 0 ? (
           <div className="flex flex-col gap-2 py-2">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="kb-skeleton h-16 rounded-xl" />
+              <div key={i} className="kb-skeleton h-14 rounded-[14px]" />
             ))}
           </div>
         ) : items.length === 0 ? (
-          <p className="py-10 text-center text-sm text-[var(--kb-text-muted)]">
+          <p className="py-8 text-center text-[13px] text-[var(--kb-text-muted)]">
             No deliveries recorded yet in this innings.
           </p>
         ) : (
@@ -381,7 +380,7 @@ export function AiCommentaryFeed({
             return (
               <Fragment key={key}>
                 {showOverHeader && (
-                  <div className="flex items-center gap-3 py-2 text-xs font-semibold text-[var(--kb-text-muted)]">
+                  <div className="flex items-center gap-3 py-2 text-[11px] font-bold text-[var(--kb-text-muted)]">
                     <span className="h-px flex-1 bg-[var(--kb-border)]" aria-hidden="true" />
                     <span>
                       Innings {item.inningsNumber} · Over {item.overNumber + 1}
@@ -390,40 +389,33 @@ export function AiCommentaryFeed({
                   </div>
                 )}
                 <div
-                  className={`flex items-start gap-3 px-2 py-3 text-sm transition-colors ${
+                  className={`grid grid-cols-[44px_34px_1fr] items-center gap-2.5 py-3.5 text-[14px] ${
                     shouldAnimate ? 'kb-animate-enter' : ''
-                  } ${
-                    item.isWicket
-                      ? 'bg-[var(--kb-wicket-soft)]/70'
-                      : item.boundaryType === 'six'
-                        ? 'bg-[var(--kb-six-soft)]/70'
-                        : item.boundaryType === 'four'
-                          ? 'bg-[var(--kb-four-soft)]/70'
-                          : ''
                   }`}
                 >
+                  <b className="kb-num text-[13px] font-bold text-[var(--kb-text)]">
+                    {item.overNumber}.{item.legalBallCount}
+                  </b>
                   <span
-                    className={`kb-num mt-0.5 inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-lg border text-xs ${outcome.className}`}
+                    className={`kb-num inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center text-[13px] ${outcome.className}`}
                   >
                     {outcome.text}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="kb-num font-mono text-xs font-bold text-[var(--kb-text-secondary)]">
-                        I{item.inningsNumber} · {item.overNumber}.{item.legalBallCount}
-                      </span>
+                  <div className="min-w-0">
+                    <p className="leading-[1.4] text-[var(--kb-text)]">{item.text}</p>
+                    <small className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[var(--kb-text-muted)]">
+                      <Bot className="h-3 w-3" aria-hidden="true" />
                       <span
-                        className={`inline-flex items-center gap-1 text-xs font-medium ${
+                        className={
                           item.source === 'ai'
-                            ? 'text-[var(--kb-blue)]'
+                            ? 'font-bold text-[var(--kb-blue)]'
                             : 'text-[var(--kb-text-muted)]'
-                        }`}
+                        }
                       >
-                        <Bot className="h-3 w-3" aria-hidden="true" />
                         {item.source === 'ai' ? 'AI' : 'Fallback'}
                       </span>
-                    </div>
-                    <p className="mt-1 leading-relaxed text-[var(--kb-text)]">{item.text}</p>
+                      <span>· I{item.inningsNumber}</span>
+                    </small>
                   </div>
                 </div>
               </Fragment>
@@ -437,13 +429,13 @@ export function AiCommentaryFeed({
               type="button"
               disabled={loadingMore}
               onClick={() => void handleLoadMore()}
-              className="kb-press min-h-[40px] rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-4 py-2 text-xs font-semibold text-[var(--kb-text-secondary)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
+              className="kb-press min-h-[40px] rounded-full bg-[var(--kb-surface-elevated)] px-5 py-2 text-[12px] font-bold text-[var(--kb-text)] hover:bg-[var(--kb-lime-soft)] hover:text-[var(--kb-lime-ink)]"
             >
               {loadingMore ? 'Loading…' : 'Load earlier commentary'}
             </button>
           </div>
         )}
       </div>
-    </section>
+    </article>
   );
 }

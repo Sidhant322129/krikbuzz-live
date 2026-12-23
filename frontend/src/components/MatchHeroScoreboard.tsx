@@ -1,13 +1,6 @@
-import type { RefObject } from 'react';
-import { Check, Maximize2, Minimize2, Radio, Share2 } from 'lucide-react';
-import type {
-  BallWsMessage,
-  ScorecardBatterRow,
-  ScorecardBowlerRow,
-  ScorecardMatchResult,
-  ScorecardPartnership,
-  WsConnectionState,
-} from '@krikbuzz/shared';
+import { useState, type RefObject } from 'react';
+import { Check, Info, Maximize2, Minimize2, Radio, Share2 } from 'lucide-react';
+import type { BallWsMessage, ScorecardMatchResult, WsConnectionState } from '@krikbuzz/shared';
 import type { ActiveCricketEvent } from '../hooks/useCricketEventController';
 import type { UserPreferences } from '../hooks/usePreferences';
 import { getDeliveryChipMeta } from '../lib/delivery';
@@ -43,9 +36,6 @@ interface MatchHeroScoreboardProps {
   runsNeeded: number | null;
   chaseProgress: number | null;
   result?: ScorecardMatchResult | null;
-  currentBatters: ScorecardBatterRow[];
-  currentBowler: ScorecardBowlerRow | null;
-  currentPartnership: ScorecardPartnership | null;
   recentBalls: RecentBallItem[];
   isFreeHit: boolean;
   status: WsConnectionState;
@@ -58,6 +48,8 @@ interface MatchHeroScoreboardProps {
   onToggleLowData: () => void;
   onToggleMotion: () => void;
   onToggleFocus: () => void;
+  latestSeq?: number;
+  cycleId?: string | null;
 }
 
 function splitCurrentOver(
@@ -108,6 +100,76 @@ function splitCurrentOver(
   };
 }
 
+/**
+ * Original lime cricket ball artwork ported from Krikbuzz-Motion.html.
+ * Placed safely in the right negative space so it never covers team names or score digits.
+ */
+function CricketBallOrb({ rollKey, animate }: { rollKey: number; animate: boolean }) {
+  return (
+    <svg
+      className="pointer-events-none absolute top-0 right-0 -z-10 h-full w-[52%] max-w-[390px] opacity-95 sm:opacity-100"
+      viewBox="0 0 400 360"
+      aria-hidden="true"
+      preserveAspectRatio="xMidYMid meet"
+    >
+      <defs>
+        <radialGradient id="kb-orb-shade" cx=".34" cy=".22" r=".87">
+          <stop stopColor="#ebffbe" />
+          <stop offset=".42" stopColor="#b7f866" />
+          <stop offset=".75" stopColor="#83d037" />
+          <stop offset=".95" stopColor="#3a8229" />
+          <stop offset="1" stopColor="#1e5322" />
+        </radialGradient>
+        <pattern id="kb-orb-grain" patternUnits="userSpaceOnUse" width="4" height="4">
+          <circle cx="1" cy="1" r=".7" fill="#245713" opacity=".38" />
+        </pattern>
+        <linearGradient id="kb-orb-speed">
+          <stop stopColor="#a7f967" stopOpacity="0" />
+          <stop offset="1" stopColor="#bfff80" stopOpacity=".6" />
+        </linearGradient>
+        <path id="kb-orb-seam" d="M-92 -25 Q0 14 92 -25" fill="none" />
+        <clipPath id="kb-orb-clip">
+          <circle r="90" />
+        </clipPath>
+      </defs>
+      <g transform="rotate(-29 258 158)" stroke="url(#kb-orb-speed)" fill="none">
+        <path d="M-20 100H240M-50 135H223M-15 199H205M-15 226H211" />
+        <path d="M-30 119H230M-40 210H230" strokeWidth="4" />
+        <path d="M-20 170H180" strokeDasharray="6 5" />
+        <ellipse cx="248" cy="160" rx="181" ry="55" opacity=".55" />
+        <ellipse cx="248" cy="160" rx="196" ry="67" opacity=".28" />
+      </g>
+      <g transform="translate(258 152)">
+        <g key={rollKey} className={animate ? 'kb-animate-orb-roll' : ''}>
+          <circle r="90" fill="url(#kb-orb-shade)" />
+          <circle r="90" fill="url(#kb-orb-grain)" />
+          <g clipPath="url(#kb-orb-clip)">
+            <g transform="rotate(-36)">
+              <use href="#kb-orb-seam" stroke="#578821" strokeWidth="25" opacity=".4" />
+              <use href="#kb-orb-seam" stroke="#b2ef65" strokeWidth="22" />
+              <use href="#kb-orb-seam" stroke="#457628" strokeWidth="2.7" />
+              <g stroke="#31561f" strokeWidth="2" strokeDasharray="2 3">
+                <use href="#kb-orb-seam" y="4" />
+                <use href="#kb-orb-seam" y="9" />
+                <use href="#kb-orb-seam" y="-4" />
+                <use href="#kb-orb-seam" y="-9" />
+              </g>
+              <use href="#kb-orb-seam" stroke="#eaff98" strokeWidth="1.2" y="-1.8" />
+            </g>
+          </g>
+        </g>
+      </g>
+      <path d="M100 259 Q220 266 356 130" fill="none" stroke="#e5ffbc" opacity=".7" />
+      <g fill="#c6fa85">
+        <circle cx="110" cy="234" r="3" />
+        <circle cx="343" cy="142" r="4" />
+        <circle cx="128" cy="105" r="2" />
+        <circle cx="344" cy="229" r="2" />
+      </g>
+    </svg>
+  );
+}
+
 export function MatchHeroScoreboard({
   scoreboardRef,
   cleanTitle,
@@ -124,9 +186,6 @@ export function MatchHeroScoreboard({
   runsNeeded,
   chaseProgress,
   result,
-  currentBatters,
-  currentBowler,
-  currentPartnership,
   recentBalls,
   isFreeHit,
   status,
@@ -139,46 +198,70 @@ export function MatchHeroScoreboard({
   onToggleLowData,
   onToggleMotion,
   onToggleFocus,
+  latestSeq,
+  cycleId,
 }: MatchHeroScoreboardProps) {
+  const [showDiag, setShowDiag] = useState(false);
   const { currentOver, earlierBalls, currentOverLabel } = splitCurrentOver(recentBalls, overs);
+  const teamParts = cleanTitle.split(/\s+vs\.?\s+/i);
+  const teamA = teamParts[0]?.trim() || homeCode;
+  const teamB = teamParts[1]?.trim() || awayCode;
+  const currentOverRuns = currentOver.reduce((sum, b) => sum + (b.totalRuns ?? 0), 0);
+  const animateLive = status === 'LIVE' && !prefs.lowDataMode && !prefs.motionReduced;
 
   return (
     <section
       id="section-live"
       ref={scoreboardRef}
       aria-labelledby="live-match-heading"
-      className={`kb-scoreboard-surface kb-animate-enter scroll-mt-20 overflow-hidden rounded-2xl border bg-[var(--kb-surface)] p-4 shadow-[var(--kb-shadow-md)] transition-colors sm:p-6 ${
+      className={`kb-hero-surface kb-animate-enter isolate relative flex h-full scroll-mt-24 flex-col justify-between gap-4 overflow-hidden p-5 sm:p-7 ${
         activeEvent?.kind === 'wicket'
-          ? 'border-[var(--kb-wicket)]/55'
+          ? 'ring-2 ring-[var(--kb-wicket)]/70'
           : activeEvent?.kind === 'six'
-            ? 'border-[var(--kb-six)]/55'
+            ? 'ring-2 ring-[var(--kb-lime)]/70'
             : activeEvent?.kind === 'four'
-              ? 'border-[var(--kb-four)]/55'
-              : 'border-[var(--kb-border)]'
+              ? 'ring-2 ring-[var(--kb-four)]/70'
+              : ''
       }`}
     >
-      {/* Top Meta & Utility Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--kb-border)]/70 pb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center rounded-md bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-xs font-bold text-[var(--kb-text-secondary)]">
-            Innings {inningsNumber}
+      <CricketBallOrb rollKey={latestSeq ?? 0} animate={animateLive} />
+
+      {/* Top Status & Compact Action Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-[var(--kb-lime)] uppercase"
+            title={`Stream status: ${badge.label}`}
+          >
+            <span className="relative flex h-2 w-2">
+              {status === 'LIVE' && !prefs.lowDataMode && (
+                <span className="kb-animate-live-ping absolute inline-flex h-full w-full rounded-full bg-[var(--kb-lime)]" />
+              )}
+              <span
+                className={`relative inline-flex h-2 w-2 rounded-full ${
+                  status === 'LIVE' ? 'bg-[var(--kb-lime)]' : badge.dot
+                }`}
+              />
+            </span>
+            {badge.label}
           </span>
-          <span className="text-xs font-semibold text-[var(--kb-text-muted)]">
-            T20 · Simulated Demo
+          <span className="text-xs font-medium text-[var(--kb-hero-muted)]">
+            T20 &nbsp;/&nbsp; {inningsNumber === 1 ? '1st' : '2nd'} innings
+            <span className="hidden sm:inline"> &nbsp;·&nbsp; Simulated Demo</span>
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <WicketAlertsToggle />
           <button
             type="button"
             onClick={onShare}
             aria-label="Share or download scorecard"
             title="Download shareable scorecard image"
-            className="kb-press inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 text-xs font-semibold text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
+            className="kb-press inline-flex h-8 items-center gap-1 rounded-full bg-white/10 px-2.5 text-[11px] font-bold text-white hover:bg-white/20"
           >
             {shareState === 'done' ? (
-              <Check className="h-3.5 w-3.5 text-[var(--kb-accent)]" aria-hidden="true" />
+              <Check className="h-3.5 w-3.5 text-[var(--kb-lime)]" aria-hidden="true" />
             ) : (
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
             )}
@@ -189,10 +272,10 @@ export function MatchHeroScoreboard({
             onClick={onToggleFocus}
             aria-pressed={prefs.focusMode}
             title="Match Focus Mode (shortcut: F)"
-            className={`kb-press inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold ${
+            className={`kb-press inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold ${
               prefs.focusMode
-                ? 'border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
-                : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]'
+                ? 'bg-[var(--kb-lime)] text-[var(--kb-lime-ink)]'
+                : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
             {prefs.focusMode ? (
@@ -209,190 +292,125 @@ export function MatchHeroScoreboard({
             onToggleMotion={onToggleMotion}
             onToggleFocus={onToggleFocus}
           />
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold tracking-wide uppercase ${badge.className}`}
+          <button
+            type="button"
+            onClick={() => setShowDiag((v) => !v)}
+            aria-expanded={showDiag}
+            aria-label="Stream diagnostics"
+            title="Connection details & sequence ID"
+            className={`kb-press inline-flex h-8 w-8 items-center justify-center rounded-full ${
+              showDiag
+                ? 'bg-[var(--kb-lime)] text-[var(--kb-lime-ink)]'
+                : 'bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
+            }`}
           >
-            <span className="relative flex h-2 w-2">
-              {status === 'LIVE' && !prefs.lowDataMode && (
-                <span
-                  className={`kb-animate-live-ping absolute inline-flex h-full w-full rounded-full ${badge.dot}`}
-                />
-              )}
-              <span className={`relative inline-flex h-2 w-2 rounded-full ${badge.dot}`} />
-            </span>
-            {badge.label}
-          </span>
+            <Info className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
-      {/* Main Broadcast Score + Live Context */}
-      <div className="mt-5 grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        {/* Left: Teams, Focal Score & Grouped Match Rates */}
-        <div className="lg:col-span-7">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex h-8 min-w-11 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-2 text-xs font-extrabold tracking-wide text-[#080D16]">
-              {homeCode}
+      {showDiag && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-black/35 px-3 py-1.5 font-mono text-[11px] text-[var(--kb-hero-muted)] backdrop-blur-xs"
+        >
+          <span>
+            Status: <strong className="text-white">{status}</strong>
+          </span>
+          {typeof latestSeq === 'number' && (
+            <span>
+              Seq: <strong className="kb-num text-[var(--kb-lime)]">{latestSeq}</strong>
             </span>
-            <h1
-              id="live-match-heading"
-              className="text-lg font-bold tracking-tight text-[var(--kb-text)] sm:text-xl lg:text-2xl"
-            >
-              {cleanTitle}
-            </h1>
-            <span className="inline-flex h-8 min-w-11 items-center justify-center rounded-lg bg-[var(--kb-surface-elevated)] px-2 text-xs font-extrabold tracking-wide text-[var(--kb-text-secondary)]">
-              {awayCode}
-            </span>
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-end gap-x-7 gap-y-3">
-            <p className="text-5xl leading-none font-extrabold tracking-tight text-[var(--kb-text)] sm:text-6xl lg:text-[64px]">
-              <RollingScore value={`${totalRuns}/${wickets}`} />
-            </p>
-
-            {/* Grouped Rates Strip (hairline divider, no box-in-box) */}
-            <dl className="flex flex-wrap items-baseline gap-x-5 gap-y-2 border-l border-[var(--kb-border)] pl-5">
-              <div>
-                <dt className="text-xs font-semibold text-[var(--kb-text-muted)]">Overs</dt>
-                <dd className="kb-num text-lg font-bold text-[var(--kb-text)] sm:text-xl">
-                  {overs}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-semibold text-[var(--kb-text-muted)]">CRR</dt>
-                <dd className="kb-num text-lg font-bold text-[var(--kb-text)] sm:text-xl">
-                  {runRate.toFixed(2)}
-                </dd>
-              </div>
-              {typeof requiredRunRate === 'number' && requiredRunRate > 0 && !result && (
-                <div>
-                  <dt className="text-xs font-semibold text-[var(--kb-four)]">RRR</dt>
-                  <dd className="kb-num text-lg font-bold text-[var(--kb-four)] sm:text-xl">
-                    {requiredRunRate.toFixed(2)}
-                  </dd>
-                </div>
-              )}
-              {typeof remainingLegalBalls === 'number' && (
-                <div>
-                  <dt className="text-xs font-semibold text-[var(--kb-text-muted)]">Balls left</dt>
-                  <dd className="kb-num text-lg font-bold text-[var(--kb-text)] sm:text-xl">
-                    {remainingLegalBalls}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          </div>
-
-          {/* Chase Progress Bar (GPU scaleX transform) */}
-          {targetRuns && !result && chaseProgress !== null && (
-            <div className="mt-4 max-w-md">
-              <div className="mb-1.5 flex items-center justify-between text-xs font-medium">
-                <span className="text-[var(--kb-text-secondary)]">
-                  Target <strong className="kb-num text-[var(--kb-text)]">{targetRuns}</strong>
-                  {runsNeeded !== null && (
-                    <>
-                      {' '}
-                      · Need <strong className="kb-num text-[var(--kb-four)]">
-                        {runsNeeded}
-                      </strong>{' '}
-                      runs
-                    </>
-                  )}
-                </span>
-                <span className="kb-num text-[var(--kb-text-muted)]">{chaseProgress}%</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--kb-surface-elevated)]">
-                <div
-                  className="kb-bar-fill h-full w-full rounded-full bg-gradient-to-r from-[var(--kb-accent)] to-[var(--kb-four)]"
-                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, chaseProgress / 100))})` }}
-                />
-              </div>
-            </div>
           )}
-
-          {result && (
-            <p className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[var(--kb-six-soft)] px-3 py-1.5 text-xs font-bold text-[var(--kb-six)]">
-              {result.summary}
-            </p>
+          {cycleId && (
+            <span className="truncate">
+              Cycle: <strong className="text-white">{cycleId.slice(0, 8)}</strong>
+            </span>
           )}
         </div>
+      )}
 
-        {/* Right: Active Batters (R, B, SR), Bowler & Partnership */}
-        {(currentBatters.length > 0 || currentBowler || currentPartnership || isFreeHit) && (
-          <div className="flex flex-col gap-3 border-t border-[var(--kb-border)]/70 pt-4 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
-            {currentBatters.length > 0 && (
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--kb-text-muted)]">
-                  <span>At the crease</span>
-                  <span className="kb-num">R (B) · SR</span>
-                </div>
-                <div className="flex flex-col divide-y divide-[var(--kb-border)]/50">
-                  {currentBatters.map((bat, idx) => (
-                    <div
-                      key={bat.playerId}
-                      className="flex items-center justify-between gap-2 py-1.5 text-xs sm:text-sm"
-                    >
-                      <span className="truncate font-semibold text-[var(--kb-text)]">
-                        {bat.name}
-                        {idx === 0 && (
-                          <span className="ml-1 text-[var(--kb-accent)]" aria-label="striker">
-                            *
-                          </span>
-                        )}
-                      </span>
-                      <span className="kb-num shrink-0 font-mono text-xs sm:text-sm">
-                        <strong className="font-bold text-[var(--kb-text)]">{bat.runs}</strong>
-                        <span className="ml-0.5 text-[var(--kb-text-muted)]">
-                          ({bat.ballsFaced})
-                        </span>
-                        <span className="ml-2 text-xs text-[var(--kb-text-secondary)]">
-                          SR {bat.strikeRate.toFixed(1)}
-                        </span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+      {/* Teams + Giant Tabular Score */}
+      <div className="max-w-[76%] sm:max-w-[68%]">
+        <h1
+          id="live-match-heading"
+          className="text-[20px] leading-[1.15] font-bold tracking-[-0.04em] text-white sm:text-[26px] lg:text-[29px]"
+        >
+          {teamParts.length >= 2 ? (
+            <>
+              {teamA} <span className="text-[0.72em] font-normal text-[#9da5a4]">vs</span>
+              <br />
+              {teamB}
+            </>
+          ) : (
+            cleanTitle
+          )}
+        </h1>
 
-            {currentBowler && (
-              <div className="flex items-center justify-between gap-3 border-t border-[var(--kb-border)]/60 pt-2.5 text-xs sm:text-sm">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[var(--kb-text-muted)]">Bowler</p>
-                  <p className="truncate font-semibold text-[var(--kb-text)]">
-                    {currentBowler.name}
-                  </p>
-                </div>
-                <div className="shrink-0 text-right">
-                  <p className="kb-num font-mono font-bold text-[var(--kb-text)]">
-                    {currentBowler.wickets}-{currentBowler.runsConceded}
-                  </p>
-                  <p className="kb-num font-mono text-xs text-[var(--kb-text-muted)]">
-                    {currentBowler.overs} ov · Econ {currentBowler.economy.toFixed(1)}
-                  </p>
-                </div>
-              </div>
-            )}
+        <div className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1" aria-live="polite">
+          <p className="text-[54px] leading-[1.04] font-bold tracking-[-0.07em] text-white sm:text-[74px] lg:text-[86px]">
+            <RollingScore value={`${totalRuns}/${wickets}`} />
+          </p>
+          <span className="kb-num text-[15px] font-bold text-[#ced0ce] sm:text-[18px]">
+            {overs} overs
+          </span>
+        </div>
 
-            {currentPartnership && (
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--kb-border)]/60 pt-2.5 text-xs">
-                <span className="truncate text-[var(--kb-text-muted)]">
-                  Partnership:{' '}
-                  <span className="font-semibold text-[var(--kb-text-secondary)]">
-                    {currentPartnership.batter1Name} &amp; {currentPartnership.batter2Name}
-                  </span>
-                </span>
-                <span className="kb-num shrink-0 font-mono font-bold text-[var(--kb-accent)]">
-                  {currentPartnership.runs} ({currentPartnership.balls})
-                </span>
-              </div>
-            )}
+        <dl className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-[13px]">
+          <div className="flex items-baseline gap-1.5">
+            <dt className="text-[12px] text-[var(--kb-hero-muted)]">Run rate</dt>
+            <dd className="kb-num font-bold text-white">{runRate.toFixed(2)}</dd>
+          </div>
+          {typeof requiredRunRate === 'number' && requiredRunRate > 0 && !result && (
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-[12px] text-[var(--kb-four)]">Req rate</dt>
+              <dd className="kb-num font-bold text-[var(--kb-four)]">
+                {requiredRunRate.toFixed(2)}
+              </dd>
+            </div>
+          )}
+          {typeof remainingLegalBalls === 'number' && (
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-[12px] text-[var(--kb-hero-muted)]">Balls left</dt>
+              <dd className="kb-num font-bold text-white">{remainingLegalBalls}</dd>
+            </div>
+          )}
+        </dl>
 
-            {isFreeHit && (
-              <div className="inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--kb-freehit-soft)] px-3 py-1 text-xs font-extrabold tracking-wide text-[var(--kb-freehit)] uppercase">
-                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-                Free Hit Active
-              </div>
-            )}
+        {/* Chase progress */}
+        {targetRuns && !result && chaseProgress !== null && (
+          <div className="mt-3 max-w-xs">
+            <div className="mb-1 flex items-center justify-between text-[11px] font-semibold">
+              <span className="text-[#ced0ce]">
+                Target <strong className="kb-num text-white">{targetRuns}</strong>
+                {runsNeeded !== null && (
+                  <>
+                    {' '}
+                    · Need <strong className="kb-num text-[var(--kb-lime)]">{runsNeeded}</strong>
+                  </>
+                )}
+              </span>
+              <span className="kb-num text-[var(--kb-hero-muted)]">{chaseProgress}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+              <div
+                className="kb-bar-fill h-full w-full rounded-full bg-[var(--kb-lime)]"
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, chaseProgress / 100))})` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {result && (
+          <p className="mt-2.5 inline-flex items-center rounded-full bg-[var(--kb-lime)]/15 px-3 py-1 text-xs font-bold text-[var(--kb-lime)]">
+            {result.summary}
+          </p>
+        )}
+
+        {isFreeHit && (
+          <div className="mt-2.5 inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--kb-lime)] px-3 py-0.5 text-[11px] font-extrabold tracking-wide text-[var(--kb-lime-ink)] uppercase">
+            <Radio className="h-3 w-3" aria-hidden="true" />
+            Free Hit
           </div>
         )}
       </div>
@@ -400,38 +418,35 @@ export function MatchHeroScoreboard({
       {/* Inline Broadcast Event Ribbon */}
       {activeEvent && <CricketEventRibbon event={activeEvent} />}
 
-      {/* Recent Deliveries — Current Over Grouped & Separated from Earlier Balls */}
-      <div className="mt-5 flex flex-col gap-2.5 border-t border-[var(--kb-border)]/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="shrink-0 text-xs font-semibold text-[var(--kb-text-muted)]">
-          Recent Deliveries
-        </p>
-        <div
-          className="flex flex-wrap items-center gap-2 sm:gap-2.5"
-          aria-label="Recent deliveries"
-        >
+      {/* Bottom Current Over Strip */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--kb-hero-divider)] pt-4">
+        <span className="shrink-0 text-[12px] font-medium text-[var(--kb-hero-muted)]">
+          {currentOverLabel}
+        </span>
+
+        <div className="flex flex-wrap items-center gap-1.5" aria-label="Recent deliveries">
           {recentBalls.length === 0 ? (
-            <span className="text-xs text-[var(--kb-text-muted)]">Waiting for next delivery…</span>
+            <span className="text-xs text-[var(--kb-hero-muted)]">Waiting for next delivery…</span>
           ) : (
             <>
               <div
                 className="flex flex-wrap items-center gap-1.5"
                 aria-label={`${currentOverLabel} deliveries`}
               >
-                <span className="mr-0.5 text-xs font-semibold text-[var(--kb-text-secondary)]">
-                  {currentOverLabel}
-                </span>
                 {currentOver.map((b, idx) => {
                   const chip = getDeliveryChipMeta(b);
+                  const isNeutral =
+                    !b.isWicket && b.extraType === 'none' && b.totalRuns !== 4 && b.totalRuns !== 6;
                   return (
                     <span
                       key={b.seq}
                       title={chip.label}
                       aria-label={chip.label}
-                      className={`kb-num inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs sm:h-9 sm:min-w-9 ${chip.className} ${
-                        idx === 0 && !prefs.lowDataMode
-                          ? 'kb-animate-chip ring-2 ring-[var(--kb-accent-ring)]'
-                          : ''
-                      }`}
+                      className={`kb-num inline-flex h-[31px] min-w-[31px] items-center justify-center px-1.5 text-[13px] font-bold sm:h-[33px] sm:min-w-[33px] ${
+                        isNeutral
+                          ? 'rounded-full bg-[var(--kb-hero-chip)] text-white'
+                          : chip.className
+                      } ${idx === 0 && animateLive ? 'kb-animate-chip ring-2 ring-white/30' : ''}`}
                     >
                       {chip.text}
                     </span>
@@ -443,20 +458,27 @@ export function MatchHeroScoreboard({
                 <>
                   <span
                     aria-hidden="true"
-                    className="hidden h-6 w-px bg-[var(--kb-border-strong)] sm:inline-block"
+                    className="hidden h-5 w-px bg-white/15 sm:inline-block"
                   />
                   <div
-                    className="flex flex-wrap items-center gap-1.5 opacity-80"
+                    className="hidden flex-wrap items-center gap-1 opacity-75 sm:flex"
                     aria-label="Earlier deliveries"
                   >
-                    {earlierBalls.map((b) => {
+                    {earlierBalls.slice(0, 4).map((b) => {
                       const chip = getDeliveryChipMeta(b);
+                      const isNeutral =
+                        !b.isWicket &&
+                        b.extraType === 'none' &&
+                        b.totalRuns !== 4 &&
+                        b.totalRuns !== 6;
                       return (
                         <span
                           key={b.seq}
                           title={chip.label}
                           aria-label={chip.label}
-                          className={`kb-num inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs ${chip.className}`}
+                          className={`kb-num inline-flex h-[26px] min-w-[26px] items-center justify-center px-1 text-[11px] font-bold ${
+                            isNeutral ? 'rounded-full bg-white/10 text-white/80' : chip.className
+                          }`}
                         >
                           {chip.text}
                         </span>
@@ -468,6 +490,10 @@ export function MatchHeroScoreboard({
             </>
           )}
         </div>
+
+        <strong className="kb-num ml-auto text-[13px] font-bold text-white">
+          +{currentOverRuns} runs
+        </strong>
       </div>
     </section>
   );

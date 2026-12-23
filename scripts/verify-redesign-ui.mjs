@@ -450,11 +450,12 @@ try {
 
   await page.goto(baseUrl, { waitUntil: 'networkidle' });
   await page.waitForSelector('#live-match-heading');
+  await page.waitForTimeout(700);
 
-  // Check overflow across all 8 required viewports
+  // Check overflow across all 8 required viewports (warm light default)
   for (const vp of viewports) {
     await page.setViewportSize(vp);
-    await page.waitForTimeout(180);
+    await page.waitForTimeout(250);
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
@@ -465,49 +466,55 @@ try {
       scrollWidth: metrics.scrollWidth,
       clientWidth: metrics.clientWidth,
     });
-    if ([375, 1440].includes(vp.width)) {
+    if ([375, 768, 1440].includes(vp.width)) {
       await page.screenshot({
-        path: path.join(OUT_DIR, `live-dark-${vp.width}.png`),
+        path: path.join(OUT_DIR, `live-light-${vp.width}.png`),
         fullPage: true,
       });
     }
+    if (vp.width === 375) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(OUT_DIR, 'hero-light-375.png') });
+    }
   }
 
-  // Hero above-the-fold capture at 1440x900
+  // Hero above-the-fold capture at 1440x900 (warm light default)
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(200);
-  await page.screenshot({ path: path.join(OUT_DIR, 'hero-dark-1440.png') });
-
-  // Light theme capture at 1440x900
-  await page.getByRole('button', { name: /switch to light theme/i }).click();
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: path.join(OUT_DIR, 'live-light-1440.png'), fullPage: true });
   await page.screenshot({ path: path.join(OUT_DIR, 'hero-light-1440.png') });
-  await page.getByRole('button', { name: /switch to dark theme/i }).click();
 
-  // Analytics & Scorecard focused captures
+  // Switch to dark theme and capture desktop
+  await page.getByRole('button', { name: /switch to dark theme/i }).click();
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(OUT_DIR, 'live-dark-1440.png'), fullPage: true });
+  await page.screenshot({ path: path.join(OUT_DIR, 'hero-dark-1440.png') });
+  await page.getByRole('button', { name: /switch to light theme/i }).click();
+  await page.waitForTimeout(150);
+
+  // Analytics & Scorecard focused captures (light)
   await page.locator('#section-scorecard').scrollIntoViewIfNeeded();
   await page.waitForTimeout(150);
   await page
     .locator('#section-scorecard')
-    .screenshot({ path: path.join(OUT_DIR, 'scorecard-dark-1440.png') });
+    .screenshot({ path: path.join(OUT_DIR, 'scorecard-light-1440.png') });
 
   await page.locator('#section-analytics').scrollIntoViewIfNeeded();
   await page.waitForTimeout(150);
   await page
     .locator('#section-analytics')
-    .screenshot({ path: path.join(OUT_DIR, 'analytics-worm-dark-1440.png') });
+    .screenshot({ path: path.join(OUT_DIR, 'analytics-overs-light-1440.png') });
 
-  await page.getByRole('tab', { name: 'Momentum' }).click();
+  await page.getByRole('tab', { name: 'Total' }).click();
   await page.waitForTimeout(150);
   await page
     .locator('#section-analytics')
-    .screenshot({ path: path.join(OUT_DIR, 'analytics-momentum-dark-1440.png') });
+    .screenshot({ path: path.join(OUT_DIR, 'analytics-worm-light-1440.png') });
 
   // Login page capture
   await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
-  await page.screenshot({ path: path.join(OUT_DIR, 'login-dark-1440.png'), fullPage: true });
+  await page.screenshot({ path: path.join(OUT_DIR, 'login-light-1440.png'), fullPage: true });
 
   console.log(JSON.stringify({ viewports: results, consoleErrors, pageErrors }, null, 2));
 } finally {
