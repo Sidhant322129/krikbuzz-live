@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   ChevronDown,
@@ -9,7 +9,10 @@ import {
   MicOff,
   Send,
   ShieldCheck,
+  Square,
   Trash2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { AskResponse } from '@krikbuzz/shared';
 import { useAuth } from '../context/AuthContext';
@@ -23,10 +26,16 @@ const SUGGESTED_QUESTIONS = [
   'Kitne chhakke lage?',
 ];
 
+type VoiceLang = 'en-IN' | 'hi-IN';
+
 interface AskHistoryItem {
   id: string;
   question: string;
   response: AskResponse;
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
 }
 
 interface SpeechRecognitionLike {
@@ -34,10 +43,11 @@ interface SpeechRecognitionLike {
   interimResults: boolean;
   maxAlternatives: number;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
   start(): void;
   stop(): void;
+  abort?: () => void;
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
@@ -51,6 +61,10 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+function isSpeechSynthesisSupported(): boolean {
+  return typeof window !== 'undefined' && 'speechSynthesis' in window;
+}
+
 export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   const { user } = useAuth();
   const [question, setQuestion] = useState('');
@@ -59,16 +73,49 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   const [history, setHistory] = useState<AskHistoryItem[]>([]);
   const [showEvidence, setShowEvidence] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Voice Ask (B3) state — explicit user initiation, editable transcript confirmation, optional TTS.
+  const [voiceLang, setVoiceLang] = useState<VoiceLang>('en-IN');
   const [listening, setListening] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const cancelledVoiceRef = useRef(false);
   const speechSupported = getSpeechRecognitionCtor() !== null;
+  const ttsSupported = isSpeechSynthesisSupported();
 
   // Clear scoped Q&A history on logout so another user session never inherits it.
   useEffect(() => {
     if (!user) {
       setHistory([]);
       setShowEvidence(false);
+      if (isSpeechSynthesisSupported()) {
+        window.speechSynthesis.cancel();
+      }
+      setSpeakingId(null);
     }
   }, [user]);
+
+  // Clean up speech recognition and synthesis on unmount / navigation.
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          if (recognitionRef.current.abort) {
+            recognitionRef.current.abort();
+          } else {
+            recognitionRef.current.stop();
+          }
+        } catch {
+          // ignore cleanup errors
+        }
+        recognitionRef.current = null;
+      }
+      if (isSpeechSynthesisSupported()) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const result = history[0] ?? null;
 
@@ -77,6 +124,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
     if (!trimmed || loading) return;
     setLoading(true);
     setError(null);
+    setVoiceNotice(null);
     setShowEvidence(false);
 
     try {
@@ -122,33 +170,104 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
     }
   };
 
-  const handleVoiceAsk = () => {
+  const stopListening = () => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    setListening(false);
+  };
+
+  const cancelListening = () => {
+    cancelledVoiceRef.current = true;
+    try {
+      if (recognitionRef.current?.abort) {
+        recognitionRef.current.abort();
+      } else {
+        recognitionRef.current?.stop();
+      }
+    } catch {
+      // ignore
+    }
+    recognitionRef.current = null;
+    setListening(false);
+    setVoiceNotice('Voice input cancelled. You can type your question below.');
+  };
+
+  const startVoiceAsk = () => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor || listening || loading) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError('You are offline. Voice input requires connectivity; typed Ask stays available.');
+      return;
+    }
+
     try {
+      cancelledVoiceRef.current = false;
       const rec = new Ctor();
-      rec.lang = 'en-IN';
+      rec.lang = voiceLang;
       rec.interimResults = false;
       rec.maxAlternatives = 1;
+      recognitionRef.current = rec;
       setListening(true);
       setError(null);
+      setVoiceNotice(
+        `Listening (${voiceLang === 'hi-IN' ? 'Hindi' : 'English'}). Edit transcript before sending.`,
+      );
+
       rec.onresult = (event) => {
+        if (cancelledVoiceRef.current) return;
         const transcript = event.results[0]?.[0]?.transcript?.trim();
         if (transcript) {
+          // Place transcript in the editable input so the user confirms before submitting.
           setQuestion(transcript);
-          void ask(transcript);
+          setVoiceNotice('Transcript ready — review or edit, then press Send.');
+        } else {
+          setVoiceNotice('No speech detected. Try again or type your question.');
         }
       };
-      rec.onerror = () => {
+
+      rec.onerror = (event) => {
+        recognitionRef.current = null;
         setListening(false);
-        setError('Voice input was unavailable. Please type your question.');
+        if (cancelledVoiceRef.current) return;
+        const code = event?.error;
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setError('Microphone permission denied. Typed Ask remains available.');
+        } else {
+          setError('Voice input was unavailable. Please type your question.');
+        }
+        setVoiceNotice(null);
       };
-      rec.onend = () => setListening(false);
+
+      rec.onend = () => {
+        recognitionRef.current = null;
+        setListening(false);
+      };
+
       rec.start();
     } catch {
+      recognitionRef.current = null;
       setListening(false);
       setError('Voice input could not start in this browser.');
     }
+  };
+
+  const toggleSpeakAnswer = (item: AskHistoryItem) => {
+    if (!isSpeechSynthesisSupported()) return;
+    if (speakingId === item.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(item.response.answer);
+    utterance.lang = voiceLang;
+    utterance.onend = () => setSpeakingId((id) => (id === item.id ? null : id));
+    utterance.onerror = () => setSpeakingId(null);
+    setSpeakingId(item.id);
+    window.speechSynthesis.speak(utterance);
   };
 
   return (
@@ -166,10 +285,29 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
             Ask the Match
           </h2>
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--kb-accent)] uppercase">
-          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-          Verified DB Stats
-        </span>
+        <div className="flex items-center gap-2">
+          {speechSupported && (
+            <label className="sr-only" htmlFor="ask-voice-lang">
+              Voice language
+            </label>
+          )}
+          {speechSupported && (
+            <select
+              id="ask-voice-lang"
+              value={voiceLang}
+              disabled={listening}
+              onChange={(e) => setVoiceLang(e.target.value as VoiceLang)}
+              className="rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1 text-[10px] font-semibold text-[var(--kb-text)]"
+            >
+              <option value="en-IN">EN</option>
+              <option value="hi-IN">HI</option>
+            </select>
+          )}
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--kb-accent)] uppercase">
+            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+            Verified DB Stats
+          </span>
+        </div>
       </div>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
@@ -199,25 +337,36 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           placeholder="Ask in English or Hinglish about score, wickets, sixes…"
           className="h-11 flex-1 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
         />
-        {speechSupported && (
+        {speechSupported && !listening && (
           <button
             type="button"
             disabled={loading}
-            onClick={handleVoiceAsk}
-            aria-label={listening ? 'Listening for question' : 'Ask with voice'}
-            aria-pressed={listening}
-            className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors disabled:opacity-60 ${
-              listening
-                ? 'border-[var(--kb-danger)] bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]'
-                : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text)] hover:border-[var(--kb-accent)]'
-            }`}
+            onClick={startVoiceAsk}
+            aria-label="Ask with voice"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text)] transition-colors hover:border-[var(--kb-accent)] disabled:opacity-60"
           >
-            {listening ? (
-              <MicOff className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Mic className="h-4 w-4" aria-hidden="true" />
-            )}
+            <Mic className="h-4 w-4" aria-hidden="true" />
           </button>
+        )}
+        {speechSupported && listening && (
+          <>
+            <button
+              type="button"
+              onClick={stopListening}
+              aria-label="Stop listening"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]"
+            >
+              <Square className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={cancelListening}
+              aria-label="Cancel voice input"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-danger)] bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]"
+            >
+              <MicOff className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </>
         )}
         <button
           type="submit"
@@ -228,6 +377,17 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           <Send className="h-4 w-4" aria-hidden="true" />
         </button>
       </form>
+
+      {voiceNotice && (
+        <p role="status" className="mt-2 text-[11px] font-medium text-[var(--kb-accent)]">
+          {voiceNotice}
+        </p>
+      )}
+      {speechSupported && (
+        <p className="mt-1.5 text-[10px] text-[var(--kb-text-muted)]">
+          Voice uses your browser&apos;s speech recognition. Krikbuzz Live does not store raw audio.
+        </p>
+      )}
 
       {loading && (
         <p className="mt-3 text-xs text-[var(--kb-text-muted)]">Checking verified match data…</p>
@@ -248,6 +408,20 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
               Q: {result.question}
             </p>
             <div className="flex shrink-0 items-center gap-1">
+              {ttsSupported && (
+                <button
+                  type="button"
+                  onClick={() => toggleSpeakAnswer(result)}
+                  aria-label={speakingId === result.id ? 'Stop speaking answer' : 'Speak answer'}
+                  className="rounded p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-accent)]"
+                >
+                  {speakingId === result.id ? (
+                    <VolumeX className="h-3.5 w-3.5 text-[var(--kb-danger)]" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleCopy(result)}
@@ -263,6 +437,10 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
               <button
                 type="button"
                 onClick={() => {
+                  if (isSpeechSynthesisSupported()) {
+                    window.speechSynthesis.cancel();
+                  }
+                  setSpeakingId(null);
                   setHistory([]);
                   setShowEvidence(false);
                 }}
