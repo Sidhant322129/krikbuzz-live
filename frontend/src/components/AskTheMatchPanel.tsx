@@ -74,7 +74,6 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   const [showEvidence, setShowEvidence] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Voice Ask (B3) state — explicit user initiation, editable transcript confirmation, optional TTS.
   const [voiceLang, setVoiceLang] = useState<VoiceLang>('en-IN');
   const [listening, setListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
@@ -84,7 +83,6 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   const speechSupported = getSpeechRecognitionCtor() !== null;
   const ttsSupported = isSpeechSynthesisSupported();
 
-  // Clear scoped Q&A history on logout so another user session never inherits it.
   useEffect(() => {
     if (!user) {
       setHistory([]);
@@ -96,7 +94,6 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
     }
   }, [user]);
 
-  // Clean up speech recognition and synthesis on unmount / navigation.
   useEffect(() => {
     return () => {
       if (recognitionRef.current) {
@@ -220,7 +217,6 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
         if (cancelledVoiceRef.current) return;
         const transcript = event.results[0]?.[0]?.transcript?.trim();
         if (transcript) {
-          // Place transcript in the editable input so the user confirms before submitting.
           setQuestion(transcript);
           setVoiceNotice('Transcript ready — review or edit, then press Send.');
         } else {
@@ -273,58 +269,62 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   return (
     <section
       aria-labelledby="ask-match-heading"
-      className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-6"
+      className="flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--kb-accent)] uppercase">
-            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            Grounded Q&amp;A
-          </p>
-          <h2 id="ask-match-heading" className="mt-0.5 text-lg font-bold text-[var(--kb-text)]">
-            Ask the Match
-          </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3.5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]">
+            <HelpCircle className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <h2 id="ask-match-heading" className="text-base font-bold text-[var(--kb-text)]">
+              Ask the Match
+            </h2>
+            <p className="text-[11px] text-[var(--kb-text-muted)]">
+              English &amp; Hinglish factual Q&amp;A
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {speechSupported && (
-            <label className="sr-only" htmlFor="ask-voice-lang">
-              Voice language
-            </label>
+            <>
+              <label className="sr-only" htmlFor="ask-voice-lang">
+                Voice language
+              </label>
+              <select
+                id="ask-voice-lang"
+                value={voiceLang}
+                disabled={listening}
+                onChange={(e) => setVoiceLang(e.target.value as VoiceLang)}
+                className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2 py-1 text-[10px] font-bold text-[var(--kb-text)]"
+              >
+                <option value="en-IN">EN</option>
+                <option value="hi-IN">HI</option>
+              </select>
+            </>
           )}
-          {speechSupported && (
-            <select
-              id="ask-voice-lang"
-              value={voiceLang}
-              disabled={listening}
-              onChange={(e) => setVoiceLang(e.target.value as VoiceLang)}
-              className="rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1 text-[10px] font-semibold text-[var(--kb-text)]"
-            >
-              <option value="en-IN">EN</option>
-              <option value="hi-IN">HI</option>
-            </select>
-          )}
-          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--kb-accent)] uppercase">
+          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--kb-blue)]/30 bg-[var(--kb-blue-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-blue)] uppercase">
             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-            Verified DB Stats
+            Verified DB
           </span>
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      <div className="mt-3.5 flex flex-wrap gap-1.5">
         {SUGGESTED_QUESTIONS.map((sq) => (
           <button
             key={sq}
             type="button"
             disabled={loading}
             onClick={() => void ask(sq)}
-            className="rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 py-1 text-[11px] font-medium text-[var(--kb-text)] transition-colors hover:border-[var(--kb-accent)] hover:bg-[var(--kb-accent-soft)] disabled:opacity-60"
+            className="kb-press rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--kb-text-secondary)] hover:border-[var(--kb-blue)]/50 hover:bg-[var(--kb-blue-soft)] hover:text-[var(--kb-blue)] disabled:opacity-60"
           >
             {sq}
           </button>
         ))}
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-3 flex items-center gap-2">
+      <form onSubmit={handleSubmit} className="mt-3.5 flex items-center gap-2">
         <label htmlFor="ask-match-input" className="sr-only">
           Ask a factual question about the match
         </label>
@@ -335,7 +335,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask in English or Hinglish about score, wickets, sixes…"
-          className="h-11 flex-1 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
+          className="h-11 flex-1 rounded-xl border border-[var(--kb-border-strong)] bg-[var(--kb-surface-muted)] px-3.5 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
         />
         {speechSupported && !listening && (
           <button
@@ -343,7 +343,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
             disabled={loading}
             onClick={startVoiceAsk}
             aria-label="Ask with voice"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text)] transition-colors hover:border-[var(--kb-accent)] disabled:opacity-60"
+            className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-border-strong)] bg-[var(--kb-surface-elevated)] text-[var(--kb-text)] hover:border-[var(--kb-blue)] disabled:opacity-60"
           >
             <Mic className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -354,7 +354,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
               type="button"
               onClick={stopListening}
               aria-label="Stop listening"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]"
+              className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]"
             >
               <Square className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -362,7 +362,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
               type="button"
               onClick={cancelListening}
               aria-label="Cancel voice input"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-danger)] bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]"
+              className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--kb-danger)] bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]"
             >
               <MicOff className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -372,11 +372,23 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           type="submit"
           disabled={loading || !question.trim()}
           aria-label="Ask question"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--kb-accent)] text-white transition-colors hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+          className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--kb-accent)] text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Send className="h-4 w-4" aria-hidden="true" />
         </button>
       </form>
+
+      {listening && (
+        <div
+          aria-hidden="true"
+          className="mt-2.5 flex items-center gap-1 rounded-lg bg-[var(--kb-accent-soft)] px-3 py-1.5"
+        >
+          <span className="h-2.5 w-1 animate-pulse rounded-full bg-[var(--kb-accent)]" />
+          <span className="h-4 w-1 animate-pulse rounded-full bg-[var(--kb-accent)] [animation-delay:120ms]" />
+          <span className="h-3 w-1 animate-pulse rounded-full bg-[var(--kb-accent)] [animation-delay:240ms]" />
+          <span className="ml-2 text-[11px] font-semibold text-[var(--kb-accent)]">Listening…</span>
+        </div>
+      )}
 
       {voiceNotice && (
         <p role="status" className="mt-2 text-[11px] font-medium text-[var(--kb-accent)]">
@@ -390,10 +402,13 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
       )}
 
       {loading && (
-        <p className="mt-3 text-xs text-[var(--kb-text-muted)]">Checking verified match data…</p>
+        <div className="mt-3.5 flex flex-col gap-2">
+          <div className="kb-skeleton h-4 w-2/3 rounded" />
+          <div className="kb-skeleton h-4 w-1/2 rounded" />
+        </div>
       )}
       {error && (
-        <p role="alert" className="mt-3 text-xs font-medium text-[var(--kb-danger)]">
+        <p role="alert" className="mt-3 text-xs font-semibold text-[var(--kb-danger)]">
           {error}
         </p>
       )}
@@ -401,7 +416,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
       {result && (
         <div
           aria-live="polite"
-          className="mt-4 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] p-3.5"
+          className="kb-animate-enter mt-4 rounded-xl border border-[var(--kb-blue)]/30 bg-[var(--kb-surface-elevated)] p-3.5"
         >
           <div className="flex items-start justify-between gap-2">
             <p className="text-[11px] font-semibold text-[var(--kb-text-muted)]">
@@ -413,7 +428,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
                   type="button"
                   onClick={() => toggleSpeakAnswer(result)}
                   aria-label={speakingId === result.id ? 'Stop speaking answer' : 'Speak answer'}
-                  className="rounded p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-accent)]"
+                  className="rounded-md p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-accent)]"
                 >
                   {speakingId === result.id ? (
                     <VolumeX className="h-3.5 w-3.5 text-[var(--kb-danger)]" aria-hidden="true" />
@@ -426,7 +441,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
                 type="button"
                 onClick={() => void handleCopy(result)}
                 aria-label="Copy answer"
-                className="rounded p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-text)]"
+                className="rounded-md p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-text)]"
               >
                 {copiedId === result.id ? (
                   <Check className="h-3.5 w-3.5 text-[var(--kb-accent)]" aria-hidden="true" />
@@ -445,18 +460,18 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
                   setShowEvidence(false);
                 }}
                 aria-label="Clear question history"
-                className="rounded p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-danger)]"
+                className="rounded-md p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-danger)]"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <p className="mt-1 text-sm leading-relaxed font-medium text-[var(--kb-text)]">
+          <p className="mt-1.5 text-sm leading-relaxed font-medium text-[var(--kb-text)]">
             {result.response.answer}
           </p>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="rounded bg-[var(--kb-surface)] px-2 py-0.5 font-semibold text-[var(--kb-text-muted)] uppercase">
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="rounded-md bg-[var(--kb-surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">
               {result.response.source === 'direct_db'
                 ? 'Direct DB Answer'
                 : result.response.source === 'unsupported'
@@ -466,7 +481,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
             <button
               type="button"
               onClick={() => setShowEvidence((v) => !v)}
-              className="inline-flex items-center gap-1 font-semibold text-[var(--kb-accent)]"
+              className="inline-flex items-center gap-1 font-bold text-[var(--kb-blue)] hover:underline"
             >
               View evidence
               {showEvidence ? (
@@ -477,18 +492,18 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
             </button>
           </div>
           {showEvidence && (
-            <div className="mt-2 border-t border-[var(--kb-border)] pt-2 font-mono text-[11px] text-[var(--kb-text-muted)]">
+            <div className="mt-2.5 border-t border-[var(--kb-border)] pt-2.5 font-mono text-[11px] text-[var(--kb-text-muted)]">
               <p>Tool: {result.response.evidence.toolName}</p>
-              <p>
+              <p className="kb-num">
                 Innings: {result.response.evidence.inningsNumber} · Verified through seq #
                 {result.response.evidence.verifiedThroughSeq}
               </p>
-              <div className="mt-1 flex flex-wrap gap-1.5">
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {result.response.evidence.refs.map((ref) => (
                   <a
                     key={ref}
                     href="#section-scorecard"
-                    className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 text-[10px] text-[var(--kb-accent)] hover:underline"
+                    className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 text-[10px] text-[var(--kb-blue)] hover:underline"
                   >
                     {ref}
                   </a>
@@ -500,10 +515,10 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
       )}
 
       {history.length > 1 && (
-        <ul className="mt-3 space-y-1 border-t border-[var(--kb-border)] pt-2.5 text-[11px] text-[var(--kb-text-muted)]">
+        <ul className="mt-auto space-y-1 border-t border-[var(--kb-border)] pt-3 text-[11px] text-[var(--kb-text-muted)]">
           {history.slice(1).map((item) => (
             <li key={item.id} className="truncate">
-              <strong className="text-[var(--kb-text)]">Q:</strong> {item.question}
+              <strong className="text-[var(--kb-text-secondary)]">Q:</strong> {item.question}
             </li>
           ))}
         </ul>

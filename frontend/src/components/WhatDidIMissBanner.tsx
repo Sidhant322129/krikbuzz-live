@@ -16,7 +16,6 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [showSeqs, setShowSeqs] = useState(false);
 
-  // Clear private settlements immediately on logout so another session never sees them.
   useEffect(() => {
     if (!user) {
       setSummary((prev) =>
@@ -80,18 +79,16 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
     <section
       role="region"
       aria-label="What Did I Miss"
-      className="rounded-2xl border border-[var(--kb-accent)]/40 bg-[var(--kb-accent-soft)] p-4 shadow-sm sm:p-5"
+      className="kb-animate-enter rounded-2xl border border-[var(--kb-accent)]/40 bg-[var(--kb-accent-soft)] p-4 shadow-[var(--kb-shadow-sm)] sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <History className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kb-accent)]" aria-hidden="true" />
           <div role="status" aria-live="polite">
-            <p className="text-xs font-bold tracking-wide text-[var(--kb-accent)] uppercase">
+            <p className="kb-num text-[11px] font-bold tracking-wider text-[var(--kb-accent)] uppercase">
               What Did I Miss? · seq #{summary.fromSeq + 1}–#{summary.toSeq}
             </p>
-            <p className="mt-0.5 text-sm font-semibold text-[var(--kb-text)]">
-              {summary.summaryText}
-            </p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--kb-text)]">{summary.summaryText}</p>
           </div>
         </div>
         <button
@@ -104,49 +101,47 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
         </button>
       </div>
 
-      {/* Deterministic counters */}
       <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">Balls</dt>
-          <dd className="font-mono text-sm font-bold text-[var(--kb-text)]">
+        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-2">
+          <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">Balls</dt>
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-text)]">
             {summary.ballsMissed}
           </dd>
         </div>
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">Runs</dt>
-          <dd className="font-mono text-sm font-bold text-[var(--kb-text)]">
+        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-2">
+          <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">Runs</dt>
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-text)]">
             {summary.runsScored}
           </dd>
         </div>
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">
-            Wickets
-          </dt>
-          <dd className="font-mono text-sm font-bold text-[var(--kb-danger)]">
+        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-2">
+          <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">Wickets</dt>
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-wicket)]">
             {summary.wicketsFallen}
           </dd>
         </div>
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">
+        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-2">
+          <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">
             Boundaries
           </dt>
-          <dd className="font-mono text-sm font-bold text-[var(--kb-text)]">
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-four)]">
             {summary.boundaries}
           </dd>
         </div>
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">Sixes</dt>
-          <dd className="font-mono text-sm font-bold text-[var(--kb-accent)]">{summary.sixes}</dd>
+        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-2">
+          <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">Sixes</dt>
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-six)]">
+            {summary.sixes}
+          </dd>
         </div>
       </dl>
 
-      {/* Split by cycle / innings when range crosses a boundary */}
       {summary.segments.length > 1 && (
         <div className="mt-3 flex flex-wrap gap-2">
           {summary.segments.map((seg) => (
             <span
               key={`${seg.cycleId}-${seg.inningsNumber}`}
-              className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1 text-[11px] text-[var(--kb-text)]"
+              className="kb-num rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1 text-[11px] text-[var(--kb-text)]"
             >
               <strong>
                 Cycle #{seg.cycleNumber} · Innings {seg.inningsNumber}
@@ -157,10 +152,9 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
         </div>
       )}
 
-      {/* Authenticated fan's own verified prediction settlements only */}
       {user && summary.settlements.length > 0 && (
         <div className="mt-3 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-3">
-          <p className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--kb-accent)] uppercase">
+          <p className="flex items-center gap-1.5 text-[10px] font-bold text-[var(--kb-accent)] uppercase">
             <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
             Your Prediction Settlements
           </p>
@@ -171,7 +165,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
                   I{s.inningsNumber} · Over {s.overNumber + 1} (picked {s.bucket}, actual{' '}
                   {s.actualRuns})
                 </span>
-                <span className="font-mono font-bold text-[var(--kb-accent)]">
+                <span className="kb-num font-mono font-bold text-[var(--kb-accent)]">
                   +{s.awardedPoints} pts
                 </span>
               </li>
@@ -180,12 +174,11 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
         </div>
       )}
 
-      {/* Controls & exact missed delivery links */}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setShowSeqs((v) => !v)}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--kb-accent)] hover:underline"
+          className="inline-flex items-center gap-1 text-xs font-bold text-[var(--kb-accent)] hover:underline"
         >
           {showSeqs ? (
             <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
@@ -199,17 +192,17 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
           <button
             type="button"
             onClick={handleDismiss}
-            className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]"
+            className="kb-press rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]"
           >
             Dismiss
           </button>
           <button
             type="button"
             onClick={handleReturnToLive}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--kb-accent)] px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90"
+            className="kb-press inline-flex items-center gap-1.5 rounded-lg bg-[var(--kb-accent)] px-3 py-1 text-xs font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)]"
           >
             <Radio className="h-3 w-3" aria-hidden="true" />
-            Return to live{newerLiveBalls > 0 ? ` (+${newerLiveBalls} new)` : ''}
+            Return to live{newerLiveBalls > 0 ? ` (+${newerLiveBalls})` : ''}
           </button>
         </div>
       </div>
@@ -220,7 +213,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
             <a
               key={seq}
               href="#section-scorecard"
-              className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--kb-text)] hover:border-[var(--kb-accent)]"
+              className="kb-num rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--kb-text)] hover:border-[var(--kb-accent)]"
             >
               #{seq}
             </a>

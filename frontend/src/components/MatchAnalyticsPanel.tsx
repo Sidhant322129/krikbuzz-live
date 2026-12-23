@@ -10,12 +10,12 @@ interface MatchAnalyticsPanelProps {
 type ChartMode = 'worm' | 'manhattan' | 'momentum' | 'table';
 type TimelineFilter = 'all' | 'wickets' | 'boundaries' | 'extras';
 
-const W = 560;
-const H = 220;
-const PAD_L = 40;
-const PAD_R = 16;
-const PAD_T = 18;
-const PAD_B = 28;
+const W = 600;
+const H = 230;
+const PAD_L = 42;
+const PAD_R = 18;
+const PAD_T = 20;
+const PAD_B = 30;
 const INNER_W = W - PAD_L - PAD_R;
 const INNER_H = H - PAD_T - PAD_B;
 
@@ -34,6 +34,26 @@ function buildPolyline(
   return pts.join(' ');
 }
 
+function buildAreaPath(
+  summaries: ScorecardOverSummary[],
+  maxOvers: number,
+  maxValue: number,
+  accessor: (s: ScorecardOverSummary) => number,
+): string {
+  if (summaries.length === 0) return '';
+  const baseline = PAD_T + INNER_H;
+  const pts: string[] = [`M ${PAD_L} ${baseline}`];
+  let lastX = PAD_L;
+  for (const s of summaries) {
+    const x = PAD_L + ((s.overNumber + 1) / maxOvers) * INNER_W;
+    const y = baseline - (accessor(s) / maxValue) * INNER_H;
+    pts.push(`L ${x.toFixed(1)} ${y.toFixed(1)}`);
+    lastX = x;
+  }
+  pts.push(`L ${lastX.toFixed(1)} ${baseline} Z`);
+  return pts.join(' ');
+}
+
 function phaseRuns(summaries: ScorecardOverSummary[], startOver: number, endOver: number): number {
   return summaries
     .filter((s) => s.overNumber >= startOver && s.overNumber <= endOver)
@@ -41,9 +61,7 @@ function phaseRuns(summaries: ScorecardOverSummary[], startOver: number, endOver
 }
 
 /**
- * Lightweight, zero-dependency, theme-aware Match Analytics & Replay Scrubber (D1/D2/D6).
- * - Worm, Manhattan, Momentum (rolling 12 legal balls incl. intervening extras), & accessible Table
- * - Keyboard-operable over scrubber strictly separating historical view from the live cursor
+ * Broadcast-grade, zero-dependency Match Analytics & Replay Scrubber (D1/D2/D6).
  */
 export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnalyticsPanelProps) {
   const [mode, setMode] = useState<ChartMode>('worm');
@@ -106,29 +124,33 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
     <section
       id="section-analytics"
       aria-labelledby="analytics-heading"
-      className="scroll-mt-24 rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-6"
+      className="scroll-mt-24 rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--kb-accent)] uppercase">
-            <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-            Match Analytics &amp; Replay
-          </p>
-          <h2 id="analytics-heading" className="mt-0.5 text-base font-bold text-[var(--kb-text)]">
-            {mode === 'worm'
-              ? 'Cumulative Runs (Worm)'
-              : mode === 'manhattan'
-                ? `Runs per Over — I${activeInn?.inningsNumber ?? 1}`
-                : mode === 'momentum'
-                  ? 'Momentum (Rolling 12 Legal Balls)'
-                  : `Over-by-Over Timeline — I${activeInn?.inningsNumber ?? 1}`}
-          </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--kb-border)] pb-4">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]">
+            <TrendingUp className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <h2 id="analytics-heading" className="text-base font-bold text-[var(--kb-text)]">
+              {mode === 'worm'
+                ? 'Cumulative Runs (Worm)'
+                : mode === 'manhattan'
+                  ? `Runs per Over — I${activeInn?.inningsNumber ?? 1}`
+                  : mode === 'momentum'
+                    ? 'Momentum (Rolling 12 Legal Balls)'
+                    : `Over-by-Over Timeline — I${activeInn?.inningsNumber ?? 1}`}
+            </h2>
+            <p className="text-[11px] text-[var(--kb-text-muted)]">
+              Match analytics &amp; historical replay scrubber
+            </p>
+          </div>
         </div>
 
         <div
           role="tablist"
           aria-label="Analytics view"
-          className="flex flex-wrap items-center gap-1.5"
+          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] p-1"
         >
           {(
             [
@@ -144,13 +166,13 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
               role="tab"
               aria-selected={mode === id}
               onClick={() => setMode(id)}
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+              className={`kb-press inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
                 mode === id
-                  ? 'border-[var(--kb-accent)] bg-[var(--kb-accent)] text-white'
-                  : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]'
+                  ? 'bg-[var(--kb-accent)] text-[#080D16] shadow-xs'
+                  : 'text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]'
               }`}
             >
-              <Icon className="h-3 w-3" aria-hidden="true" />
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
               {label}
             </button>
           ))}
@@ -161,16 +183,16 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
       {isReplaying && (
         <div
           role="status"
-          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--kb-warning)]/40 bg-[var(--kb-warning-soft)] px-3 py-2 text-xs font-semibold text-[var(--kb-warning)]"
+          className="kb-animate-enter mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--kb-warning)]/45 bg-[var(--kb-warning-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--kb-warning)]"
         >
-          <span className="flex items-center gap-1.5">
-            <History className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="flex items-center gap-2">
+            <History className="h-4 w-4 shrink-0" aria-hidden="true" />
             REPLAY MODE — Viewing through Over {effectiveCap + 1} (live stream still updating)
           </span>
           <button
             type="button"
             onClick={() => setReplayOver(null)}
-            className="inline-flex items-center gap-1 rounded-full bg-[var(--kb-accent)] px-2.5 py-1 text-[11px] font-semibold text-white"
+            className="kb-press inline-flex items-center gap-1.5 rounded-lg bg-[var(--kb-accent)] px-2.5 py-1 text-[11px] font-bold text-[#080D16]"
           >
             <Radio className="h-3 w-3" aria-hidden="true" />
             Jump to live (+{newerOvers} ov)
@@ -180,12 +202,12 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
 
       {/* Keyboard-operable Over Scrubber */}
       {activeAll.length > 1 && (
-        <div className="mt-3 flex items-center gap-3 text-xs">
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/60 px-3.5 py-2.5 text-xs">
           <label
             htmlFor="over-replay-scrubber"
-            className="shrink-0 font-semibold text-[var(--kb-text-muted)]"
+            className="kb-num shrink-0 font-bold text-[var(--kb-text-secondary)]"
           >
-            Scrub to Over {effectiveCap + 1}/{latestOverIdx + 1}
+            Over {effectiveCap + 1} / {latestOverIdx + 1}
           </label>
           <input
             id="over-replay-scrubber"
@@ -200,187 +222,125 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
             }}
             className="h-2 flex-1 cursor-pointer accent-[var(--kb-accent)]"
           />
+          {mode === 'manhattan' && selectedOver && (
+            <span className="kb-num rounded-md bg-[var(--kb-surface)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--kb-text)]">
+              Ov {selectedOver.overNumber + 1}: {selectedOver.runs}r · {selectedOver.wickets}w
+            </span>
+          )}
         </div>
       )}
 
-      {/* Chart or Accessible Data Table */}
+      {/* Chart or Accessible Table */}
       <div className="mt-4 overflow-x-auto">
         {mode === 'table' ? (
           <div>
-            <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Filter overs">
+            <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter overs">
               {(['all', 'wickets', 'boundaries', 'extras'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setFilter(f)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                  className={`kb-press rounded-lg border px-2.5 py-1 text-[11px] font-bold capitalize ${
                     filter === f
                       ? 'border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
-                      : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)]'
+                      : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]'
                   }`}
                 >
                   {f}
                 </button>
               ))}
             </div>
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[11px] font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
-                  <th scope="col" className="px-2.5 py-2">
-                    Over
-                  </th>
-                  <th scope="col" className="px-2 py-2 text-right">
-                    Runs
-                  </th>
-                  <th scope="col" className="px-2 py-2 text-right">
-                    Cum
-                  </th>
-                  <th scope="col" className="px-2 py-2 text-right">
-                    W
-                  </th>
-                  <th scope="col" className="px-2 py-2 text-right">
-                    RR
-                  </th>
-                  <th scope="col" className="px-2.5 py-2 text-right">
-                    Mom (12b)
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredSummaries.map((s) => (
-                  <tr
-                    key={`row-${s.overNumber}`}
-                    className="border-b border-[var(--kb-border)] last:border-b-0"
-                  >
-                    <td className="px-2.5 py-1.5 font-mono font-semibold text-[var(--kb-text)]">
-                      {s.overNumber + 1}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-[var(--kb-text)]">
-                      {s.runs}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-[var(--kb-text-muted)]">
-                      {s.cumulativeRuns}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono font-bold text-[var(--kb-danger)]">
-                      {s.wickets}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-[var(--kb-text-muted)]">
-                      {s.runRate.toFixed(2)}
-                    </td>
-                    <td className="px-2.5 py-1.5 text-right font-mono text-[var(--kb-accent)]">
-                      {s.momentumRuns ?? s.runs}
-                    </td>
+            <div className="overflow-hidden rounded-xl border border-[var(--kb-border)]">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
+                    <th scope="col" className="px-3 py-2">
+                      Over
+                    </th>
+                    <th scope="col" className="px-2.5 py-2 text-right">
+                      Runs
+                    </th>
+                    <th scope="col" className="px-2.5 py-2 text-right">
+                      Cum
+                    </th>
+                    <th scope="col" className="px-2.5 py-2 text-right text-[var(--kb-wicket)]">
+                      W
+                    </th>
+                    <th scope="col" className="px-2.5 py-2 text-right">
+                      RR
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right text-[var(--kb-accent)]">
+                      Mom (12b)
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {filteredSummaries.map((s) => (
+                    <tr
+                      key={`row-${s.overNumber}`}
+                      className="border-b border-[var(--kb-border)]/70 last:border-b-0 hover:bg-[var(--kb-surface-muted)]/50"
+                    >
+                      <td className="kb-num px-3 py-2 font-mono font-bold text-[var(--kb-text)]">
+                        {s.overNumber + 1}
+                      </td>
+                      <td className="kb-num px-2.5 py-2 text-right font-mono font-semibold text-[var(--kb-text)]">
+                        {s.runs}
+                      </td>
+                      <td className="kb-num px-2.5 py-2 text-right font-mono text-[var(--kb-text-muted)]">
+                        {s.cumulativeRuns}
+                      </td>
+                      <td className="kb-num px-2.5 py-2 text-right font-mono font-bold text-[var(--kb-wicket)]">
+                        {s.wickets}
+                      </td>
+                      <td className="kb-num px-2.5 py-2 text-right font-mono text-[var(--kb-text-muted)]">
+                        {s.runRate.toFixed(2)}
+                      </td>
+                      <td className="kb-num px-3 py-2 text-right font-mono font-bold text-[var(--kb-accent)]">
+                        {s.momentumRuns ?? s.runs}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : mode === 'worm' ? (
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            role="img"
-            aria-label="Worm chart comparing cumulative runs over overs"
-            className="h-auto w-full min-w-[300px]"
-          >
-            {yTicks.map((t) => {
-              const y = PAD_T + INNER_H - (t / maxCumRuns) * INNER_H;
-              return (
-                <g key={t}>
-                  <line
-                    x1={PAD_L}
-                    x2={W - PAD_R}
-                    y1={y}
-                    y2={y}
-                    stroke="var(--kb-border)"
-                    strokeDasharray="3 3"
-                  />
-                  <text
-                    x={PAD_L - 6}
-                    y={y + 3}
-                    textAnchor="end"
-                    fontSize="10"
-                    fill="var(--kb-text-muted)"
-                  >
-                    {t}
-                  </text>
-                </g>
-              );
-            })}
-            {s1.length > 0 && (
-              <>
-                <polyline
-                  fill="none"
-                  stroke="var(--kb-text-muted)"
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
-                  points={buildPolyline(s1, maxOvers, maxCumRuns, (s) => s.cumulativeRuns)}
-                />
-                {s1
-                  .filter((s) => s.wickets > 0)
-                  .map((s) => (
-                    <circle
-                      key={`w1-${s.overNumber}`}
-                      cx={PAD_L + ((s.overNumber + 1) / maxOvers) * INNER_W}
-                      cy={PAD_T + INNER_H - (s.cumulativeRuns / maxCumRuns) * INNER_H}
-                      r="4"
-                      fill="var(--kb-danger)"
-                    >
-                      <title>
-                        I1 Over {s.overNumber + 1}: {s.cumulativeRuns} ({s.wickets}w)
-                      </title>
-                    </circle>
-                  ))}
-              </>
-            )}
-            {s2.length > 0 && (
-              <>
-                <polyline
-                  fill="none"
-                  stroke="var(--kb-accent)"
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
-                  points={buildPolyline(s2, maxOvers, maxCumRuns, (s) => s.cumulativeRuns)}
-                />
-                {s2
-                  .filter((s) => s.wickets > 0)
-                  .map((s) => (
-                    <circle
-                      key={`w2-${s.overNumber}`}
-                      cx={PAD_L + ((s.overNumber + 1) / maxOvers) * INNER_W}
-                      cy={PAD_T + INNER_H - (s.cumulativeRuns / maxCumRuns) * INNER_H}
-                      r="4"
-                      fill="var(--kb-danger)"
-                    >
-                      <title>
-                        I2 Over {s.overNumber + 1}: {s.cumulativeRuns} ({s.wickets}w)
-                      </title>
-                    </circle>
-                  ))}
-              </>
-            )}
-            <text x={PAD_L} y={H - 6} fontSize="10" fill="var(--kb-text-muted)">
-              Ov 1
-            </text>
-            <text
-              x={W - PAD_R}
-              y={H - 6}
-              textAnchor="end"
-              fontSize="10"
-              fill="var(--kb-text-muted)"
-            >
-              Ov {maxOvers}
-            </text>
-          </svg>
-        ) : mode === 'momentum' ? (
           <div>
+            <div className="mb-2 flex flex-wrap items-center gap-4 text-[11px] font-medium text-[var(--kb-text-muted)]">
+              {inn1 && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-4 rounded-full bg-[var(--kb-four)]" aria-hidden="true" />
+                  I1 · {inn1.battingTeam.shortCode}
+                </span>
+              )}
+              {inn2 && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-4 rounded-full bg-[var(--kb-accent)]" aria-hidden="true" />
+                  I2 · {inn2.battingTeam.shortCode}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2.5 w-2.5 rounded-full bg-[var(--kb-wicket)]"
+                  aria-hidden="true"
+                />
+                Wicket
+              </span>
+            </div>
             <svg
               viewBox={`0 0 ${W} ${H}`}
               role="img"
-              aria-label="Momentum chart showing rolling 12 legal ball runs"
+              aria-label="Worm chart comparing cumulative runs over overs"
               className="h-auto w-full min-w-[300px]"
             >
-              {momTicks.map((t) => {
-                const y = PAD_T + INNER_H - (t / maxMomentum) * INNER_H;
+              <defs>
+                <linearGradient id="kb-worm-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--kb-accent)" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="var(--kb-accent)" stopOpacity="0.01" />
+                </linearGradient>
+              </defs>
+              {yTicks.map((t) => {
+                const y = PAD_T + INNER_H - (t / maxCumRuns) * INNER_H;
                 return (
                   <g key={t}>
                     <line
@@ -389,10 +349,10 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
                       y1={y}
                       y2={y}
                       stroke="var(--kb-border)"
-                      strokeDasharray="3 3"
+                      strokeDasharray="3 4"
                     />
                     <text
-                      x={PAD_L - 6}
+                      x={PAD_L - 8}
                       y={y + 3}
                       textAnchor="end"
                       fontSize="10"
@@ -403,10 +363,134 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
                   </g>
                 );
               })}
+              {s1.length > 0 && (
+                <>
+                  <polyline
+                    fill="none"
+                    stroke="var(--kb-four)"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={buildPolyline(s1, maxOvers, maxCumRuns, (s) => s.cumulativeRuns)}
+                  />
+                  {s1
+                    .filter((s) => s.wickets > 0)
+                    .map((s) => (
+                      <circle
+                        key={`w1-${s.overNumber}`}
+                        cx={PAD_L + ((s.overNumber + 1) / maxOvers) * INNER_W}
+                        cy={PAD_T + INNER_H - (s.cumulativeRuns / maxCumRuns) * INNER_H}
+                        r="4.5"
+                        fill="var(--kb-wicket)"
+                        stroke="var(--kb-surface)"
+                        strokeWidth="1.5"
+                      >
+                        <title>
+                          I1 Over {s.overNumber + 1}: {s.cumulativeRuns} ({s.wickets}w)
+                        </title>
+                      </circle>
+                    ))}
+                </>
+              )}
+              {s2.length > 0 && (
+                <>
+                  <path
+                    d={buildAreaPath(s2, maxOvers, maxCumRuns, (s) => s.cumulativeRuns)}
+                    fill="url(#kb-worm-fill)"
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="var(--kb-accent)"
+                    strokeWidth="2.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={buildPolyline(s2, maxOvers, maxCumRuns, (s) => s.cumulativeRuns)}
+                  />
+                  {s2
+                    .filter((s) => s.wickets > 0)
+                    .map((s) => (
+                      <circle
+                        key={`w2-${s.overNumber}`}
+                        cx={PAD_L + ((s.overNumber + 1) / maxOvers) * INNER_W}
+                        cy={PAD_T + INNER_H - (s.cumulativeRuns / maxCumRuns) * INNER_H}
+                        r="4.5"
+                        fill="var(--kb-wicket)"
+                        stroke="var(--kb-surface)"
+                        strokeWidth="1.5"
+                      >
+                        <title>
+                          I2 Over {s.overNumber + 1}: {s.cumulativeRuns} ({s.wickets}w)
+                        </title>
+                      </circle>
+                    ))}
+                </>
+              )}
+              <text x={PAD_L} y={H - 8} fontSize="10" fill="var(--kb-text-muted)">
+                Ov 1
+              </text>
+              <text
+                x={W - PAD_R}
+                y={H - 8}
+                textAnchor="end"
+                fontSize="10"
+                fill="var(--kb-text-muted)"
+              >
+                Ov {maxOvers}
+              </text>
+            </svg>
+          </div>
+        ) : mode === 'momentum' ? (
+          <div>
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              role="img"
+              aria-label="Momentum chart showing rolling 12 legal ball runs"
+              className="h-auto w-full min-w-[300px]"
+            >
+              <defs>
+                <linearGradient id="kb-mom-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--kb-four)" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="var(--kb-accent)" stopOpacity="0.02" />
+                </linearGradient>
+              </defs>
+              {momTicks.map((t) => {
+                const y = PAD_T + INNER_H - (t / maxMomentum) * INNER_H;
+                return (
+                  <g key={t}>
+                    <line
+                      x1={PAD_L}
+                      x2={W - PAD_R}
+                      y1={y}
+                      y2={y}
+                      stroke="var(--kb-border)"
+                      strokeDasharray="3 4"
+                    />
+                    <text
+                      x={PAD_L - 8}
+                      y={y + 3}
+                      textAnchor="end"
+                      fontSize="10"
+                      fill="var(--kb-text-muted)"
+                    >
+                      {t}
+                    </text>
+                  </g>
+                );
+              })}
+              <path
+                d={buildAreaPath(
+                  activeSummaries,
+                  maxOvers,
+                  maxMomentum,
+                  (s) => s.momentumRuns ?? s.runs,
+                )}
+                fill="url(#kb-mom-fill)"
+              />
               <polyline
                 fill="none"
                 stroke="var(--kb-accent)"
-                strokeWidth="2.5"
+                strokeWidth="2.75"
+                strokeLinecap="round"
                 strokeLinejoin="round"
                 points={buildPolyline(
                   activeSummaries,
@@ -415,12 +499,12 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
                   (s) => s.momentumRuns ?? s.runs,
                 )}
               />
-              <text x={PAD_L} y={H - 6} fontSize="10" fill="var(--kb-text-muted)">
+              <text x={PAD_L} y={H - 8} fontSize="10" fill="var(--kb-text-muted)">
                 Ov 1
               </text>
               <text
                 x={W - PAD_R}
-                y={H - 6}
+                y={H - 8}
                 textAnchor="end"
                 fontSize="10"
                 fill="var(--kb-text-muted)"
@@ -428,9 +512,9 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
                 Ov {maxOvers}
               </text>
             </svg>
-            <p className="mt-1 text-[10px] text-[var(--kb-text-muted)]">
-              Formula: total runs (including intervening wides, no-balls, byes, and leg-byes) across
-              the last 12 legal balls bowled. Fewer than 12 legal balls uses all deliveries so far.
+            <p className="mt-1.5 text-[11px] text-[var(--kb-text-muted)]">
+              Rolling 12-legal-ball window (including intervening wides, no-balls, byes, and
+              leg-byes).
             </p>
           </div>
         ) : (
@@ -450,10 +534,10 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
                     y1={y}
                     y2={y}
                     stroke="var(--kb-border)"
-                    strokeDasharray="3 3"
+                    strokeDasharray="3 4"
                   />
                   <text
-                    x={PAD_L - 6}
+                    x={PAD_L - 8}
                     y={y + 3}
                     textAnchor="end"
                     fontSize="10"
@@ -467,8 +551,9 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
             {activeSummaries.map((s) => {
               const slot = INNER_W / maxOvers;
               const x = PAD_L + s.overNumber * slot + (slot - barWidth) / 2;
-              const barH = Math.max(2, (s.runs / maxOverRuns) * INNER_H);
+              const barH = Math.max(3, (s.runs / maxOverRuns) * INNER_H);
               const y = PAD_T + INNER_H - barH;
+              const isSelected = selectedOver?.overNumber === s.overNumber;
               return (
                 <g
                   key={`b-${s.overNumber}`}
@@ -480,12 +565,15 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
                     y={y}
                     width={barWidth}
                     height={barH}
-                    rx="3"
+                    rx="4"
                     fill={
-                      selectedOver?.overNumber === s.overNumber
+                      isSelected
                         ? 'var(--kb-text)'
-                        : 'var(--kb-accent)'
+                        : s.runs >= 12
+                          ? 'var(--kb-six)'
+                          : 'var(--kb-accent)'
                     }
+                    className="transition-opacity hover:opacity-85"
                   >
                     <title>
                       Over {s.overNumber + 1}: {s.runs} runs, {s.wickets}w (RR{' '}
@@ -496,19 +584,21 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
                     <circle
                       cx={x + barWidth / 2}
                       cy={Math.max(8, y - 6)}
-                      r="3.5"
-                      fill="var(--kb-danger)"
+                      r="4"
+                      fill="var(--kb-wicket)"
+                      stroke="var(--kb-surface)"
+                      strokeWidth="1.5"
                     />
                   )}
                 </g>
               );
             })}
-            <text x={PAD_L} y={H - 6} fontSize="10" fill="var(--kb-text-muted)">
+            <text x={PAD_L} y={H - 8} fontSize="10" fill="var(--kb-text-muted)">
               Ov 1
             </text>
             <text
               x={W - PAD_R}
-              y={H - 6}
+              y={H - 8}
               textAnchor="end"
               fontSize="10"
               fill="var(--kb-text-muted)"
@@ -519,37 +609,37 @@ export function MatchAnalyticsPanel({ innings, currentInningsNumber }: MatchAnal
         )}
       </div>
 
-      {/* Phase breakdown */}
-      <dl className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">
+      {/* Phase Breakdown Strip */}
+      <dl className="mt-5 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+        <div className="rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/70 px-3 py-2.5">
+          <dt className="text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
             Powerplay (1–6)
           </dt>
-          <dd className="font-mono font-bold text-[var(--kb-text)]">
+          <dd className="kb-num mt-0.5 font-mono text-sm font-extrabold text-[var(--kb-text)]">
             {phaseRuns(activeSummaries, 0, 5)} runs
           </dd>
         </div>
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">
+        <div className="rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/70 px-3 py-2.5">
+          <dt className="text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
             Middle (7–15)
           </dt>
-          <dd className="font-mono font-bold text-[var(--kb-text)]">
+          <dd className="kb-num mt-0.5 font-mono text-sm font-extrabold text-[var(--kb-text)]">
             {phaseRuns(activeSummaries, 6, 14)} runs
           </dd>
         </div>
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">
+        <div className="rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/70 px-3 py-2.5">
+          <dt className="text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
             Death (16–20)
           </dt>
-          <dd className="font-mono font-bold text-[var(--kb-text)]">
+          <dd className="kb-num mt-0.5 font-mono text-sm font-extrabold text-[var(--kb-text)]">
             {phaseRuns(activeSummaries, 15, 19)} runs
           </dd>
         </div>
-        <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1.5">
-          <dt className="text-[10px] font-semibold text-[var(--kb-text-muted)] uppercase">
+        <div className="rounded-xl border border-[var(--kb-six)]/35 bg-[var(--kb-six-soft)] px-3 py-2.5">
+          <dt className="text-[10px] font-bold tracking-wider text-[var(--kb-six)] uppercase">
             Peak Over
           </dt>
-          <dd className="font-mono font-bold text-[var(--kb-accent)]">
+          <dd className="kb-num mt-0.5 font-mono text-sm font-extrabold text-[var(--kb-text)]">
             {peakOver ? `Ov ${peakOver.overNumber + 1} (${peakOver.runs}r)` : '—'}
           </dd>
         </div>

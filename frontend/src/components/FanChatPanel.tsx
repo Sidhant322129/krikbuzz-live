@@ -66,7 +66,6 @@ export function FanChatPanel({
   const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
   const [recentMoment, setRecentMoment] = useState<ChatEventSeparator | null>(null);
 
-  // Surface wicket/boundary moment separator banner directly in chat without extra API calls.
   useEffect(() => {
     if (!latestBall || latestBall.matchId !== matchId) return;
     if (latestBall.isWicket) {
@@ -118,14 +117,12 @@ export function FanChatPanel({
     [matchId],
   );
 
-  // Initial fetch & reconcile on WebSocket reconnect
   useEffect(() => {
     const controller = new AbortController();
     void loadLatest(controller.signal);
     return () => controller.abort();
   }, [loadLatest, reconnectCount]);
 
-  // Append incoming WebSocket chat_message safely with deduplication
   useEffect(() => {
     if (!lastChatMessage || lastChatMessage.matchId !== matchId) return;
     setMessages((prev) => {
@@ -139,7 +136,6 @@ export function FanChatPanel({
     }
   }, [lastChatMessage, matchId, scrollToBottom]);
 
-  // Rate-limit countdown timer
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
     const id = window.setTimeout(() => setCooldownSeconds((s) => Math.max(0, s - 1)), 1000);
@@ -168,7 +164,7 @@ export function FanChatPanel({
     }
   };
 
-  const QUICK_REACTIONS = ['SIX! 🔥', 'FOUR! 👏', 'WICKET! 🎯', 'What a match!'];
+  const QUICK_REACTIONS = ['SIX!', 'FOUR!', 'WICKET!', 'What a match!'];
 
   const handleSend = async (overrideText?: string) => {
     const trimmed = (overrideText ?? draft).trim();
@@ -208,19 +204,21 @@ export function FanChatPanel({
   return (
     <section
       aria-labelledby="fan-chat-heading"
-      className="flex flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-sm sm:p-6"
+      className="flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
-        <div>
-          <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--kb-accent)] uppercase">
-            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            Live Fan Chat
-          </p>
-          <h2 id="fan-chat-heading" className="mt-0.5 text-lg font-bold text-[var(--kb-text)]">
-            Match Discussion
-          </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3.5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]">
+            <MessageSquare className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <h2 id="fan-chat-heading" className="text-base font-bold text-[var(--kb-text)]">
+              Match Discussion
+            </h2>
+            <p className="text-[11px] text-[var(--kb-text-muted)]">AI-moderated live fan chat</p>
+          </div>
         </div>
-        <span className="rounded-full bg-[var(--kb-surface-muted)] px-2.5 py-1 text-[11px] font-semibold text-[var(--kb-text-muted)] uppercase">
+        <span className="rounded-md border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
           {connectionStatus}
         </span>
       </div>
@@ -232,21 +230,25 @@ export function FanChatPanel({
       <div
         ref={listRef}
         onScroll={handleScroll}
-        className="mt-3 flex h-72 flex-col gap-2.5 overflow-y-auto pr-1"
+        className="kb-scroll mt-3.5 flex h-72 flex-col gap-2 overflow-y-auto pr-1"
       >
         {nextCursor && (
           <button
             type="button"
             disabled={loadingEarlier}
             onClick={() => void handleLoadEarlier()}
-            className="mx-auto mb-1 rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 py-1 text-[11px] font-semibold text-[var(--kb-text-muted)] hover:border-[var(--kb-accent)]"
+            className="kb-press mx-auto mb-1 rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-3 py-1 text-[11px] font-bold text-[var(--kb-text-muted)] hover:border-[var(--kb-accent)] hover:text-[var(--kb-text)]"
           >
             {loadingEarlier ? 'Loading…' : 'Load earlier messages'}
           </button>
         )}
 
         {loading && messages.length === 0 ? (
-          <p className="my-auto text-center text-sm text-[var(--kb-text-muted)]">Loading chat…</p>
+          <div className="flex flex-col gap-2">
+            <div className="kb-skeleton h-12 rounded-xl" />
+            <div className="kb-skeleton h-12 rounded-xl" />
+            <div className="kb-skeleton h-12 rounded-xl" />
+          </div>
         ) : messages.length === 0 ? (
           <p className="my-auto text-center text-sm text-[var(--kb-text-muted)]">
             No messages yet. Be the first fan to react to the match!
@@ -257,34 +259,40 @@ export function FanChatPanel({
             return (
               <div
                 key={msg.id}
-                className={`flex items-start gap-2.5 rounded-xl px-3 py-2 text-sm ${
-                  isOwn ? 'bg-[var(--kb-accent-soft)]' : 'bg-[var(--kb-surface-muted)]'
+                className={`kb-animate-enter flex items-start gap-2.5 rounded-xl border px-3 py-2 text-sm ${
+                  isOwn
+                    ? 'border-[var(--kb-accent)]/35 bg-[var(--kb-accent-soft)]'
+                    : 'border-[var(--kb-border)]/70 bg-[var(--kb-surface-elevated)]/70'
                 }`}
               >
                 <span
                   aria-hidden="true"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--kb-surface)] text-[10px] font-bold text-[var(--kb-text)]"
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-extrabold ${
+                    isOwn
+                      ? 'bg-[var(--kb-accent)] text-[#080D16]'
+                      : 'bg-[var(--kb-surface)] text-[var(--kb-text-secondary)]'
+                  }`}
                 >
                   {getInitials(msg.displayName)}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-[var(--kb-text)]">
+                    <span className="truncate text-xs font-bold text-[var(--kb-text)]">
                       {msg.displayName}
                       {isOwn && (
-                        <span className="ml-1.5 text-[10px] font-semibold text-[var(--kb-accent)] uppercase">
+                        <span className="ml-1.5 rounded bg-[var(--kb-accent)] px-1 py-0.5 text-[9px] font-bold text-[#080D16] uppercase">
                           You
                         </span>
                       )}
                     </span>
-                    <span className="font-mono text-[10px] text-[var(--kb-text-muted)]">
+                    <span className="kb-num font-mono text-[10px] text-[var(--kb-text-muted)]">
                       {new Date(msg.createdAt).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
                     </span>
                   </div>
-                  <p className="mt-0.5 break-words text-xs leading-relaxed text-[var(--kb-text)] sm:text-sm">
+                  <p className="mt-0.5 break-words text-xs leading-relaxed text-[var(--kb-text-secondary)] sm:text-sm">
                     {msg.text}
                   </p>
                 </div>
@@ -298,10 +306,10 @@ export function FanChatPanel({
         <div
           role="separator"
           aria-label={recentMoment.label}
-          className={`mt-2 flex items-center justify-center rounded-full px-3 py-1 text-[10px] font-bold tracking-wide uppercase ${
+          className={`kb-num mt-2.5 flex items-center justify-center rounded-lg border px-3 py-1 text-[10px] font-extrabold tracking-wider uppercase ${
             recentMoment.tone === 'wicket'
-              ? 'bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]'
-              : 'bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
+              ? 'border-[var(--kb-wicket)]/35 bg-[var(--kb-wicket-soft)] text-[var(--kb-wicket)]'
+              : 'border-[var(--kb-four)]/35 bg-[var(--kb-four-soft)] text-[var(--kb-four)]'
           }`}
         >
           {recentMoment.label} · seq #{recentMoment.seq}
@@ -312,7 +320,7 @@ export function FanChatPanel({
         <button
           type="button"
           onClick={scrollToBottom}
-          className="mt-2 self-center rounded-full bg-[var(--kb-accent)] px-3 py-1 text-[11px] font-semibold text-white"
+          className="kb-press mt-2 self-center rounded-full bg-[var(--kb-accent)] px-3 py-1 text-[11px] font-bold text-[#080D16]"
         >
           {newWhileScrolledUp} new message{newWhileScrolledUp > 1 ? 's' : ''} ↓
         </button>
@@ -321,14 +329,14 @@ export function FanChatPanel({
       {error && (
         <p
           role="alert"
-          className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[var(--kb-danger)]"
+          className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--kb-danger)]"
         >
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </p>
       )}
 
-      <div className="mt-3 border-t border-[var(--kb-border)] pt-3">
+      <div className="mt-auto border-t border-[var(--kb-border)] pt-3.5">
         {!user || !token ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[var(--kb-text-muted)]">
@@ -336,14 +344,13 @@ export function FanChatPanel({
             </p>
             <Link
               to="/login"
-              className="inline-flex h-9 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--kb-accent-hover)]"
+              className="kb-press inline-flex h-9 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-3.5 text-xs font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)]"
             >
               Sign in to chat
             </Link>
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            {/* Quick cricket reactions routed through the same moderation & 5/10s limiter */}
             <div className="flex flex-wrap gap-1.5" aria-label="Quick cricket reactions">
               {QUICK_REACTIONS.map((rx) => (
                 <button
@@ -351,7 +358,7 @@ export function FanChatPanel({
                   type="button"
                   disabled={sending || cooldownSeconds > 0}
                   onClick={() => void handleSend(rx)}
-                  className="rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1 text-[11px] font-medium text-[var(--kb-text)] hover:border-[var(--kb-accent)] hover:bg-[var(--kb-accent-soft)] disabled:opacity-50"
+                  className="kb-press rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text-secondary)] hover:border-[var(--kb-accent)] hover:bg-[var(--kb-accent-soft)] hover:text-[var(--kb-accent)] disabled:opacity-50"
                 >
                   {rx}
                 </button>
@@ -369,14 +376,14 @@ export function FanChatPanel({
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="React to the match… (Enter to send, Shift+Enter for newline)"
-                className="min-h-[44px] flex-1 resize-none rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 py-2 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
+                className="min-h-[44px] flex-1 resize-none rounded-xl border border-[var(--kb-border-strong)] bg-[var(--kb-surface-muted)] px-3 py-2 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
               />
               <button
                 type="button"
                 disabled={sending || cooldownSeconds > 0 || !draft.trim()}
                 onClick={() => void handleSend()}
                 aria-label="Send message"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--kb-accent)] text-white transition-colors hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--kb-accent)] text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -389,7 +396,7 @@ export function FanChatPanel({
                     ? 'Moderating & sending…'
                     : 'AI-moderated · English, Hindi & Hinglish'}
               </span>
-              <span className="font-mono">
+              <span className="kb-num font-mono">
                 {draft.length}/{CHAT_MAX_LENGTH}
               </span>
             </div>
