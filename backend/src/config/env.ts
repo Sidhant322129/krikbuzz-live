@@ -54,6 +54,9 @@ const envSchema = z.object({
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(60_000).default(2500),
   DEMO_MATCH_ID: z.string().min(1).max(64).default('demo'),
   REDIS_URL: z.string().min(1).optional(),
+  VAPID_PUBLIC_KEY: z.string().min(1).optional(),
+  VAPID_PRIVATE_KEY: z.string().min(1).optional(),
+  VAPID_SUBJECT: z.string().min(1).optional(),
   GEMINI_API_KEY: z.string().min(1).optional(),
   GEMINI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
   AI_ENABLED: z
@@ -89,6 +92,9 @@ export function loadEnv(source?: NodeJS.ProcessEnv): AppEnv {
   if (normalized.GEMINI_API_KEY === '') delete normalized.GEMINI_API_KEY;
   if (normalized.GEMINI_MODEL === '') delete normalized.GEMINI_MODEL;
   if (normalized.REDIS_URL === '') delete normalized.REDIS_URL;
+  if (normalized.VAPID_PUBLIC_KEY === '') delete normalized.VAPID_PUBLIC_KEY;
+  if (normalized.VAPID_PRIVATE_KEY === '') delete normalized.VAPID_PRIVATE_KEY;
+  if (normalized.VAPID_SUBJECT === '') delete normalized.VAPID_SUBJECT;
 
   const result = envSchema.safeParse(normalized);
   if (!result.success) {

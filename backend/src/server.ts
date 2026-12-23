@@ -6,6 +6,8 @@ import { attachWebSocketServer } from './realtime/websocket-server.js';
 import { createRedisRealtimeBridge } from './realtime/redis-bridge.js';
 import { createMatchRepository } from './repositories/match.repository.js';
 import { createCommentaryRepository } from './repositories/commentary.repository.js';
+import { createPushRepository } from './repositories/push.repository.js';
+import { createPushService } from './services/push.service.js';
 import { AiQuotaManager } from './services/ai/ai.quota.js';
 import { createCommentaryService } from './services/ai/commentary.service.js';
 import { createSummaryService } from './services/ai/summary.service.js';
@@ -55,6 +57,14 @@ const moderationService = createModerationService({
   quotaManager,
 });
 const commentaryRepository = dbPool ? createCommentaryRepository(dbPool) : null;
+const pushRepository = dbPool ? createPushRepository(dbPool) : null;
+const pushService = createPushService({
+  repository: pushRepository,
+  sender: null, // Plug web-push sender once VAPID keys + registry access are configured.
+  vapidPublicKey: env.VAPID_PUBLIC_KEY,
+  vapidPrivateKey: env.VAPID_PRIVATE_KEY,
+  logger,
+});
 const commentaryService = createCommentaryService({
   provider: geminiProvider,
   quotaManager,
@@ -91,6 +101,39 @@ const simulator =
               if (notif.leaderboardUpdated && broadcastMatchEvent) {
                 broadcastMatchEvent(notif.leaderboardUpdated);
               }
+              // Fire-and-forget B2 wicket push notification — only on committed live wickets.
+              if (pushService.enabled && notif.wsMessage.isWicket && commentaryRepository) {
+                const ws = notif.wsMessage;
+                void (async () => {
+                  try {
+                    const ids = [ws.strikerId, ws.bowlerId];
+                    if (ws.dismissedPlayerId) ids.push(ws.dismissedPlayerId);
+                    const names = await commentaryRepository.getPlayerNames(ids);
+                    await pushService.dispatchWicket({
+                      matchId: ws.matchId,
+                      cycleId: ws.cycleId,
+                      seq: ws.seq,
+                      inningsNumber: ws.inningsNumber,
+                      overNumber: ws.overNumber,
+                      legalBallCount: ws.legalBallCount,
+                      totalRuns: ws.score?.totalRuns ?? 0,
+                      wickets: ws.score?.wickets ?? 0,
+                      wicketType: ws.wicketType,
+                      dismissedPlayerName: ws.dismissedPlayerId
+                        ? (names.get(ws.dismissedPlayerId) ?? 'Batter')
+                        : (names.get(ws.strikerId) ?? 'Batter'),
+                      bowlerName: names.get(ws.bowlerId) ?? 'Bowler',
+                    });
+                  } catch (err) {
+                    logger.warn('Async wicket push failed', {
+                      matchId: ws.matchId,
+                      seq: ws.seq,
+                      error: err instanceof Error ? err.message : 'Unknown error',
+                    });
+                  }
+                })();
+              }
+
               // Fire-and-forget G2 innings summary discovery — never blocks ball stream or changes lastSeq.
               if (summaryService) {
                 void summaryService
@@ -186,6 +229,8 @@ const app = createApp({
   aiProvider: geminiProvider,
   aiQuotaManager: quotaManager,
   summaryService,
+  pushRepository,
+  pushService,
   onChatBroadcast: (msg) => {
     broadcastMatchEvent?.(msg);
   },

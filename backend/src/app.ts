@@ -6,6 +6,9 @@ import helmet from 'helmet';
 import { createHealthRouter } from './routes/health.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createMatchRouter, type SimulateHandler } from './routes/match.routes.js';
+import { createPushRouter } from './routes/push.routes.js';
+import { createPushRepository, type PushRepository } from './repositories/push.repository.js';
+import type { PushService } from './services/push.service.js';
 import { createAuthController } from './controllers/auth.controller.js';
 import { createAuthService } from './services/auth.service.js';
 import { createUserRepository, type UserRepository } from './repositories/user.repository.js';
@@ -53,6 +56,8 @@ export interface CreateAppOptions {
   userRepository?: UserRepository | null;
   matchRepository?: MatchRepository | null;
   scorecardRepository?: ScorecardRepository | null;
+  pushRepository?: PushRepository | null;
+  pushService?: PushService | null;
   predictionRepository?: PredictionRepository | null;
   chatRepository?: ChatRepository | null;
   commentaryRepository?: CommentaryRepository | null;
@@ -232,6 +237,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
       optionalAuthenticate,
     ),
   );
+
+  const pushRepository =
+    options.pushRepository !== undefined
+      ? options.pushRepository
+      : options.dbPool
+        ? createPushRepository(options.dbPool)
+        : null;
+
+  app.use('/api/push', createPushRouter(pushRepository, options.pushService ?? null, authenticate));
 
   if (options.registerTestRoutes) {
     options.registerTestRoutes(app, { authenticate });

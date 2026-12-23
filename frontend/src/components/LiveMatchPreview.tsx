@@ -26,6 +26,7 @@ import { InningsSummaryCard } from './InningsSummaryCard';
 import { ScorecardPanel } from './ScorecardPanel';
 import { MatchAnalyticsPanel } from './MatchAnalyticsPanel';
 import { WhatDidIMissBanner } from './WhatDidIMissBanner';
+import { WicketAlertsToggle } from './WicketAlertsToggle';
 import { loadOfflineScorecard, saveOfflineScorecard } from '../lib/offline-scorecard';
 
 interface ScorecardSnapshot {
@@ -345,6 +346,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <WicketAlertsToggle />
             <button
               type="button"
               onClick={() => setLowDataMode((v) => !v)}

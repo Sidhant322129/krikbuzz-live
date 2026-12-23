@@ -73,14 +73,24 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// Reserved hook for future Web Push wicket alerts (Phase 8.2 / B2).
+// Reserved hook for background Web Push wicket alerts (Phase 8.2 / B2).
 self.addEventListener('push', (event) => {
   if (!event.data) return;
-  let data = { title: 'Krikbuzz Live', body: 'Match update available.' };
+  let data = {
+    title: 'Krikbuzz Live',
+    body: 'Match update available.',
+    url: '/',
+    tag: 'krikbuzz-match-update',
+  };
   try {
     const parsed = event.data.json();
     if (parsed && typeof parsed.title === 'string' && typeof parsed.body === 'string') {
-      data = { title: parsed.title, body: parsed.body };
+      data = {
+        title: parsed.title,
+        body: parsed.body,
+        url: typeof parsed.url === 'string' && parsed.url.startsWith('/') ? parsed.url : '/',
+        tag: typeof parsed.tag === 'string' ? parsed.tag : 'krikbuzz-match-update',
+      };
     }
   } catch {
     // Use default safe message.
@@ -90,12 +100,17 @@ self.addEventListener('push', (event) => {
       body: data.body,
       icon: '/icon.svg',
       badge: '/icon.svg',
-      tag: 'krikbuzz-match-update',
+      tag: data.tag,
+      data: { url: data.url },
     }),
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(self.clients.openWindow('/'));
+  const targetUrl =
+    event.notification.data && typeof event.notification.data.url === 'string'
+      ? event.notification.data.url
+      : '/';
+  event.waitUntil(self.clients.openWindow(targetUrl));
 });
