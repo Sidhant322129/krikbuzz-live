@@ -298,7 +298,7 @@ describe('buildScorecardInnings', () => {
       isCurrent: false,
     });
 
-    // Over-by-over cumulative analytics summaries
+    // Over-by-over cumulative analytics summaries (incl. boundaries, extras, rolling momentum)
     expect(sc.overSummaries).toEqual([
       {
         overNumber: 0,
@@ -308,6 +308,9 @@ describe('buildScorecardInnings', () => {
         cumulativeWickets: 0,
         legalBalls: 6,
         runRate: 1,
+        boundaries: 0,
+        extras: 1,
+        momentumRuns: 1,
       },
       {
         overNumber: 1,
@@ -317,6 +320,9 @@ describe('buildScorecardInnings', () => {
         cumulativeWickets: 1,
         legalBalls: 2,
         runRate: 6.75,
+        boundaries: 1,
+        extras: 4,
+        momentumRuns: 9,
       },
     ]);
   });

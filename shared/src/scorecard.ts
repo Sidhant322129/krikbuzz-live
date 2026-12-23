@@ -98,6 +98,9 @@ export interface ScorecardOverSummary {
   cumulativeWickets: number;
   legalBalls: number;
   runRate: number;
+  boundaries?: number;
+  extras?: number;
+  momentumRuns?: number;
 }
 
 export interface ScorecardInnings {
@@ -289,8 +292,22 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
   // Track bowler runs & legal deliveries per over for exact maiden calculation + over-by-over charts.
   const overTracker = new Map<
     number,
-    { bowlerId: string; legalBalls: number; bowlerRuns: number; totalRuns: number; wickets: number }
+    {
+      bowlerId: string;
+      legalBalls: number;
+      bowlerRuns: number;
+      totalRuns: number;
+      wickets: number;
+      boundaries: number;
+      extras: number;
+    }
   >();
+
+  // Rolling window of last 12 legal deliveries (including intervening extras) for momentum per over.
+  const momentumQueue: Array<{ totalRuns: number; isLegal: boolean }> = [];
+  let legalInWindow = 0;
+  let runsInWindow = 0;
+  const momentumByOver = new Map<number, number>();
 
   const orderedBalls = [...input.balls].sort((a, b) => a.seq - b.seq);
 
@@ -364,9 +381,17 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
       bowlerRuns: 0,
       totalRuns: 0,
       wickets: 0,
+      boundaries: 0,
+      extras: 0,
     };
     overStat.bowlerRuns += bowlerBallRuns;
     overStat.totalRuns += ball.totalRuns;
+    if (ball.batterRuns === 4 || ball.batterRuns === 6) {
+      overStat.boundaries += 1;
+    }
+    if (ball.extraRuns > 0) {
+      overStat.extras += ball.extraRuns;
+    }
     if (ball.isWicket) {
       overStat.wickets += 1;
     }
@@ -374,6 +399,19 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
       overStat.legalBalls += 1;
     }
     overTracker.set(ball.overNumber, overStat);
+
+    // Update rolling 12-legal-ball momentum window (extras contribute runs without consuming a slot).
+    momentumQueue.push({ totalRuns: ball.totalRuns, isLegal: ball.isLegalDelivery });
+    runsInWindow += ball.totalRuns;
+    if (ball.isLegalDelivery) {
+      legalInWindow += 1;
+      while (legalInWindow > 12 && momentumQueue.length > 0) {
+        const dropped = momentumQueue.shift()!;
+        runsInWindow -= dropped.totalRuns;
+        if (dropped.isLegal) legalInWindow -= 1;
+      }
+    }
+    momentumByOver.set(ball.overNumber, runsInWindow);
 
     if (ball.isWicket) {
       wicketCount += 1;
@@ -511,6 +549,9 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
       cumulativeWickets: cumWickets,
       legalBalls: stat.legalBalls,
       runRate: calculateRunRate(cumRuns, cumBalls, ballsPerOver),
+      boundaries: stat.boundaries,
+      extras: stat.extras,
+      momentumRuns: momentumByOver.get(overNumber) ?? stat.totalRuns,
     });
   }
 
