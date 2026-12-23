@@ -26,9 +26,11 @@ import { InningsSummaryCard } from './InningsSummaryCard';
 import { ScorecardPanel } from './ScorecardPanel';
 import { MatchAnalyticsPanel } from './MatchAnalyticsPanel';
 import { WhatDidIMissBanner } from './WhatDidIMissBanner';
+import { loadOfflineScorecard, saveOfflineScorecard } from '../lib/offline-scorecard';
 
 interface ScorecardSnapshot {
   matchId: string;
+  cycleId?: string | null;
   title: string;
   status: string;
   inningsNumber?: number;
@@ -123,6 +125,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const [snapshot, setSnapshot] = useState<ScorecardSnapshot | null>(null);
   const [initialStreamSince, setInitialStreamSince] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [offlineSyncedAt, setOfflineSyncedAt] = useState<string | null>(null);
   const [lowDataMode, setLowDataMode] = useState(false);
 
   useEffect(() => {
@@ -144,11 +147,31 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         }
         setSnapshot((prev) => (prev && prev.lastSeq > data.lastSeq ? prev : data));
         setInitialStreamSince((prev) => (prev === null ? data.lastSeq : prev));
+        setOfflineSyncedAt(null);
         setLoadError(null);
+        void saveOfflineScorecard({
+          ...data,
+          cycleId: data.cycleId ?? null,
+        });
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (controller.signal.aborted) return;
-        setLoadError(err instanceof Error ? err.message : 'Unable to load scorecard');
+        const cached = await loadOfflineScorecard(matchId);
+        if (controller.signal.aborted) return;
+        if (cached) {
+          setSnapshot(cached);
+          setInitialStreamSince((prev) => (prev === null ? cached.lastSeq : prev));
+          setOfflineSyncedAt(cached.syncedAt);
+          setLoadError(null);
+          return;
+        }
+        setLoadError(
+          navigator.onLine
+            ? err instanceof Error
+              ? err.message
+              : 'Unable to load scorecard'
+            : 'You are offline and no cached scorecard is saved yet. Connect once to sync.',
+        );
       });
 
     return () => controller.abort();
@@ -179,6 +202,11 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         if (controller.signal.aborted) return;
         if (typeof data.totalRuns === 'number' && typeof data.lastSeq === 'number') {
           setSnapshot((prev) => (prev && prev.lastSeq > data.lastSeq ? prev : data));
+          setOfflineSyncedAt(null);
+          void saveOfflineScorecard({
+            ...data,
+            cycleId: data.cycleId ?? null,
+          });
         }
       })
       .catch(() => {
@@ -263,6 +291,22 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         episode={stream.reconnectEpisode}
         liveLastSeq={currentSeq}
       />
+
+      {offlineSyncedAt && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--kb-warning)]/40 bg-[var(--kb-warning-soft)] px-4 py-2.5 text-xs font-semibold text-[var(--kb-warning)]"
+        >
+          <span className="flex items-center gap-2">
+            <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Offline — showing last verified scorecard snapshot (seq #{snapshot.lastSeq})
+          </span>
+          <span className="font-mono text-[11px]">
+            Last synced: {new Date(offlineSyncedAt).toLocaleTimeString()}
+          </span>
+        </div>
+      )}
 
       <section
         id="section-live"

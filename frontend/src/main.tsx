@@ -13,3 +13,12 @@ createRoot(rootEl).render(
     <App />
   </StrictMode>,
 );
+
+// Register versioned service worker for offline public app-shell caching (B1).
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // Service worker registration is progressive; never break app startup.
+    });
+  });
+}
