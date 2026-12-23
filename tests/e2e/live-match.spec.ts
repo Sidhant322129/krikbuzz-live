@@ -65,8 +65,7 @@ test('renders live match preview from scorecard snapshot and captures responsive
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await expect(page.getByText('48/2', { exact: true })).toBeVisible();
-  await expect(page.getByText('seq #30')).toBeVisible();
+  await expect(page.getByLabel('48/2')).toBeVisible();
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, 'live-dark-1440.png'),
     fullPage: true,
@@ -301,8 +300,10 @@ test('renders full batting and bowling scorecard with innings switch and mobile 
   await expect(
     page.locator('#section-scorecard table').first().getByText('V. Kohli'),
   ).toBeVisible();
-  await expect(page.getByText('J. Bumrah')).toBeVisible();
-  await expect(page.getByText('Reconciled')).toBeVisible();
+  await expect(
+    page.locator('#section-scorecard table').nth(1).getByText('J. Bumrah'),
+  ).toBeVisible();
+  await expect(page.getByText('Reconciled', { exact: true })).toBeVisible();
   await expect(page.getByText(/Yet to bat:/i)).toBeVisible();
   await page.locator('#section-scorecard').screenshot({
     path: path.join(phase6Dir, 'scorecard-dark-1440.png'),
@@ -315,8 +316,9 @@ test('renders full batting and bowling scorecard with innings switch and mobile 
   ).toBeVisible();
   await expect(page.getByText('c (fielder not recorded) b J. Yadav')).toBeVisible();
 
-  // Verify no horizontal overflow at 375px mobile width
+  // Verify no horizontal overflow at 375px mobile width (open Scorecard tab on mobile)
   await page.setViewportSize({ width: 375, height: 667 });
+  await page.getByRole('button', { name: 'Scorecard', exact: true }).click();
   const hasOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 1,
   );

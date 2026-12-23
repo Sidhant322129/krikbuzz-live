@@ -131,9 +131,7 @@ export function PredictionPanel({
             <Target className="h-4.5 w-4.5" aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-bold tracking-wider text-[var(--kb-accent)] uppercase">
-              Over Predictions
-            </p>
+            <p className="text-xs font-semibold text-[var(--kb-accent)]">Over Predictions</p>
             <h2 id="predict-heading" className="mt-0.5 text-base font-bold text-[var(--kb-text)]">
               Predict the Next Over
             </h2>
@@ -146,7 +144,7 @@ export function PredictionPanel({
             </p>
             <Link
               to="/login"
-              className="kb-press mt-4 inline-flex h-10 w-full items-center justify-center rounded-lg bg-[var(--kb-accent)] px-4 text-sm font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)] sm:w-auto"
+              className="kb-press mt-4 inline-flex h-11 w-full items-center justify-center rounded-lg bg-[var(--kb-accent)] px-4 text-sm font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)] sm:w-auto"
             >
               Sign in to predict
             </Link>
@@ -218,7 +216,10 @@ export function PredictionPanel({
       </div>
 
       {lastSettledBanner && (
-        <div className="kb-animate-enter flex items-center gap-2 rounded-xl border border-[var(--kb-accent)]/35 bg-[var(--kb-accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--kb-accent)]">
+        <div
+          key={`settled-${lastSettledBanner.overNumber}-${lastSettledBanner.inningsNumber}`}
+          className="kb-animate-settle flex items-center gap-2 rounded-xl bg-[var(--kb-accent-soft)] px-3.5 py-2.5 text-xs font-semibold text-[var(--kb-accent)]"
+        >
           <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             Over {lastSettledBanner.overNumber + 1} settled: {lastSettledBanner.actualRuns} runs (
@@ -244,7 +245,7 @@ export function PredictionPanel({
                 <span className={`kb-num text-lg font-extrabold ${meta.accent}`}>
                   {isPending ? 'Saving…' : meta.label}
                 </span>
-                <span className="mt-0.5 text-[10px] font-semibold text-[var(--kb-text-muted)]">
+                <span className="mt-0.5 text-xs font-medium text-[var(--kb-text-muted)]">
                   {meta.hint}
                 </span>
               </button>
@@ -254,7 +255,10 @@ export function PredictionPanel({
       )}
 
       {activePrediction && (
-        <div className="kb-animate-enter flex items-center justify-between gap-3 rounded-xl border border-[var(--kb-accent)]/40 bg-[var(--kb-accent-soft)] px-3.5 py-3">
+        <div
+          key={`pred-${activePrediction.id}-${activePrediction.status}`}
+          className="kb-animate-settle flex items-center justify-between gap-3 rounded-xl bg-[var(--kb-accent-soft)] px-3.5 py-3"
+        >
           <div className="flex items-center gap-2.5">
             <CheckCircle2 className="h-5 w-5 shrink-0 text-[var(--kb-accent)]" aria-hidden="true" />
             <div>
@@ -262,7 +266,7 @@ export function PredictionPanel({
                 Over {activePrediction.overNumber + 1}: {BUCKET_META[activePrediction.bucket].label}{' '}
                 runs
               </p>
-              <p className="text-[11px] text-[var(--kb-text-muted)]">
+              <p className="text-xs text-[var(--kb-text-muted)]">
                 {activePrediction.status === 'pending'
                   ? 'Confirmed — awaiting over start to lock.'
                   : activePrediction.status === 'locked'
@@ -271,7 +275,7 @@ export function PredictionPanel({
               </p>
             </div>
           </div>
-          <span className="rounded-md bg-[var(--kb-surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-text)] uppercase">
+          <span className="rounded-md bg-[var(--kb-surface)] px-2 py-0.5 text-xs font-bold text-[var(--kb-text)] capitalize">
             {activePrediction.status}
           </span>
         </div>
@@ -305,22 +309,24 @@ export function PredictionPanel({
 
       {dist && dist.total > 0 && (
         <div className="border-t border-[var(--kb-border)] pt-3.5">
-          <p className="mb-2 text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
+          <p className="mb-2 text-xs font-semibold text-[var(--kb-text-muted)]">
             Community Split · Over {dist.overNumber + 1} ({dist.total} locked)
           </p>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             {PREDICTION_BUCKETS.map((bucket) => (
               <div key={bucket} className="flex items-center gap-2 text-xs">
-                <span className="w-10 font-bold text-[var(--kb-text-secondary)]">
+                <span className="w-11 font-bold text-[var(--kb-text-secondary)]">
                   {BUCKET_META[bucket].label}
                 </span>
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--kb-surface-muted)]">
                   <div
-                    className="h-full rounded-full bg-[var(--kb-accent)] transition-all duration-300"
-                    style={{ width: `${dist.percentages[bucket]}%` }}
+                    className="kb-bar-fill h-full w-full rounded-full bg-[var(--kb-accent)]"
+                    style={{
+                      transform: `scaleX(${Math.max(0, Math.min(1, dist.percentages[bucket] / 100))})`,
+                    }}
                   />
                 </div>
-                <span className="kb-num w-10 text-right font-mono text-[11px] text-[var(--kb-text-muted)]">
+                <span className="kb-num w-10 text-right font-mono text-xs text-[var(--kb-text-muted)]">
                   {dist.percentages[bucket]}%
                 </span>
               </div>

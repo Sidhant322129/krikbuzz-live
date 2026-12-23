@@ -212,6 +212,43 @@ html:not(.dark) .kb-scoreboard-surface {
   }
 }
 
+@keyframes kb-digit-roll {
+  0% {
+    transform: translateY(55%);
+    opacity: 0.15;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes kb-tab-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kb-settle-pop {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.7;
+  }
+  55% {
+    transform: scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
 @keyframes kb-live-ping {
   0%,
   100% {
@@ -354,6 +391,25 @@ html:not(.dark) .kb-scoreboard-surface {
 
 .kb-animate-score {
   animation: kb-score-tick 260ms var(--kb-ease-out) both;
+}
+
+.kb-animate-digit {
+  display: inline-block;
+  animation: kb-digit-roll 260ms var(--kb-ease-out) both;
+}
+
+.kb-animate-tab {
+  animation: kb-tab-enter 280ms var(--kb-ease-out) both;
+}
+
+.kb-animate-settle {
+  animation: kb-settle-pop 340ms var(--kb-ease-spring) both;
+}
+
+.kb-bar-fill {
+  transform-origin: left center;
+  transition: transform var(--kb-dur-move) var(--kb-ease-out);
+  will-change: transform;
 }
 
 .kb-animate-live-ping {

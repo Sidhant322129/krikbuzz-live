@@ -30,7 +30,8 @@ test('connects to real /api/health with zero console errors and no horizontal ov
   });
 
   await page.goto('/');
-  await expect(page.getByText('API Connected')).toBeVisible();
+  await expect(page.getByRole('link', { name: /krikbuzz live/i })).toBeVisible();
+  await expect(page.getByText('Backend Unavailable')).toHaveCount(0);
 
   for (const vp of VIEWPORTS) {
     await page.setViewportSize(vp);
@@ -59,7 +60,8 @@ test('toggles light/dark theme, persists across reload, and supports keyboard fo
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/');
-  await expect(page.getByText('API Connected')).toBeVisible();
+  await expect(page.getByRole('link', { name: /krikbuzz live/i })).toBeVisible();
+  await expect(page.getByText('Backend Unavailable')).toHaveCount(0);
 
   const toggle = page.getByRole('button', { name: /switch to light theme/i });
   await toggle.focus();
@@ -78,7 +80,8 @@ test('toggles light/dark theme, persists across reload, and supports keyboard fo
 
   // Persist across full browser refresh
   await page.reload();
-  await expect(page.getByText('API Connected')).toBeVisible();
+  await expect(page.getByRole('link', { name: /krikbuzz live/i })).toBeVisible();
+  await expect(page.getByText('Backend Unavailable')).toHaveCount(0);
   const isDarkAfterReload = await page.evaluate(() =>
     document.documentElement.classList.contains('dark'),
   );
@@ -113,5 +116,5 @@ test('shows loading state, error state when backend fails, and recovers on retry
   });
 
   await page.getByRole('button', { name: /retry/i }).click();
-  await expect(page.getByText('API Connected')).toBeVisible();
+  await expect(page.getByText('Backend Unavailable')).toHaveCount(0);
 });

@@ -28,6 +28,7 @@ function makeBall(overrides: Partial<BallWsMessage> = {}): BallWsMessage {
     dismissedPlayerId: null,
     boundaryType: 'none',
     freeHitDelivery: false,
+    replayed: false,
     bowledAt: new Date().toISOString(),
     ...overrides,
   };

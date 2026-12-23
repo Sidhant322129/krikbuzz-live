@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import { fetchApiHealth } from '../lib/health';
 import { LiveMatchPreview } from '../components/LiveMatchPreview';
 
 type ConnectionState =
-  | { status: 'loading' }
-  | { status: 'connected'; checkedAt: string }
-  | { status: 'error'; message: string };
+  { status: 'loading' } | { status: 'connected' } | { status: 'error'; message: string };
 
 export function HomePage() {
   const [connection, setConnection] = useState<ConnectionState>({ status: 'loading' });
@@ -16,10 +14,7 @@ export function HomePage() {
     try {
       await fetchApiHealth(signal);
       if (signal?.aborted) return;
-      setConnection({
-        status: 'connected',
-        checkedAt: new Date().toLocaleTimeString(),
-      });
+      setConnection({ status: 'connected' });
     } catch (err) {
       if (signal?.aborted) return;
       const message =
@@ -35,32 +30,9 @@ export function HomePage() {
   }, [checkHealth]);
 
   return (
-    <div className="flex flex-col gap-6">
-      {connection.status === 'connected' && <LiveMatchPreview matchId="demo" />}
-
+    <div className="flex flex-col gap-5">
       {connection.status === 'connected' ? (
-        <section
-          aria-live="polite"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface)]/70 px-4 py-2.5 text-xs"
-        >
-          <div className="flex items-center gap-2 text-[var(--kb-text-muted)]">
-            <CheckCircle2
-              className="h-3.5 w-3.5 shrink-0 text-[var(--kb-accent)]"
-              aria-hidden="true"
-            />
-            <span className="font-semibold text-[var(--kb-accent)]">API Connected</span>
-            <span aria-hidden="true">·</span>
-            <span className="kb-num">Verified {connection.checkedAt}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void checkHealth()}
-            className="kb-press inline-flex items-center gap-1.5 rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1 text-[11px] font-semibold text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
-          >
-            <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            Retry
-          </button>
-        </section>
+        <LiveMatchPreview matchId="demo" />
       ) : (
         <section
           aria-live="polite"
@@ -102,7 +74,7 @@ export function HomePage() {
             type="button"
             onClick={() => void checkHealth()}
             disabled={connection.status === 'loading'}
-            className="kb-press inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-[var(--kb-accent)] px-4 text-sm font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+            className="kb-press inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[var(--kb-accent)] px-4 text-sm font-bold text-[#080D16] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             Retry

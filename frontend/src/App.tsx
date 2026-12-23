@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { AuthProvider } from './context/AuthContext';
+import { MatchUiProvider } from './context/MatchUiContext';
 import { useTheme } from './hooks/useTheme';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
@@ -12,16 +13,18 @@ export function App() {
 
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <AppShell theme={theme} onToggleTheme={toggleTheme}>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </AppShell>
-      </BrowserRouter>
+      <MatchUiProvider>
+        <BrowserRouter>
+          <AppShell theme={theme} onToggleTheme={toggleTheme}>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </AppShell>
+        </BrowserRouter>
+      </MatchUiProvider>
     </AuthProvider>
   );
 }

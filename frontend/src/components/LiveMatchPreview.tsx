@@ -1,14 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  Check,
+  BarChart3,
   ClipboardList,
   HelpCircle,
-  Maximize2,
   MessageSquare,
-  Minimize2,
-  Radio,
-  Share2,
   Target,
   WifiOff,
 } from 'lucide-react';
@@ -22,12 +18,11 @@ import type {
 import { useMatchStream } from '../hooks/useMatchStream';
 import { usePreferences } from '../hooks/usePreferences';
 import { useCricketEventController } from '../hooks/useCricketEventController';
-import { getDeliveryChipMeta } from '../lib/delivery';
+import { useMatchUi } from '../context/MatchUiContext';
 import { shareOrDownloadScorecard } from '../lib/share-scorecard';
 import { loadOfflineScorecard, saveOfflineScorecard } from '../lib/offline-scorecard';
-import { CricketEventRibbon } from './CricketEventRibbon';
-import { PreferencesPopover } from './PreferencesPopover';
 import { ScoreboardSkeleton } from './Skeletons';
+import { MatchHeroScoreboard } from './MatchHeroScoreboard';
 import { PredictionPanel } from './PredictionPanel';
 import { LeaderboardCard } from './LeaderboardCard';
 import { FanChatPanel } from './FanChatPanel';
@@ -37,7 +32,6 @@ import { InningsSummaryCard } from './InningsSummaryCard';
 import { ScorecardPanel } from './ScorecardPanel';
 import { MatchAnalyticsPanel } from './MatchAnalyticsPanel';
 import { WhatDidIMissBanner } from './WhatDidIMissBanner';
-import { WicketAlertsToggle } from './WicketAlertsToggle';
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -68,59 +62,71 @@ interface ScorecardSnapshot {
   }>;
 }
 
+const SCORECARD_RECONCILE_THROTTLE_MS = 1000;
+
 const STATUS_STYLE: Record<WsConnectionState, { label: string; dot: string; className: string }> = {
   LIVE: {
     label: 'LIVE',
     dot: 'bg-[var(--kb-accent)]',
-    className:
-      'bg-[var(--kb-accent-soft)] text-[var(--kb-accent)] border border-[var(--kb-accent)]/30',
+    className: 'bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]',
   },
   CONNECTING: {
     label: 'CONNECTING',
     dot: 'bg-[var(--kb-warning)]',
-    className:
-      'bg-[var(--kb-warning-soft)] text-[var(--kb-warning)] border border-[var(--kb-warning)]/30',
+    className: 'bg-[var(--kb-warning-soft)] text-[var(--kb-warning)]',
   },
   RECONNECTING: {
     label: 'RECONNECTING',
     dot: 'bg-[var(--kb-warning)]',
-    className:
-      'bg-[var(--kb-warning-soft)] text-[var(--kb-warning)] border border-[var(--kb-warning)]/30',
+    className: 'bg-[var(--kb-warning-soft)] text-[var(--kb-warning)]',
   },
   CATCHING_UP: {
     label: 'CATCHING UP',
     dot: 'bg-[var(--kb-four)]',
-    className: 'bg-[var(--kb-four-soft)] text-[var(--kb-four)] border border-[var(--kb-four)]/30',
+    className: 'bg-[var(--kb-four-soft)] text-[var(--kb-four)]',
   },
   OFFLINE: {
     label: 'OFFLINE',
     dot: 'bg-[var(--kb-danger)]',
-    className:
-      'bg-[var(--kb-danger-soft)] text-[var(--kb-danger)] border border-[var(--kb-danger)]/30',
+    className: 'bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]',
   },
   ERROR: {
     label: 'ERROR',
     dot: 'bg-[var(--kb-danger)]',
-    className:
-      'bg-[var(--kb-danger-soft)] text-[var(--kb-danger)] border border-[var(--kb-danger)]/30',
+    className: 'bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]',
   },
 };
 
-const SECTION_SHORTCUTS: Record<string, string> = {
-  '1': 'section-live',
-  '2': 'section-predict',
-  '3': 'section-scorecard',
-  '4': 'section-analytics',
-  '5': 'section-ask',
-  '6': 'section-chat',
+type MobileTabId = 'live' | 'scorecard' | 'stats' | 'predict' | 'chat';
+type RailTabId = 'chat' | 'ask';
+
+const MOBILE_TABS: Array<{
+  id: MobileTabId;
+  sectionId: string;
+  label: string;
+  Icon: typeof Activity;
+}> = [
+  { id: 'live', sectionId: 'section-live', label: 'Live', Icon: Activity },
+  { id: 'scorecard', sectionId: 'section-scorecard', label: 'Scorecard', Icon: ClipboardList },
+  { id: 'stats', sectionId: 'section-analytics', label: 'Stats', Icon: BarChart3 },
+  { id: 'predict', sectionId: 'section-predict', label: 'Predict', Icon: Target },
+  { id: 'chat', sectionId: 'section-chat', label: 'Chat', Icon: MessageSquare },
+];
+
+const SECTION_SHORTCUTS: Record<string, { sectionId: string; mobileTab: MobileTabId }> = {
+  '1': { sectionId: 'section-live', mobileTab: 'live' },
+  '2': { sectionId: 'section-scorecard', mobileTab: 'scorecard' },
+  '3': { sectionId: 'section-analytics', mobileTab: 'stats' },
+  '4': { sectionId: 'section-predict', mobileTab: 'predict' },
+  '5': { sectionId: 'section-chat', mobileTab: 'chat' },
 };
 
-const MOBILE_TABS = [
-  { id: 'section-live', label: 'Live', Icon: Activity },
-  { id: 'section-scorecard', label: 'Card', Icon: ClipboardList },
-  { id: 'section-predict', label: 'Predict', Icon: Target },
-  { id: 'section-ask', label: 'Ask', Icon: HelpCircle },
-  { id: 'section-chat', label: 'Chat', Icon: MessageSquare },
+const OBSERVED_SECTION_IDS = [
+  'section-live',
+  'section-scorecard',
+  'section-analytics',
+  'section-predict',
+  'section-chat',
 ] as const;
 
 export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
@@ -130,9 +136,19 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const [offlineSyncedAt, setOfflineSyncedAt] = useState<string | null>(null);
   const [shareState, setShareState] = useState<'idle' | 'done'>('idle');
   const [showCompactTicker, setShowCompactTicker] = useState(false);
-  const [activeNavId, setActiveNavId] = useState<string>('section-live');
+  const [mobileTab, setMobileTab] = useState<MobileTabId>('live');
+  const [railTab, setRailTab] = useState<RailTabId>('chat');
 
   const scoreboardRef = useRef<HTMLElement | null>(null);
+  const mountedRef = useRef(true);
+  const reconcileAbortRef = useRef<AbortController | null>(null);
+  const reconcileInFlightRef = useRef(false);
+  const reconcileLastAtRef = useRef(0);
+  const reconcilePendingSeqRef = useRef(0);
+  const reconcileTimerRef = useRef<number | null>(null);
+  const snapshotCycleRef = useRef<string | null>(null);
+
+  const { setActiveSectionId, setFocusMode: setUiFocusMode } = useMatchUi();
   const {
     prefs,
     toggleCelebrations,
@@ -142,6 +158,49 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     setFocusMode,
   } = usePreferences();
 
+  // Sync focus mode to MatchUiContext so AppShell hides links to unrendered sections.
+  useEffect(() => {
+    setUiFocusMode(prefs.focusMode);
+    if (prefs.focusMode) {
+      setActiveSectionId('section-live');
+    }
+    return () => setUiFocusMode(false);
+  }, [prefs.focusMode, setUiFocusMode, setActiveSectionId]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (reconcileTimerRef.current !== null) {
+        window.clearTimeout(reconcileTimerRef.current);
+        reconcileTimerRef.current = null;
+      }
+      reconcileAbortRef.current?.abort();
+    };
+  }, [matchId]);
+
+  const applyScorecardData = useCallback((data: ScorecardSnapshot) => {
+    const cycleChanged =
+      snapshotCycleRef.current !== null &&
+      Boolean(data.cycleId) &&
+      snapshotCycleRef.current !== data.cycleId;
+
+    if (data.cycleId) {
+      snapshotCycleRef.current = data.cycleId;
+    }
+
+    setSnapshot((prev) => {
+      if (!prev || cycleChanged) return data;
+      return prev.lastSeq > data.lastSeq ? prev : data;
+    });
+    setOfflineSyncedAt(null);
+    void saveOfflineScorecard({
+      ...data,
+      cycleId: data.cycleId ?? null,
+    });
+  }, []);
+
+  // Initial scorecard snapshot load.
   useEffect(() => {
     const controller = new AbortController();
     fetch(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {
@@ -159,20 +218,16 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           setLoadError('Scorecard data unavailable');
           return;
         }
-        setSnapshot((prev) => (prev && prev.lastSeq > data.lastSeq ? prev : data));
+        applyScorecardData(data);
         setInitialStreamSince((prev) => (prev === null ? data.lastSeq : prev));
-        setOfflineSyncedAt(null);
         setLoadError(null);
-        void saveOfflineScorecard({
-          ...data,
-          cycleId: data.cycleId ?? null,
-        });
       })
       .catch(async (err: unknown) => {
         if (controller.signal.aborted) return;
         const cached = await loadOfflineScorecard(matchId);
         if (controller.signal.aborted) return;
         if (cached) {
+          snapshotCycleRef.current = cached.cycleId ?? null;
           setSnapshot(cached);
           setInitialStreamSince((prev) => (prev === null ? cached.lastSeq : prev));
           setOfflineSyncedAt(cached.syncedAt);
@@ -189,7 +244,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       });
 
     return () => controller.abort();
-  }, [matchId]);
+  }, [matchId, applyScorecardData]);
 
   const stream = useMatchStream(matchId, initialStreamSince);
 
@@ -200,49 +255,77 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     baselineSeq: initialStreamSince,
   });
 
-  // Reconcile full scorecard on wicket, end of over, or when a ball frame lacks score data.
-  useEffect(() => {
-    if (!snapshot) return;
-    if (stream.lastSeq <= snapshot.lastSeq) return;
-    const shouldRefresh =
-      !stream.latestBall?.score ||
-      Boolean(stream.latestBall?.isWicket) ||
-      stream.latestBall?.legalBallCount === 6;
-    if (!shouldRefresh) return;
+  // Throttled scorecard reconciler: at most 1 request in flight, ~1s interval,
+  // never aborts an in-flight request when rapid balls arrive, and always catches up
+  // with a trailing fetch if a newer seq arrived during flight.
+  const runScorecardReconcile = useCallback(async () => {
+    if (reconcileInFlightRef.current || !mountedRef.current) return;
+
+    reconcileInFlightRef.current = true;
+    reconcileLastAtRef.current = Date.now();
+    const targetSeq = reconcilePendingSeqRef.current;
 
     const controller = new AbortController();
-    fetch(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data = (await res.json()) as ScorecardSnapshot;
-        if (controller.signal.aborted) return;
-        if (typeof data.totalRuns === 'number' && typeof data.lastSeq === 'number') {
-          setSnapshot((prev) => (prev && prev.lastSeq > data.lastSeq ? prev : data));
-          setOfflineSyncedAt(null);
-          void saveOfflineScorecard({
-            ...data,
-            cycleId: data.cycleId ?? null,
-          });
-        }
-      })
-      .catch(() => {
-        // Keep existing state on transient reconciliation error.
-      });
-    return () => controller.abort();
-  }, [
-    matchId,
-    snapshot,
-    stream.lastSeq,
-    stream.latestBall?.score,
-    stream.latestBall?.isWicket,
-    stream.latestBall?.legalBallCount,
-  ]);
+    reconcileAbortRef.current = controller;
 
-  // Show compact sticky live ticker only when the main scoreboard scrolls out of view.
+    try {
+      const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as ScorecardSnapshot;
+      if (!mountedRef.current || controller.signal.aborted) return;
+      if (typeof data.totalRuns === 'number' && typeof data.lastSeq === 'number') {
+        applyScorecardData(data);
+        if (reconcilePendingSeqRef.current <= Math.max(targetSeq, data.lastSeq)) {
+          reconcilePendingSeqRef.current = 0;
+        }
+      }
+    } catch {
+      // Keep existing state on transient reconciliation error.
+    } finally {
+      reconcileInFlightRef.current = false;
+      if (mountedRef.current && reconcilePendingSeqRef.current > 0) {
+        const elapsed = Date.now() - reconcileLastAtRef.current;
+        const delay = Math.max(0, SCORECARD_RECONCILE_THROTTLE_MS - elapsed);
+        if (reconcileTimerRef.current !== null) {
+          window.clearTimeout(reconcileTimerRef.current);
+        }
+        reconcileTimerRef.current = window.setTimeout(() => {
+          reconcileTimerRef.current = null;
+          if (mountedRef.current) void runScorecardReconcile();
+        }, delay);
+      }
+    }
+  }, [matchId, applyScorecardData]);
+
+  // Trigger throttled reconciliation on every new seq (or cycle change).
+  useEffect(() => {
+    if (!snapshot) return;
+    const incomingCycle = stream.latestBall?.cycleId ?? null;
+    const cycleChanged =
+      Boolean(incomingCycle) && Boolean(snapshot.cycleId) && incomingCycle !== snapshot.cycleId;
+    if (!cycleChanged && stream.lastSeq <= snapshot.lastSeq) return;
+
+    reconcilePendingSeqRef.current = Math.max(reconcilePendingSeqRef.current, stream.lastSeq);
+    if (reconcileInFlightRef.current) return;
+
+    const elapsed = Date.now() - reconcileLastAtRef.current;
+    if (elapsed >= SCORECARD_RECONCILE_THROTTLE_MS) {
+      void runScorecardReconcile();
+      return;
+    }
+
+    if (reconcileTimerRef.current !== null) return;
+    reconcileTimerRef.current = window.setTimeout(() => {
+      reconcileTimerRef.current = null;
+      if (mountedRef.current) void runScorecardReconcile();
+    }, SCORECARD_RECONCILE_THROTTLE_MS - elapsed);
+  }, [matchId, snapshot, stream.lastSeq, stream.latestBall?.cycleId, runScorecardReconcile]);
+
+  // Show compact sticky live ticker when scoreboard scrolls out of view.
   useEffect(() => {
     const el = scoreboardRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
@@ -255,9 +338,49 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [snapshot !== null]);
+  }, [snapshot]);
 
-  // Keyboard shortcuts (1–6 section nav, F focus mode) — never intercept when typing.
+  // Scroll-spy IntersectionObserver so desktop top nav reflects the section currently in view.
+  useEffect(() => {
+    if (!snapshot || prefs.focusMode || typeof IntersectionObserver === 'undefined') return;
+
+    const visibleRatios = new Map<string, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            visibleRatios.set(entry.target.id, entry.intersectionRatio);
+          } else {
+            visibleRatios.delete(entry.target.id);
+          }
+        }
+        if (visibleRatios.size === 0) return;
+        let bestId = OBSERVED_SECTION_IDS[0] as string;
+        let bestRatio = -1;
+        for (const id of OBSERVED_SECTION_IDS) {
+          const r = visibleRatios.get(id) ?? -1;
+          if (r > bestRatio) {
+            bestRatio = r;
+            bestId = id;
+          }
+        }
+        setActiveSectionId(bestId);
+      },
+      {
+        rootMargin: '-20% 0px -55% 0px',
+        threshold: [0, 0.15, 0.4, 0.75],
+      },
+    );
+
+    for (const id of OBSERVED_SECTION_IDS) {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, [snapshot, prefs.focusMode, setActiveSectionId]);
+
+  // Keyboard shortcuts (1–5 section nav, F focus mode) — never intercept when typing.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -278,19 +401,20 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         return;
       }
 
-      const sectionId = SECTION_SHORTCUTS[e.key];
-      if (sectionId) {
-        const el = document.getElementById(sectionId);
+      const shortcut = SECTION_SHORTCUTS[e.key];
+      if (shortcut) {
+        e.preventDefault();
+        setMobileTab(shortcut.mobileTab);
+        setActiveSectionId(shortcut.sectionId);
+        const el = document.getElementById(shortcut.sectionId);
         if (el) {
-          e.preventDefault();
-          setActiveNavId(sectionId);
           el.scrollIntoView({ behavior: prefs.motionReduced ? 'auto' : 'smooth' });
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [prefs.focusMode, prefs.motionReduced, toggleFocusMode, setFocusMode]);
+  }, [prefs.focusMode, prefs.motionReduced, toggleFocusMode, setFocusMode, setActiveSectionId]);
 
   const activeInningsData = useMemo(() => {
     if (!snapshot?.innings || snapshot.innings.length === 0) return null;
@@ -349,6 +473,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const runRate = latestScore?.runRate ?? snapshot.runRate;
   const inningsNumber = latestScore?.inningsNumber ?? snapshot.inningsNumber ?? 1;
   const currentSeq = Math.max(stream.lastSeq, snapshot.lastSeq);
+  const currentCycleId = stream.latestBall?.cycleId ?? snapshot.cycleId ?? null;
   const badge = STATUS_STYLE[stream.status];
 
   const mergedMap = new Map<
@@ -396,34 +521,47 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     }
   };
 
+  // On mobile (<768px), always show compact score strip when viewing a non-Live tab.
+  const shouldShowTicker = showCompactTicker || mobileTab !== 'live';
+
+  const handleMobileTabClick = (tab: (typeof MOBILE_TABS)[number]) => {
+    setMobileTab(tab.id);
+    setActiveSectionId(tab.sectionId);
+    window.scrollTo({ top: 0, behavior: prefs.motionReduced ? 'auto' : 'smooth' });
+  };
+
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
-      {/* Compact Sticky Broadcast Ticker — appears smoothly once main scoreboard scrolls away */}
-      {showCompactTicker && (
+      {/* Compact Sticky Broadcast Ticker */}
+      {shouldShowTicker && (
         <div
           role="region"
           aria-label="Compact live score"
-          className="kb-animate-slide-down fixed top-14 right-0 left-0 z-20 border-b border-[var(--kb-border)] bg-[var(--kb-surface)]/95 backdrop-blur-md sm:top-16"
+          className={`kb-animate-slide-down fixed top-14 right-0 left-0 z-20 border-b border-[var(--kb-border)] bg-[var(--kb-surface)]/95 backdrop-blur-md sm:top-16 ${
+            !showCompactTicker ? 'md:hidden' : ''
+          }`}
         >
-          <div className="mx-auto flex h-10 max-w-7xl items-center justify-between gap-3 px-3 sm:px-6">
-            <div className="flex min-w-0 items-center gap-2.5 text-xs">
-              <span className="rounded bg-[var(--kb-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--kb-accent)]">
+          <div className="mx-auto flex h-11 max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5 text-xs sm:text-sm">
+              <span className="rounded bg-[var(--kb-accent-soft)] px-2 py-0.5 text-xs font-bold text-[var(--kb-accent)]">
                 {homeCode}
               </span>
               <span className="kb-num font-extrabold text-[var(--kb-text)]">
                 {totalRuns}/{wickets}
               </span>
-              <span className="kb-num text-[var(--kb-text-muted)]">({overs} ov)</span>
-              <span className="kb-num hidden text-[var(--kb-text-muted)] sm:inline">
+              <span className="kb-num text-xs text-[var(--kb-text-muted)]">({overs} ov)</span>
+              <span className="kb-num hidden text-xs text-[var(--kb-text-muted)] sm:inline">
                 · CRR {runRate.toFixed(2)}
               </span>
               {runsNeeded !== null && (
-                <span className="hidden text-[var(--kb-four)] md:inline">· Need {runsNeeded}</span>
+                <span className="hidden text-xs font-semibold text-[var(--kb-four)] md:inline">
+                  · Need {runsNeeded}
+                </span>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${badge.className}`}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold tracking-wide uppercase ${badge.className}`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} aria-hidden="true" />
                 {badge.label}
@@ -432,6 +570,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           </div>
         </div>
       )}
+
+      {/* Spacer on mobile when compact ticker is pinned on non-Live tabs */}
+      {mobileTab !== 'live' && <div className="h-9 md:hidden" aria-hidden="true" />}
 
       <WhatDidIMissBanner
         matchId={matchId}
@@ -447,323 +588,49 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         >
           <span className="flex items-center gap-2">
             <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Offline — showing cached scorecard snapshot (seq #{snapshot.lastSeq})
+            Offline — showing cached scorecard snapshot
           </span>
-          <span className="kb-num font-mono text-[11px]">
+          <span className="kb-num font-mono text-xs">
             Synced {new Date(offlineSyncedAt).toLocaleTimeString()}
           </span>
         </div>
       )}
 
-      {/* ================================================================
-          HERO BROADCAST SCOREBOARD
-         ================================================================ */}
-      <section
-        id="section-live"
-        ref={scoreboardRef}
-        aria-labelledby="live-match-heading"
-        className={`kb-scoreboard-surface kb-animate-enter scroll-mt-20 overflow-hidden rounded-2xl border bg-[var(--kb-surface)] p-4 shadow-[var(--kb-shadow-md)] transition-colors sm:p-6 lg:p-7 ${
-          activeEvent?.kind === 'wicket'
-            ? 'border-[var(--kb-wicket)]/55'
-            : activeEvent?.kind === 'six'
-              ? 'border-[var(--kb-six)]/55'
-              : activeEvent?.kind === 'four'
-                ? 'border-[var(--kb-four)]/55'
-                : 'border-[var(--kb-border)]'
-        }`}
-      >
-        {/* Top Metadata & Utility Controls Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--kb-border)]/70 pb-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-[10px] font-bold tracking-wider text-[var(--kb-text-secondary)] uppercase">
-              Innings {inningsNumber}
-            </span>
-            <span className="rounded-md border border-[var(--kb-border)] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-[var(--kb-text-muted)] uppercase">
-              T20 · Simulated Demo
-            </span>
-            <span className="kb-num hidden font-mono text-[10px] text-[var(--kb-text-muted)] sm:inline">
-              seq #{currentSeq}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <WicketAlertsToggle />
-            <button
-              type="button"
-              onClick={handleShare}
-              aria-label="Share or download scorecard"
-              title="Download shareable scorecard image"
-              className="kb-press inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 text-[11px] font-semibold text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
-            >
-              {shareState === 'done' ? (
-                <Check className="h-3.5 w-3.5 text-[var(--kb-accent)]" aria-hidden="true" />
-              ) : (
-                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span className="hidden sm:inline">{shareState === 'done' ? 'Saved' : 'Share'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleFocusMode}
-              aria-pressed={prefs.focusMode}
-              title="Match Focus Mode (shortcut: F)"
-              className={`kb-press inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold ${
-                prefs.focusMode
-                  ? 'border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
-                  : 'border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]'
-              }`}
-            >
-              {prefs.focusMode ? (
-                <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span className="hidden sm:inline">{prefs.focusMode ? 'Exit focus' : 'Focus'}</span>
-            </button>
-            <PreferencesPopover
-              prefs={prefs}
-              onToggleCelebrations={toggleCelebrations}
-              onToggleLowData={toggleLowDataMode}
-              onToggleMotion={toggleMotionReduced}
-              onToggleFocus={toggleFocusMode}
-            />
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-extrabold tracking-wider uppercase sm:text-[11px] ${badge.className}`}
-            >
-              <span className="relative flex h-2 w-2">
-                {stream.status === 'LIVE' && !prefs.lowDataMode && (
-                  <span
-                    className={`kb-animate-live-ping absolute inline-flex h-full w-full rounded-full ${badge.dot}`}
-                  />
-                )}
-                <span className={`relative inline-flex h-2 w-2 rounded-full ${badge.dot}`} />
-              </span>
-              {badge.label}
-            </span>
-          </div>
-        </div>
-
-        {/* Main Teams & Score Row */}
-        <div className="mt-5 grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
-          {/* Team Identity + Score */}
-          <div className="lg:col-span-7">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex h-8 min-w-11 items-center justify-center rounded-lg bg-[var(--kb-accent)] px-2 text-xs font-extrabold tracking-wide text-[#080D16]">
-                {homeCode}
-              </span>
-              <h1
-                id="live-match-heading"
-                className="text-lg font-bold tracking-tight text-[var(--kb-text)] sm:text-xl lg:text-2xl"
-              >
-                {cleanTitle}
-              </h1>
-              <span className="inline-flex h-8 min-w-11 items-center justify-center rounded-lg border border-[var(--kb-border-strong)] bg-[var(--kb-surface-elevated)] px-2 text-xs font-extrabold tracking-wide text-[var(--kb-text-secondary)]">
-                {awayCode}
-              </span>
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-2">
-              <p
-                key={`${totalRuns}-${wickets}`}
-                className="kb-num kb-animate-score text-5xl leading-none font-extrabold tracking-tight text-[var(--kb-text)] sm:text-6xl"
-              >
-                {totalRuns}/{wickets}
-              </p>
-
-              <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-                <div>
-                  <span className="block text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                    Overs
-                  </span>
-                  <span className="kb-num text-lg font-bold text-[var(--kb-text)] sm:text-xl">
-                    {overs}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                    CRR
-                  </span>
-                  <span className="kb-num text-lg font-bold text-[var(--kb-text)] sm:text-xl">
-                    {runRate.toFixed(2)}
-                  </span>
-                </div>
-                {typeof snapshot.requiredRunRate === 'number' &&
-                  snapshot.requiredRunRate > 0 &&
-                  !snapshot.result && (
-                    <div>
-                      <span className="block text-[10px] font-bold tracking-wider text-[var(--kb-four)] uppercase">
-                        RRR
-                      </span>
-                      <span className="kb-num text-lg font-bold text-[var(--kb-four)] sm:text-xl">
-                        {snapshot.requiredRunRate.toFixed(2)}
-                      </span>
-                    </div>
-                  )}
-                {typeof snapshot.remainingLegalBalls === 'number' && (
-                  <div>
-                    <span className="block text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                      Balls left
-                    </span>
-                    <span className="kb-num text-lg font-bold text-[var(--kb-text)] sm:text-xl">
-                      {snapshot.remainingLegalBalls}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Chase Target Progress Bar (shown only when real target exists) */}
-            {snapshot.targetRuns && !snapshot.result && chaseProgress !== null && (
-              <div className="mt-4 max-w-md">
-                <div className="mb-1 flex items-center justify-between text-[11px] font-medium">
-                  <span className="text-[var(--kb-text-secondary)]">
-                    Target{' '}
-                    <strong className="kb-num text-[var(--kb-text)]">{snapshot.targetRuns}</strong>
-                    {runsNeeded !== null && (
-                      <>
-                        {' '}
-                        · Need{' '}
-                        <strong className="kb-num text-[var(--kb-four)]">{runsNeeded}</strong> runs
-                      </>
-                    )}
-                  </span>
-                  <span className="kb-num text-[var(--kb-text-muted)]">{chaseProgress}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--kb-surface-elevated)]">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[var(--kb-accent)] to-[var(--kb-four)] transition-all duration-500 ease-out"
-                    style={{ width: `${chaseProgress}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {snapshot.result && (
-              <p className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[var(--kb-six)]/40 bg-[var(--kb-six-soft)] px-3 py-1 text-xs font-bold text-[var(--kb-six)]">
-                {snapshot.result.summary}
-              </p>
-            )}
-          </div>
-
-          {/* Right Side: Live Match Context (Active Batters / Bowler / Partnership) */}
-          <div className="flex flex-col gap-2.5 lg:col-span-5">
-            {(currentBatters.length > 0 || currentBowler) && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
-                {currentBatters.length > 0 && (
-                  <div className="rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/70 px-3.5 py-2.5">
-                    <p className="mb-1.5 text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                      At the crease
-                    </p>
-                    <div className="flex flex-col gap-1">
-                      {currentBatters.map((bat, idx) => (
-                        <div
-                          key={bat.playerId}
-                          className="flex items-center justify-between text-xs"
-                        >
-                          <span className="truncate font-semibold text-[var(--kb-text)]">
-                            {bat.name}
-                            {idx === 0 && (
-                              <span className="ml-1 text-[var(--kb-accent)]" aria-label="striker">
-                                *
-                              </span>
-                            )}
-                          </span>
-                          <span className="kb-num font-mono font-bold text-[var(--kb-text)]">
-                            {bat.runs}
-                            <span className="ml-0.5 font-normal text-[var(--kb-text-muted)]">
-                              ({bat.ballsFaced})
-                            </span>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {currentBowler && (
-                  <div className="flex items-center justify-between rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/70 px-3.5 py-2.5 text-xs">
-                    <div>
-                      <p className="text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                        Bowler
-                      </p>
-                      <p className="mt-0.5 font-semibold text-[var(--kb-text)]">
-                        {currentBowler.name}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p className="kb-num font-mono font-bold text-[var(--kb-text)]">
-                        {currentBowler.wickets}-{currentBowler.runsConceded}
-                      </p>
-                      <p className="kb-num font-mono text-[10px] text-[var(--kb-text-muted)]">
-                        {currentBowler.overs} ov · Econ {currentBowler.economy.toFixed(1)}
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {currentPartnership && (
-              <div className="flex items-center justify-between rounded-lg border border-[var(--kb-border)]/70 bg-[var(--kb-surface-muted)] px-3 py-1.5 text-[11px]">
-                <span className="text-[var(--kb-text-muted)]">
-                  Partnership:{' '}
-                  <span className="font-semibold text-[var(--kb-text-secondary)]">
-                    {currentPartnership.batter1Name} &amp; {currentPartnership.batter2Name}
-                  </span>
-                </span>
-                <span className="kb-num font-mono font-bold text-[var(--kb-accent)]">
-                  {currentPartnership.runs} ({currentPartnership.balls})
-                </span>
-              </div>
-            )}
-
-            {stream.latestBall?.freeHitDelivery && (
-              <div className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[var(--kb-freehit)]/45 bg-[var(--kb-freehit-soft)] px-2.5 py-1 text-[10px] font-extrabold tracking-wider text-[var(--kb-freehit)] uppercase">
-                <Radio className="h-3 w-3" aria-hidden="true" />
-                Free Hit Delivery Active
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Inline Broadcast Event Ribbon (FOUR / SIX / WICKET / FREE HIT) */}
-        {activeEvent && <CricketEventRibbon event={activeEvent} />}
-
-        {/* Recent Deliveries Strip */}
-        <div className="mt-5 flex flex-col gap-2 border-t border-[var(--kb-border)]/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="shrink-0 text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-            Recent Deliveries
-          </p>
-          <div
-            className="flex flex-wrap items-center gap-1.5 sm:gap-2"
-            aria-label="Recent deliveries"
-          >
-            {recent.length === 0 ? (
-              <span className="text-xs text-[var(--kb-text-muted)]">
-                Waiting for next delivery…
-              </span>
-            ) : (
-              recent.map((b, idx) => {
-                const chip = getDeliveryChipMeta(b);
-                return (
-                  <span
-                    key={b.seq}
-                    title={`Delivery #${b.seq}: ${chip.label}`}
-                    aria-label={chip.label}
-                    className={`kb-num inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs sm:h-9 sm:min-w-9 ${chip.className} ${
-                      idx === 0 && !prefs.lowDataMode
-                        ? 'kb-animate-chip ring-2 ring-[var(--kb-accent-ring)]'
-                        : ''
-                    }`}
-                  >
-                    {chip.text}
-                  </span>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </section>
+      {/* Hero Scoreboard — visible on all >=768px screens, and on Mobile Live tab */}
+      <div className={mobileTab === 'live' ? 'block' : 'hidden md:block'}>
+        <MatchHeroScoreboard
+          scoreboardRef={scoreboardRef}
+          cleanTitle={cleanTitle}
+          homeCode={homeCode}
+          awayCode={awayCode}
+          inningsNumber={inningsNumber}
+          totalRuns={totalRuns}
+          wickets={wickets}
+          overs={overs}
+          runRate={runRate}
+          requiredRunRate={snapshot.requiredRunRate}
+          remainingLegalBalls={snapshot.remainingLegalBalls}
+          targetRuns={snapshot.targetRuns}
+          runsNeeded={runsNeeded}
+          chaseProgress={chaseProgress}
+          result={snapshot.result}
+          currentBatters={currentBatters}
+          currentBowler={currentBowler}
+          currentPartnership={currentPartnership}
+          recentBalls={recent}
+          isFreeHit={Boolean(stream.latestBall?.freeHitDelivery)}
+          status={stream.status}
+          badge={badge}
+          activeEvent={activeEvent}
+          shareState={shareState}
+          onShare={() => void handleShare()}
+          prefs={prefs}
+          onToggleCelebrations={toggleCelebrations}
+          onToggleLowData={toggleLowDataMode}
+          onToggleMotion={toggleMotionReduced}
+          onToggleFocus={toggleFocusMode}
+        />
+      </div>
 
       {/* Focus Mode: Distraction-free Scoreboard + Live Commentary */}
       {prefs.focusMode ? (
@@ -772,20 +639,32 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
             matchId={matchId}
             reconnectCount={stream.reconnectCount}
             lastCommentaryReady={stream.lastCommentaryReady}
+            latestSeq={currentSeq}
+            currentCycleId={currentCycleId}
           />
         </div>
       ) : (
-        <>
-          {/* Row 1: Balanced Two-Column Broadcast Hub (Predictions + Leaderboard + Commentary) */}
-          <div
-            id="section-predict"
-            className="grid scroll-mt-24 grid-cols-1 gap-5 lg:grid-cols-12 lg:gap-6"
-          >
-            <div className="flex flex-col gap-5 lg:col-span-7 lg:gap-6">
+        /* Main Responsive Match Workspace
+           Desktop (>=1024px): 8/12 Main Column + 4/12 Sticky Right Rail
+           Tablet (768–1023px): Single column with Predict + Leaderboard side-by-side
+           Mobile (<768px): All panels stay mounted; toggled cleanly by bottom 5-tab bar */
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12 lg:gap-6">
+          {/* MAIN COLUMN (Desktop 8/12) */}
+          <div className="flex flex-col gap-5 lg:col-span-8 lg:gap-6">
+            {/* Commentary & Grounded Highlights (Mobile: Live tab) */}
+            <div
+              className={
+                mobileTab === 'live'
+                  ? 'flex flex-col gap-5 lg:gap-6'
+                  : 'hidden md:flex md:flex-col md:gap-5 lg:gap-6'
+              }
+            >
               <AiCommentaryFeed
                 matchId={matchId}
                 reconnectCount={stream.reconnectCount}
                 lastCommentaryReady={stream.lastCommentaryReady}
+                latestSeq={currentSeq}
+                currentCycleId={currentCycleId}
               />
               <InningsSummaryCard
                 matchId={matchId}
@@ -794,86 +673,162 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
               />
             </div>
 
-            <div className="flex flex-col gap-5 lg:col-span-5 lg:gap-6">
-              <PredictionPanel
-                matchId={matchId}
-                reconnectCount={stream.reconnectCount}
-                lastPredictionLocked={stream.lastPredictionLocked}
-                lastOverSettled={stream.lastOverSettled}
+            {/* Scorecard (Mobile: Scorecard tab) */}
+            <div className={mobileTab === 'scorecard' ? 'block' : 'hidden md:block'}>
+              <ScorecardPanel
+                innings={snapshot.innings ?? []}
+                homeTeam={snapshot.homeTeam}
+                awayTeam={snapshot.awayTeam}
+                targetRuns={snapshot.targetRuns}
+                requiredRunRate={snapshot.requiredRunRate}
+                result={snapshot.result}
+                currentInningsNumber={inningsNumber}
               />
+            </div>
+
+            {/* Analytics (Mobile: Stats tab) */}
+            <div className={mobileTab === 'stats' ? 'block' : 'hidden md:block'}>
+              <MatchAnalyticsPanel
+                innings={snapshot.innings ?? []}
+                currentInningsNumber={inningsNumber}
+              />
+            </div>
+          </div>
+
+          {/* RIGHT RAIL (Desktop 4/12, Sticky & Internally Scrollable) */}
+          <aside
+            aria-label="Predictions, leaderboard, chat and AI Q&A"
+            className={`kb-scroll flex flex-col gap-5 lg:sticky lg:col-span-4 lg:overflow-y-auto lg:pr-1 ${
+              showCompactTicker
+                ? 'lg:top-[7.25rem] lg:max-h-[calc(100vh-8rem)]'
+                : 'lg:top-20 lg:max-h-[calc(100vh-6rem)]'
+            }`}
+          >
+            {/* Predictions + Leaderboard (Tablet: side by side; Mobile: Predict tab) */}
+            <div
+              className={
+                mobileTab === 'predict'
+                  ? 'grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-1'
+                  : 'hidden gap-5 md:grid md:grid-cols-2 lg:grid-cols-1'
+              }
+            >
+              <div id="section-predict" className="scroll-mt-24">
+                <PredictionPanel
+                  matchId={matchId}
+                  reconnectCount={stream.reconnectCount}
+                  lastPredictionLocked={stream.lastPredictionLocked}
+                  lastOverSettled={stream.lastOverSettled}
+                />
+              </div>
               <LeaderboardCard
                 matchId={matchId}
                 reconnectCount={stream.reconnectCount}
                 lastLeaderboardUpdate={stream.lastLeaderboardUpdate}
               />
             </div>
-          </div>
 
-          {/* Row 2: Full-width Broadcast Scorecard */}
-          <ScorecardPanel
-            innings={snapshot.innings ?? []}
-            homeTeam={snapshot.homeTeam}
-            awayTeam={snapshot.awayTeam}
-            targetRuns={snapshot.targetRuns}
-            requiredRunRate={snapshot.requiredRunRate}
-            result={snapshot.result}
-            currentInningsNumber={inningsNumber}
-          />
-
-          {/* Row 3: Full-width Match Analytics & Replay Scrubber */}
-          <MatchAnalyticsPanel
-            innings={snapshot.innings ?? []}
-            currentInningsNumber={inningsNumber}
-          />
-
-          {/* Row 4: AI Intelligence & Live Discussion */}
-          <div
-            id="section-ask"
-            className="grid scroll-mt-24 grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-6"
-          >
-            <AskTheMatchPanel matchId={matchId} />
-            <div id="section-chat" className="scroll-mt-24">
-              <FanChatPanel
-                matchId={matchId}
-                connectionStatus={stream.status}
-                reconnectCount={stream.reconnectCount}
-                lastChatMessage={stream.lastChatMessage}
-                latestBall={stream.latestBall}
-              />
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* Mobile-only Fixed 5-Tab Bottom Navigation Bar with Safe Area */}
-      <nav
-        aria-label="Match centre sections"
-        className="fixed right-0 bottom-0 left-0 z-30 grid grid-cols-5 border-t border-[var(--kb-border)] bg-[var(--kb-surface)]/96 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md sm:hidden"
-      >
-        {MOBILE_TABS.map(({ id, label, Icon }) => {
-          const isActive = activeNavId === id;
-          return (
-            <a
-              key={id}
-              href={`#${id}`}
-              onClick={() => setActiveNavId(id)}
-              aria-current={isActive ? 'true' : undefined}
-              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
-                isActive ? 'text-[var(--kb-accent)]' : 'text-[var(--kb-text-muted)]'
+            {/* Unified Tabbed Panel: Chat | Ask AI (Mobile: Chat tab) */}
+            <div
+              id="section-chat"
+              className={`scroll-mt-24 flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] shadow-[var(--kb-shadow-sm)] ${
+                mobileTab === 'chat' ? 'flex' : 'hidden md:flex'
               }`}
             >
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0 h-0.5 w-8 rounded-full bg-[var(--kb-accent)]"
+              <div
+                role="tablist"
+                aria-label="Discussion and AI Q&A"
+                className="grid grid-cols-2 gap-1 border-b border-[var(--kb-border)] p-1.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={railTab === 'chat'}
+                  onClick={() => setRailTab('chat')}
+                  className={`kb-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl text-xs font-bold transition-colors sm:text-sm ${
+                    railTab === 'chat'
+                      ? 'bg-[var(--kb-accent)] text-[#080D16]'
+                      : 'text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface-elevated)] hover:text-[var(--kb-text)]'
+                  }`}
+                >
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                  Chat
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={railTab === 'ask'}
+                  onClick={() => setRailTab('ask')}
+                  className={`kb-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl text-xs font-bold transition-colors sm:text-sm ${
+                    railTab === 'ask'
+                      ? 'bg-[var(--kb-blue)] text-white'
+                      : 'text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface-elevated)] hover:text-[var(--kb-text)]'
+                  }`}
+                >
+                  <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                  Ask AI
+                </button>
+              </div>
+
+              <div
+                role="tabpanel"
+                aria-label="Fan Chat"
+                className={railTab === 'chat' ? 'kb-animate-tab block' : 'hidden'}
+              >
+                <FanChatPanel
+                  matchId={matchId}
+                  connectionStatus={stream.status}
+                  reconnectCount={stream.reconnectCount}
+                  lastChatMessage={stream.lastChatMessage}
+                  latestBall={stream.latestBall}
+                  embedded
                 />
-              )}
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              {label}
-            </a>
-          );
-        })}
-      </nav>
+              </div>
+
+              <div
+                id="section-ask"
+                role="tabpanel"
+                aria-label="Ask the Match"
+                className={railTab === 'ask' ? 'kb-animate-tab block' : 'hidden'}
+              >
+                <AskTheMatchPanel matchId={matchId} embedded />
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Mobile Bottom 5-Tab Navigation (<768px — matches AppShell desktop nav hidden md:flex) */}
+      {!prefs.focusMode && (
+        <nav
+          aria-label="Match centre sections"
+          className="fixed right-0 bottom-0 left-0 z-30 grid grid-cols-5 border-t border-[var(--kb-border)] bg-[var(--kb-surface)]/96 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md md:hidden"
+        >
+          {MOBILE_TABS.map((tab) => {
+            const { id, label, Icon } = tab;
+            const isActive = mobileTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleMobileTabClick(tab)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
+                  isActive ? 'text-[var(--kb-accent)]' : 'text-[var(--kb-text-muted)]'
+                }`}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 h-0.5 w-10 rounded-full bg-[var(--kb-accent)]"
+                  />
+                )}
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }

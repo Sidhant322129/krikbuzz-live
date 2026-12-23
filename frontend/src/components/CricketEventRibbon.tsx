@@ -120,9 +120,6 @@ export function CricketEventRibbon({ event }: CricketEventRibbonProps) {
           <span className="text-xs font-medium opacity-90">{event.subline}</span>
         </div>
       </div>
-      <span className="relative hidden font-mono text-[10px] font-semibold opacity-75 sm:inline">
-        #{event.seq}
-      </span>
     </div>
   );
 }

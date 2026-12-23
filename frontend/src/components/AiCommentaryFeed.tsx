@@ -10,7 +10,11 @@ interface AiCommentaryFeedProps {
   matchId: string;
   reconnectCount: number;
   lastCommentaryReady: CommentaryReadyWsMessage | null;
+  latestSeq?: number;
+  currentCycleId?: string | null;
 }
+
+const LIVE_REFETCH_THROTTLE_MS = 1000;
 
 function getOutcomeBadge(item: CommentaryItem): { text: string; className: string } {
   if (item.isWicket) {
@@ -49,74 +53,231 @@ export function AiCommentaryFeed({
   matchId,
   reconnectCount,
   lastCommentaryReady,
+  latestSeq,
+  currentCycleId,
 }: AiCommentaryFeedProps) {
   const [items, setItems] = useState<CommentaryItem[]>([]);
-  const [cycleId, setCycleId] = useState<string | null>(null);
   const [nextBeforeSeq, setNextBeforeSeq] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [animatedKeys, setAnimatedKeys] = useState<Set<string>>(() => new Set());
 
-  const reqIdRef = useRef(0);
+  const cycleIdRef = useRef<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+  const seenKeysRef = useRef<Set<string>>(new Set());
+  const inFlightRef = useRef(false);
+  const lastFetchAtRef = useRef(0);
+  const pendingRefetchRef = useRef(false);
+  const throttleTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+  const highestSeqRef = useRef(0);
 
-  const loadLatest = useCallback(
-    async (signal?: AbortSignal) => {
-      const myReqId = ++reqIdRef.current;
-      try {
-        const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/commentary?limit=12`, {
-          headers: { Accept: 'application/json' },
-          cache: 'no-store',
-          signal,
-        });
-        if (!res.ok) throw new Error(`Commentary unavailable (HTTP ${res.status})`);
-        const data = (await res.json()) as CommentaryListResponse;
-        if (signal?.aborted || reqIdRef.current !== myReqId) return;
-
-        setCycleId((prevCycle) => {
-          if (prevCycle && data.cycleId && prevCycle !== data.cycleId) {
-            setItems(data.items);
-            setNextBeforeSeq(data.nextBeforeSeq);
-            return data.cycleId;
-          }
-          setItems((prev) => {
-            const byKey = new Map<string, CommentaryItem>();
-            for (const item of prev) byKey.set(`${item.cycleId}:${item.seq}`, item);
-            for (const item of data.items) byKey.set(`${item.cycleId}:${item.seq}`, item);
-            return [...byKey.values()].sort((a, b) => b.seq - a.seq);
-          });
-          setNextBeforeSeq((prevBefore) =>
-            prevBefore !== null && data.nextBeforeSeq !== null
-              ? Math.min(prevBefore, data.nextBeforeSeq)
-              : (prevBefore ?? data.nextBeforeSeq),
-          );
-          return data.cycleId;
-        });
-        setError(null);
-      } catch (err) {
-        if (signal?.aborted || reqIdRef.current !== myReqId) return;
-        setError(err instanceof Error ? err.message : 'Unable to load commentary.');
-      } finally {
-        if (!signal?.aborted && reqIdRef.current === myReqId) setLoading(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (throttleTimerRef.current !== null) {
+        window.clearTimeout(throttleTimerRef.current);
+        throttleTimerRef.current = null;
       }
-    },
-    [matchId],
-  );
+      abortRef.current?.abort();
+    };
+  }, [matchId]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadLatest(controller.signal);
-    return () => controller.abort();
-  }, [loadLatest, reconnectCount]);
+  const applyResponse = useCallback((data: CommentaryListResponse, mode: 'latest' | 'more') => {
+    const cycleChanged =
+      cycleIdRef.current !== null && data.cycleId !== null && cycleIdRef.current !== data.cycleId;
 
-  useEffect(() => {
-    if (!lastCommentaryReady || lastCommentaryReady.matchId !== matchId) return;
-    if (cycleId && lastCommentaryReady.cycleId !== cycleId) return;
+    if (cycleChanged) {
+      seenKeysRef.current = new Set();
+      highestSeqRef.current = 0;
+      setAnimatedKeys(new Set());
+    }
+
+    if (data.cycleId !== null) {
+      cycleIdRef.current = data.cycleId;
+    }
+
+    const newlyArrived = new Set<string>();
+    const isLiveUpdate = hasLoadedOnceRef.current && !cycleChanged && mode === 'latest';
+
+    for (const item of data.items) {
+      const key = `${item.cycleId}:${item.seq}`;
+      if (!seenKeysRef.current.has(key)) {
+        seenKeysRef.current.add(key);
+        if (isLiveUpdate) {
+          newlyArrived.add(key);
+        }
+      }
+      if (item.seq > highestSeqRef.current) {
+        highestSeqRef.current = item.seq;
+      }
+    }
+
+    hasLoadedOnceRef.current = true;
+
+    if (newlyArrived.size > 0) {
+      setAnimatedKeys((prev) => {
+        const next = new Set(prev);
+        for (const k of newlyArrived) next.add(k);
+        // Keep bounded memory.
+        if (next.size > 60) {
+          const arr = [...next];
+          return new Set(arr.slice(arr.length - 60));
+        }
+        return next;
+      });
+    }
+
+    if (cycleChanged) {
+      const sorted = [...data.items].sort((a, b) => b.seq - a.seq);
+      setItems(sorted);
+      setNextBeforeSeq(data.nextBeforeSeq);
+      return;
+    }
 
     setItems((prev) => {
-      const idx = prev.findIndex(
-        (i) => i.cycleId === lastCommentaryReady.cycleId && i.seq === lastCommentaryReady.seq,
+      const byKey = new Map<string, CommentaryItem>();
+      for (const item of prev) {
+        if (!data.cycleId || item.cycleId === data.cycleId) {
+          byKey.set(`${item.cycleId}:${item.seq}`, item);
+        }
+      }
+      for (const item of data.items) {
+        const key = `${item.cycleId}:${item.seq}`;
+        const existing = byKey.get(key);
+        if (existing && existing.source === 'ai' && item.source === 'fallback') {
+          continue;
+        }
+        byKey.set(key, item);
+      }
+      return [...byKey.values()].sort((a, b) => b.seq - a.seq);
+    });
+
+    if (mode === 'more') {
+      setNextBeforeSeq(data.nextBeforeSeq);
+    } else {
+      setNextBeforeSeq((prevBefore) =>
+        prevBefore !== null && data.nextBeforeSeq !== null
+          ? Math.min(prevBefore, data.nextBeforeSeq)
+          : (prevBefore ?? data.nextBeforeSeq),
       );
+    }
+  }, []);
+
+  const loadLatest = useCallback(async () => {
+    if (inFlightRef.current) {
+      pendingRefetchRef.current = true;
+      return;
+    }
+
+    inFlightRef.current = true;
+    lastFetchAtRef.current = Date.now();
+    pendingRefetchRef.current = false;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/commentary?limit=12`, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`Commentary unavailable (HTTP ${res.status})`);
+      const data = (await res.json()) as CommentaryListResponse;
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      applyResponse(data, 'latest');
+      setError(null);
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setError(err instanceof Error ? err.message : 'Unable to load commentary.');
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) {
+        setLoading(false);
+        if (pendingRefetchRef.current) {
+          pendingRefetchRef.current = false;
+          const elapsed = Date.now() - lastFetchAtRef.current;
+          const delay = Math.max(0, LIVE_REFETCH_THROTTLE_MS - elapsed);
+          if (throttleTimerRef.current !== null) {
+            window.clearTimeout(throttleTimerRef.current);
+          }
+          throttleTimerRef.current = window.setTimeout(() => {
+            throttleTimerRef.current = null;
+            if (mountedRef.current) void loadLatest();
+          }, delay);
+        }
+      }
+    }
+  }, [matchId, applyResponse]);
+
+  const scheduleThrottledRefetch = useCallback(() => {
+    if (inFlightRef.current) {
+      pendingRefetchRef.current = true;
+      return;
+    }
+    const elapsed = Date.now() - lastFetchAtRef.current;
+    if (elapsed >= LIVE_REFETCH_THROTTLE_MS) {
+      void loadLatest();
+      return;
+    }
+    if (throttleTimerRef.current !== null) return;
+    throttleTimerRef.current = window.setTimeout(() => {
+      throttleTimerRef.current = null;
+      if (mountedRef.current) void loadLatest();
+    }, LIVE_REFETCH_THROTTLE_MS - elapsed);
+  }, [loadLatest]);
+
+  // Initial load and reconnect refresh.
+  useEffect(() => {
+    void loadLatest();
+  }, [loadLatest, reconnectCount]);
+
+  // Reset & reload when the match cycle changes.
+  useEffect(() => {
+    if (!currentCycleId) return;
+    if (cycleIdRef.current && cycleIdRef.current !== currentCycleId) {
+      cycleIdRef.current = currentCycleId;
+      seenKeysRef.current = new Set();
+      highestSeqRef.current = 0;
+      setAnimatedKeys(new Set());
+      setItems([]);
+      setNextBeforeSeq(null);
+      setLoading(true);
+      scheduleThrottledRefetch();
+    }
+  }, [currentCycleId, scheduleThrottledRefetch]);
+
+  // Refetch live when new deliveries arrive past the highest commentary seq we have.
+  useEffect(() => {
+    if (!latestSeq || latestSeq <= 0) return;
+    if (!hasLoadedOnceRef.current) return;
+    if (latestSeq > highestSeqRef.current) {
+      scheduleThrottledRefetch();
+    }
+  }, [latestSeq, scheduleThrottledRefetch]);
+
+  // Handle commentary_ready events: update existing entry in-place, OR trigger a throttled
+  // refetch when the seq is unseen or belongs to a new cycle.
+  useEffect(() => {
+    if (!lastCommentaryReady || lastCommentaryReady.matchId !== matchId) return;
+
+    if (cycleIdRef.current && lastCommentaryReady.cycleId !== cycleIdRef.current) {
+      scheduleThrottledRefetch();
+      return;
+    }
+
+    const key = `${lastCommentaryReady.cycleId}:${lastCommentaryReady.seq}`;
+    let found = false;
+
+    setItems((prev) => {
+      const idx = prev.findIndex((i) => `${i.cycleId}:${i.seq}` === key);
       if (idx >= 0) {
+        found = true;
         const existing = prev[idx]!;
         if (existing.source === 'ai' && lastCommentaryReady.source === 'fallback') {
           return prev;
@@ -132,7 +293,11 @@ export function AiCommentaryFeed({
       }
       return prev;
     });
-  }, [lastCommentaryReady, matchId, cycleId]);
+
+    if (!found) {
+      scheduleThrottledRefetch();
+    }
+  }, [lastCommentaryReady, matchId, scheduleThrottledRefetch]);
 
   const handleLoadMore = async () => {
     if (!nextBeforeSeq || loadingMore) return;
@@ -144,25 +309,21 @@ export function AiCommentaryFeed({
       );
       if (!res.ok) throw new Error(`Unable to load earlier commentary (HTTP ${res.status})`);
       const data = (await res.json()) as CommentaryListResponse;
-      setItems((prev) => {
-        const byKey = new Map<string, CommentaryItem>();
-        for (const item of prev) byKey.set(`${item.cycleId}:${item.seq}`, item);
-        for (const item of data.items) byKey.set(`${item.cycleId}:${item.seq}`, item);
-        return [...byKey.values()].sort((a, b) => b.seq - a.seq);
-      });
-      setNextBeforeSeq(data.nextBeforeSeq);
+      if (!mountedRef.current) return;
+      applyResponse(data, 'more');
       setError(null);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load earlier commentary.');
     } finally {
-      setLoadingMore(false);
+      if (mountedRef.current) setLoadingMore(false);
     }
   };
 
   return (
     <section
       aria-labelledby="commentary-heading"
-      className="flex flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
+      className="flex flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-4 shadow-[var(--kb-shadow-sm)] sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3.5">
         <div className="flex items-center gap-2.5">
@@ -173,9 +334,7 @@ export function AiCommentaryFeed({
             <h2 id="commentary-heading" className="text-base font-bold text-[var(--kb-text)]">
               Live Match Feed
             </h2>
-            <p className="text-[11px] text-[var(--kb-text-muted)]">
-              Ball-by-ball commentary · AI &amp; fallback honestly labeled
-            </p>
+            <p className="text-xs text-[var(--kb-text-muted)]">Ball-by-ball commentary</p>
           </div>
         </div>
         <button
@@ -183,9 +342,9 @@ export function AiCommentaryFeed({
           onClick={() => void loadLatest()}
           aria-label="Refresh commentary"
           title="Refresh commentary"
-          className="kb-press inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
+          className="kb-press inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] text-[var(--kb-text-muted)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
         >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -196,31 +355,33 @@ export function AiCommentaryFeed({
       )}
 
       <div
-        className="kb-scroll mt-3.5 flex max-h-[460px] flex-col gap-2 overflow-y-auto pr-1"
+        className="kb-scroll mt-2 flex max-h-[520px] flex-col divide-y divide-[var(--kb-border)]/60 overflow-y-auto pr-1"
         aria-live="polite"
       >
         {loading && items.length === 0 ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 py-2">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="kb-skeleton h-16 rounded-xl" />
             ))}
           </div>
         ) : items.length === 0 ? (
           <p className="py-10 text-center text-sm text-[var(--kb-text-muted)]">
-            No deliveries recorded yet in this cycle.
+            No deliveries recorded yet in this innings.
           </p>
         ) : (
           items.map((item, idx) => {
+            const key = `${item.cycleId}:${item.seq}`;
             const prevItem = items[idx - 1];
             const showOverHeader =
               prevItem &&
               (prevItem.overNumber !== item.overNumber ||
                 prevItem.inningsNumber !== item.inningsNumber);
             const outcome = getOutcomeBadge(item);
+            const shouldAnimate = animatedKeys.has(key);
             return (
-              <Fragment key={`${item.cycleId}:${item.seq}`}>
+              <Fragment key={key}>
                 {showOverHeader && (
-                  <div className="my-1 flex items-center gap-2 text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
+                  <div className="flex items-center gap-3 py-2 text-xs font-semibold text-[var(--kb-text-muted)]">
                     <span className="h-px flex-1 bg-[var(--kb-border)]" aria-hidden="true" />
                     <span>
                       Innings {item.inningsNumber} · Over {item.overNumber + 1}
@@ -229,14 +390,16 @@ export function AiCommentaryFeed({
                   </div>
                 )}
                 <div
-                  className={`kb-animate-enter flex items-start gap-3 rounded-xl border px-3 py-2.5 text-xs transition-colors sm:text-sm ${
+                  className={`flex items-start gap-3 px-2 py-3 text-sm transition-colors ${
+                    shouldAnimate ? 'kb-animate-enter' : ''
+                  } ${
                     item.isWicket
-                      ? 'border-[var(--kb-wicket)]/35 bg-[var(--kb-wicket-soft)]'
+                      ? 'bg-[var(--kb-wicket-soft)]/70'
                       : item.boundaryType === 'six'
-                        ? 'border-[var(--kb-six)]/35 bg-[var(--kb-six-soft)]'
+                        ? 'bg-[var(--kb-six-soft)]/70'
                         : item.boundaryType === 'four'
-                          ? 'border-[var(--kb-four)]/35 bg-[var(--kb-four-soft)]'
-                          : 'border-[var(--kb-border)]/70 bg-[var(--kb-surface-elevated)]/60'
+                          ? 'bg-[var(--kb-four-soft)]/70'
+                          : ''
                   }`}
                 >
                   <span
@@ -246,20 +409,17 @@ export function AiCommentaryFeed({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="kb-num font-mono text-[11px] font-bold text-[var(--kb-text-secondary)]">
-                        I{item.inningsNumber} · {item.overNumber}.{item.legalBallCount}{' '}
-                        <span className="font-normal text-[var(--kb-text-muted)]">
-                          (seq #{item.seq})
-                        </span>
+                      <span className="kb-num font-mono text-xs font-bold text-[var(--kb-text-secondary)]">
+                        I{item.inningsNumber} · {item.overNumber}.{item.legalBallCount}
                       </span>
                       <span
-                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-bold tracking-wide uppercase ${
+                        className={`inline-flex items-center gap-1 text-xs font-medium ${
                           item.source === 'ai'
-                            ? 'bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]'
-                            : 'bg-[var(--kb-surface)] text-[var(--kb-text-muted)]'
+                            ? 'text-[var(--kb-blue)]'
+                            : 'text-[var(--kb-text-muted)]'
                         }`}
                       >
-                        <Bot className="h-2.5 w-2.5" aria-hidden="true" />
+                        <Bot className="h-3 w-3" aria-hidden="true" />
                         {item.source === 'ai' ? 'AI' : 'Fallback'}
                       </span>
                     </div>
@@ -272,14 +432,16 @@ export function AiCommentaryFeed({
         )}
 
         {nextBeforeSeq && (
-          <button
-            type="button"
-            disabled={loadingMore}
-            onClick={() => void handleLoadMore()}
-            className="kb-press mx-auto mt-1.5 rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3.5 py-1.5 text-[11px] font-bold text-[var(--kb-text-secondary)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
-          >
-            {loadingMore ? 'Loading…' : 'Load earlier commentary'}
-          </button>
+          <div className="pt-3 text-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void handleLoadMore()}
+              className="kb-press min-h-[40px] rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-4 py-2 text-xs font-semibold text-[var(--kb-text-secondary)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
+            >
+              {loadingMore ? 'Loading…' : 'Load earlier commentary'}
+            </button>
+          </div>
         )}
       </div>
     </section>

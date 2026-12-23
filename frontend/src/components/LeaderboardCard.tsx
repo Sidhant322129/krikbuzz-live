@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Trophy } from 'lucide-react';
 import type { LeaderboardEntry, LeaderboardUpdatedWsMessage } from '@krikbuzz/shared';
 import { useAuth } from '../context/AuthContext';
@@ -28,7 +28,36 @@ export function LeaderboardCard({
   const [error, setError] = useState<string | null>(null);
   const prevCycleRef = useRef<number>(1);
   const prevRanksRef = useRef<Map<string, number>>(new Map());
+  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const prevTopsRef = useRef<Map<string, number>>(new Map());
   const [rankDelta, setRankDelta] = useState<Map<string, number>>(new Map());
+
+  // FLIP animation when leaderboard rows reorder
+  useLayoutEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      (document.documentElement.dataset.motion === 'off' ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+    const nextTops = new Map<string, number>();
+    for (const [id, el] of rowRefs.current.entries()) {
+      const rect = el.getBoundingClientRect();
+      nextTops.set(id, rect.top);
+      const prevTop = prevTopsRef.current.get(id);
+      if (!prefersReduced && prevTop !== undefined) {
+        const deltaY = prevTop - rect.top;
+        if (Math.abs(deltaY) > 1) {
+          el.style.transition = 'none';
+          el.style.transform = `translateY(${deltaY}px)`;
+          // Force reflow so browser registers the inverted start position.
+          void el.getBoundingClientRect();
+          el.style.transition = 'transform var(--kb-dur-move) var(--kb-ease-out)';
+          el.style.transform = 'translateY(0)';
+        }
+      }
+    }
+    prevTopsRef.current = nextTops;
+  }, [entries]);
 
   const applyEntries = (next: LeaderboardEntry[], nextCycle: number) => {
     if (prevCycleRef.current !== nextCycle) {
@@ -88,10 +117,10 @@ export function LeaderboardCard({
             <h2 id="leaderboard-heading" className="text-base font-bold text-[var(--kb-text)]">
               Match Leaderboard
             </h2>
-            <p className="text-[11px] text-[var(--kb-text-muted)]">Live fan prediction standings</p>
+            <p className="text-xs text-[var(--kb-text-muted)]">Live fan prediction standings</p>
           </div>
         </div>
-        <span className="kb-num rounded-md border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">
+        <span className="kb-num rounded-md bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-xs font-semibold text-[var(--kb-text-muted)]">
           Cycle #{cycleNumber}
         </span>
       </div>
@@ -115,7 +144,7 @@ export function LeaderboardCard({
         <div className="mt-4 overflow-x-auto">
           {entries.length >= 3 && (
             <div
-              className="mb-3.5 grid grid-cols-3 gap-2 text-center text-[11px]"
+              className="mb-3.5 grid grid-cols-3 gap-2 text-center text-xs"
               aria-label="Top three predictors"
             >
               {entries.slice(0, 3).map((top, idx) => (
@@ -123,13 +152,13 @@ export function LeaderboardCard({
                   key={`top-${top.userId}`}
                   className={`rounded-xl border px-2 py-2.5 ${PODIUM_STYLES[idx] ?? ''}`}
                 >
-                  <p className="kb-num font-mono text-[10px] font-extrabold text-[var(--kb-text)]">
+                  <p className="kb-num font-mono text-xs font-extrabold text-[var(--kb-text)]">
                     #{top.rank}
                   </p>
                   <p className="mt-0.5 truncate font-bold text-[var(--kb-text)]">
                     {top.displayName}
                   </p>
-                  <p className="kb-num font-mono text-[10px] font-semibold text-[var(--kb-text-secondary)]">
+                  <p className="kb-num font-mono text-xs font-semibold text-[var(--kb-text-secondary)]">
                     {top.totalPoints} pts
                   </p>
                 </div>
@@ -138,11 +167,11 @@ export function LeaderboardCard({
           )}
           <table className="w-full min-w-[260px] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-[var(--kb-border)] text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
+              <tr className="border-b border-[var(--kb-border)] text-xs font-semibold text-[var(--kb-text-muted)]">
                 <th className="py-2 pr-2">#</th>
                 <th className="py-2 pr-2">Fan</th>
-                <th className="py-2 px-2 text-right">Pts</th>
-                <th className="py-2 px-2 text-right">Exact</th>
+                <th className="px-2 py-2 text-right">Pts</th>
+                <th className="px-2 py-2 text-right">Exact</th>
                 <th className="py-2 pl-2 text-right">Acc</th>
               </tr>
             </thead>
@@ -153,6 +182,10 @@ export function LeaderboardCard({
                 return (
                   <tr
                     key={entry.userId}
+                    ref={(el) => {
+                      if (el) rowRefs.current.set(entry.userId, el);
+                      else rowRefs.current.delete(entry.userId);
+                    }}
                     className={`border-b border-[var(--kb-border)]/60 transition-colors last:border-b-0 ${
                       isMe ? 'bg-[var(--kb-accent-soft)] font-semibold' : ''
                     }`}

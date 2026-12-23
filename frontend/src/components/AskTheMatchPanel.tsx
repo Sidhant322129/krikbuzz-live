@@ -8,7 +8,6 @@ import {
   Mic,
   MicOff,
   Send,
-  ShieldCheck,
   Square,
   Trash2,
   Volume2,
@@ -65,7 +64,13 @@ function isSpeechSynthesisSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
-export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
+export function AskTheMatchPanel({
+  matchId = 'demo',
+  embedded = false,
+}: {
+  matchId?: string;
+  embedded?: boolean;
+}) {
   const { user } = useAuth();
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
@@ -269,9 +274,13 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   return (
     <section
       aria-labelledby="ask-match-heading"
-      className="flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
+      className={
+        embedded
+          ? 'flex flex-col p-4 sm:p-5'
+          : 'flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6'
+      }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
         <div className="flex items-center gap-2.5">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]">
             <HelpCircle className="h-4 w-4" aria-hidden="true" />
@@ -280,34 +289,28 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
             <h2 id="ask-match-heading" className="text-base font-bold text-[var(--kb-text)]">
               Ask the Match
             </h2>
-            <p className="text-[11px] text-[var(--kb-text-muted)]">
+            <p className="text-xs text-[var(--kb-text-muted)]">
               English &amp; Hinglish factual Q&amp;A
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {speechSupported && (
-            <>
-              <label className="sr-only" htmlFor="ask-voice-lang">
-                Voice language
-              </label>
-              <select
-                id="ask-voice-lang"
-                value={voiceLang}
-                disabled={listening}
-                onChange={(e) => setVoiceLang(e.target.value as VoiceLang)}
-                className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2 py-1 text-[10px] font-bold text-[var(--kb-text)]"
-              >
-                <option value="en-IN">EN</option>
-                <option value="hi-IN">HI</option>
-              </select>
-            </>
-          )}
-          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--kb-blue)]/30 bg-[var(--kb-blue-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-blue)] uppercase">
-            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-            Verified DB
-          </span>
-        </div>
+        {speechSupported && (
+          <div className="flex items-center gap-2">
+            <label className="sr-only" htmlFor="ask-voice-lang">
+              Voice language
+            </label>
+            <select
+              id="ask-voice-lang"
+              value={voiceLang}
+              disabled={listening}
+              onChange={(e) => setVoiceLang(e.target.value as VoiceLang)}
+              className="min-h-[36px] rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-xs font-bold text-[var(--kb-text)]"
+            >
+              <option value="en-IN">EN</option>
+              <option value="hi-IN">HI</option>
+            </select>
+          </div>
+        )}
       </div>
 
       <div className="mt-3.5 flex flex-wrap gap-1.5">
@@ -494,10 +497,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           {showEvidence && (
             <div className="mt-2.5 border-t border-[var(--kb-border)] pt-2.5 font-mono text-[11px] text-[var(--kb-text-muted)]">
               <p>Tool: {result.response.evidence.toolName}</p>
-              <p className="kb-num">
-                Innings: {result.response.evidence.inningsNumber} · Verified through seq #
-                {result.response.evidence.verifiedThroughSeq}
-              </p>
+              <p className="kb-num">Innings: {result.response.evidence.inningsNumber}</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {result.response.evidence.refs.map((ref) => (
                   <a

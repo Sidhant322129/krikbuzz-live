@@ -17,6 +17,7 @@ interface FanChatPanelProps {
   reconnectCount: number;
   lastChatMessage: ChatWsMessage | null;
   latestBall?: BallWsMessage | null;
+  embedded?: boolean;
 }
 
 interface ChatEventSeparator {
@@ -52,6 +53,7 @@ export function FanChatPanel({
   reconnectCount,
   lastChatMessage,
   latestBall,
+  embedded = false,
 }: FanChatPanelProps) {
   const { user, token } = useAuth();
   const [messages, setMessages] = useState<PublicChatMessage[]>([]);
@@ -65,6 +67,9 @@ export function FanChatPanel({
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
   const [recentMoment, setRecentMoment] = useState<ChatEventSeparator | null>(null);
+  const [animatedIds, setAnimatedIds] = useState<Set<string>>(() => new Set());
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const loadedOnceRef = useRef(false);
 
   useEffect(() => {
     if (!latestBall || latestBall.matchId !== matchId) return;
@@ -104,6 +109,8 @@ export function FanChatPanel({
       try {
         const res = await fetchChatHistory(matchId, { limit: 30, signal });
         if (signal?.aborted) return;
+        for (const m of res.messages) seenIdsRef.current.add(m.id);
+        loadedOnceRef.current = true;
         setMessages((prev) => mergeDeduplicated(prev, res.messages));
         setNextCursor((prev) => prev ?? res.nextCursor);
         setError(null);
@@ -125,8 +132,18 @@ export function FanChatPanel({
 
   useEffect(() => {
     if (!lastChatMessage || lastChatMessage.matchId !== matchId) return;
+    const msgId = lastChatMessage.message.id;
+    const isNew = loadedOnceRef.current && !seenIdsRef.current.has(msgId);
+    seenIdsRef.current.add(msgId);
+    if (isNew) {
+      setAnimatedIds((prev) => {
+        const next = new Set(prev);
+        next.add(msgId);
+        return next;
+      });
+    }
     setMessages((prev) => {
-      if (prev.some((m) => m.id === lastChatMessage.message.id)) return prev;
+      if (prev.some((m) => m.id === msgId)) return prev;
       return mergeDeduplicated(prev, [lastChatMessage.message]);
     });
     if (isNearBottomRef.current) {
@@ -204,9 +221,13 @@ export function FanChatPanel({
   return (
     <section
       aria-labelledby="fan-chat-heading"
-      className="flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6"
+      className={
+        embedded
+          ? 'flex flex-col p-4 sm:p-5'
+          : 'flex h-full flex-col rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-5 shadow-[var(--kb-shadow-sm)] sm:p-6'
+      }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
         <div className="flex items-center gap-2.5">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]">
             <MessageSquare className="h-4 w-4" aria-hidden="true" />
@@ -215,10 +236,10 @@ export function FanChatPanel({
             <h2 id="fan-chat-heading" className="text-base font-bold text-[var(--kb-text)]">
               Match Discussion
             </h2>
-            <p className="text-[11px] text-[var(--kb-text-muted)]">AI-moderated live fan chat</p>
+            <p className="text-xs text-[var(--kb-text-muted)]">AI-moderated live fan chat</p>
           </div>
         </div>
-        <span className="rounded-md border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
+        <span className="rounded-md bg-[var(--kb-surface-elevated)] px-2 py-0.5 text-xs font-semibold text-[var(--kb-text-muted)] uppercase">
           {connectionStatus}
         </span>
       </div>
@@ -256,18 +277,17 @@ export function FanChatPanel({
         ) : (
           messages.map((msg) => {
             const isOwn = user?.id === msg.userId;
+            const shouldAnimate = animatedIds.has(msg.id);
             return (
               <div
                 key={msg.id}
-                className={`kb-animate-enter flex items-start gap-2.5 rounded-xl border px-3 py-2 text-sm ${
-                  isOwn
-                    ? 'border-[var(--kb-accent)]/35 bg-[var(--kb-accent-soft)]'
-                    : 'border-[var(--kb-border)]/70 bg-[var(--kb-surface-elevated)]/70'
-                }`}
+                className={`flex items-start gap-2.5 rounded-xl px-3 py-2 text-sm ${
+                  shouldAnimate ? 'kb-animate-enter' : ''
+                } ${isOwn ? 'bg-[var(--kb-accent-soft)]' : 'bg-[var(--kb-surface-elevated)]/70'}`}
               >
                 <span
                   aria-hidden="true"
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-extrabold ${
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${
                     isOwn
                       ? 'bg-[var(--kb-accent)] text-[#080D16]'
                       : 'bg-[var(--kb-surface)] text-[var(--kb-text-secondary)]'
@@ -280,12 +300,12 @@ export function FanChatPanel({
                     <span className="truncate text-xs font-bold text-[var(--kb-text)]">
                       {msg.displayName}
                       {isOwn && (
-                        <span className="ml-1.5 rounded bg-[var(--kb-accent)] px-1 py-0.5 text-[9px] font-bold text-[#080D16] uppercase">
+                        <span className="ml-1.5 rounded bg-[var(--kb-accent)] px-1.5 py-0.5 text-xs font-bold text-[#080D16]">
                           You
                         </span>
                       )}
                     </span>
-                    <span className="kb-num font-mono text-[10px] text-[var(--kb-text-muted)]">
+                    <span className="kb-num font-mono text-xs text-[var(--kb-text-muted)]">
                       {new Date(msg.createdAt).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
@@ -306,13 +326,13 @@ export function FanChatPanel({
         <div
           role="separator"
           aria-label={recentMoment.label}
-          className={`kb-num mt-2.5 flex items-center justify-center rounded-lg border px-3 py-1 text-[10px] font-extrabold tracking-wider uppercase ${
+          className={`kb-num mt-2.5 flex items-center justify-center rounded-lg px-3 py-1 text-xs font-bold tracking-wide uppercase ${
             recentMoment.tone === 'wicket'
-              ? 'border-[var(--kb-wicket)]/35 bg-[var(--kb-wicket-soft)] text-[var(--kb-wicket)]'
-              : 'border-[var(--kb-four)]/35 bg-[var(--kb-four-soft)] text-[var(--kb-four)]'
+              ? 'bg-[var(--kb-wicket-soft)] text-[var(--kb-wicket)]'
+              : 'bg-[var(--kb-four-soft)] text-[var(--kb-four)]'
           }`}
         >
-          {recentMoment.label} · seq #{recentMoment.seq}
+          {recentMoment.label}
         </div>
       )}
 

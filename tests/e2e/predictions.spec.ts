@@ -74,8 +74,9 @@ test('guest leaderboard view, authenticated prediction UI, themes, and responsiv
     fullPage: true,
   });
 
-  // Logout returns to guest state
+  // Logout returns to guest state (on 375px mobile, switch to Predict tab first)
   await page.getByRole('button', { name: /sign out/i }).click();
+  await page.getByRole('button', { name: 'Predict', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Sign in to predict' })).toBeVisible();
 
   expect(consoleErrors).toEqual([]);

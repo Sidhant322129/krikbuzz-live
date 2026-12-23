@@ -180,25 +180,28 @@ export function ScorecardPanel({
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-[var(--kb-border)]">
-          <table className="w-full border-collapse text-left text-xs">
+          <table className="w-full max-w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                <th scope="col" className="px-3.5 py-2.5">
+              <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-xs font-semibold text-[var(--kb-text-muted)]">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-10 min-w-[160px] bg-[var(--kb-surface-elevated)] px-3.5 py-2.5"
+                >
                   Batter
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right">
+                <th scope="col" className="w-14 px-2.5 py-2.5 text-right">
                   R
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right">
+                <th scope="col" className="w-14 px-2.5 py-2.5 text-right">
                   B
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right text-[var(--kb-four)]">
+                <th scope="col" className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-four)]">
                   4s
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right text-[var(--kb-six)]">
+                <th scope="col" className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-six)]">
                   6s
                 </th>
-                <th scope="col" className="px-3.5 py-2.5 text-right">
+                <th scope="col" className="w-16 px-3.5 py-2.5 text-right">
                   SR
                 </th>
               </tr>
@@ -213,7 +216,11 @@ export function ScorecardPanel({
                       : 'hover:bg-[var(--kb-surface-muted)]/50'
                   }`}
                 >
-                  <td className="px-3.5 py-2.5">
+                  <td
+                    className={`sticky left-0 z-10 min-w-[160px] px-3.5 py-2.5 ${
+                      b.status === 'batting' ? 'bg-[var(--kb-surface)]' : 'bg-[var(--kb-surface)]'
+                    }`}
+                  >
                     <div className="font-semibold text-[var(--kb-text)]">
                       {b.name}
                       {b.status === 'batting' && (
@@ -225,7 +232,7 @@ export function ScorecardPanel({
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-[var(--kb-text-muted)]">{b.dismissalText}</div>
+                    <div className="text-xs text-[var(--kb-text-muted)]">{b.dismissalText}</div>
                   </td>
                   <td className="kb-num px-2.5 py-2.5 text-right font-mono text-sm font-extrabold text-[var(--kb-text)]">
                     {b.runs}
@@ -279,31 +286,34 @@ export function ScorecardPanel({
           Bowling — {activeInnings.bowlingTeam.name}
         </h3>
         <div className="overflow-x-auto rounded-xl border border-[var(--kb-border)]">
-          <table className="w-full border-collapse text-left text-xs">
+          <table className="w-full max-w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-[10px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                <th scope="col" className="px-3.5 py-2.5">
+              <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-xs font-semibold text-[var(--kb-text-muted)]">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-10 min-w-[140px] bg-[var(--kb-surface-elevated)] px-3.5 py-2.5"
+                >
                   Bowler
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right">
+                <th scope="col" className="w-14 px-2.5 py-2.5 text-right">
                   O
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right">
+                <th scope="col" className="w-12 px-2.5 py-2.5 text-right">
                   M
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right">
+                <th scope="col" className="w-12 px-2.5 py-2.5 text-right">
                   R
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right text-[var(--kb-wicket)]">
+                <th scope="col" className="w-12 px-2.5 py-2.5 text-right text-[var(--kb-wicket)]">
                   W
                 </th>
-                <th scope="col" className="px-2.5 py-2.5 text-right">
+                <th scope="col" className="w-16 px-2.5 py-2.5 text-right">
                   Econ
                 </th>
-                <th scope="col" className="hidden px-2.5 py-2.5 text-right sm:table-cell">
+                <th scope="col" className="hidden w-12 px-2.5 py-2.5 text-right sm:table-cell">
                   Wd
                 </th>
-                <th scope="col" className="hidden px-3.5 py-2.5 text-right sm:table-cell">
+                <th scope="col" className="hidden w-12 px-3.5 py-2.5 text-right sm:table-cell">
                   Nb
                 </th>
               </tr>
@@ -314,9 +324,9 @@ export function ScorecardPanel({
                   key={bw.playerId}
                   className="border-b border-[var(--kb-border)]/70 transition-colors last:border-b-0 hover:bg-[var(--kb-surface-muted)]/50"
                 >
-                  <td className="px-3.5 py-2.5 font-semibold text-[var(--kb-text)]">
+                  <td className="sticky left-0 z-10 min-w-[140px] bg-[var(--kb-surface)] px-3.5 py-2.5 font-semibold text-[var(--kb-text)]">
                     {bw.name}
-                    <span className="block text-[10px] font-normal text-[var(--kb-text-muted)] sm:hidden">
+                    <span className="block text-xs font-normal text-[var(--kb-text-muted)] sm:hidden">
                       wd {bw.wides} · nb {bw.noBalls}
                     </span>
                   </td>
@@ -405,10 +415,12 @@ export function ScorecardPanel({
                     </div>
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--kb-surface-muted)]">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${
+                        className={`kb-bar-fill h-full w-full rounded-full ${
                           p.isCurrent ? 'bg-[var(--kb-accent)]' : 'bg-[var(--kb-four)]/75'
                         }`}
-                        style={{ width: `${widthPct}%` }}
+                        style={{
+                          transform: `scaleX(${Math.max(0.08, Math.min(1, widthPct / 100))})`,
+                        }}
                       />
                     </div>
                   </li>

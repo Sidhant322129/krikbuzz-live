@@ -22,14 +22,15 @@ describe('Krikbuzz Live application shell', () => {
     expect(screen.getByText(/checking backend health/i)).toBeInTheDocument();
   });
 
-  it('shows API Connected after exact { status: "ok" } response', async () => {
+  it('loads the live workspace after exact { status: "ok" } health response', async () => {
     const fetchSpy = mockFetchOk();
 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('API Connected')).toBeInTheDocument();
+      expect(screen.queryByText(/checking backend health/i)).not.toBeInTheDocument();
     });
+    expect(screen.queryByText('Backend Unavailable')).not.toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledWith(
       '/api/health',
       expect.objectContaining({ method: 'GET' }),
@@ -73,7 +74,7 @@ describe('Krikbuzz Live application shell', () => {
     await user.click(screen.getByRole('button', { name: /retry/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('API Connected')).toBeInTheDocument();
+      expect(screen.queryByText('Backend Unavailable')).not.toBeInTheDocument();
     });
     const healthCalls = fetchSpy.mock.calls.filter(([url]) => url === '/api/health');
     expect(healthCalls).toHaveLength(2);

@@ -85,8 +85,8 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
         <div className="flex items-start gap-2.5">
           <History className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kb-accent)]" aria-hidden="true" />
           <div role="status" aria-live="polite">
-            <p className="kb-num text-[11px] font-bold tracking-wider text-[var(--kb-accent)] uppercase">
-              What Did I Miss? · seq #{summary.fromSeq + 1}–#{summary.toSeq}
+            <p className="text-xs font-bold tracking-wider text-[var(--kb-accent)] uppercase">
+              What Did I Miss?
             </p>
             <p className="mt-0.5 text-sm font-bold text-[var(--kb-text)]">{summary.summaryText}</p>
           </div>
