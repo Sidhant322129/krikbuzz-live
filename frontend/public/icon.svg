@@ -1,6 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="28" fill="#090d16"/>
-  <circle cx="64" cy="64" r="42" fill="#10b981"/>
-  <path d="M40 44c18 14 30 26 48 40M44 36c18 14 30 26 48 40" stroke="#090d16" stroke-width="5" stroke-linecap="round" fill="none"/>
-  <text x="64" y="114" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#e5e7eb">KL</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <rect width="128" height="128" rx="30" fill="#080D16"/>
+  <rect x="4" y="4" width="120" height="120" rx="26" stroke="#26364A" stroke-width="2"/>
+  <circle cx="64" cy="64" r="38" fill="#101925" stroke="#24D69A" stroke-width="3.5"/>
+  <!-- Stylized K intersecting a cricket ball seam arc -->
+  <path d="M46 40V88" stroke="#F5F7FA" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M79 42L52 64L81 86" stroke="#24D69A" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Cricket ball seam stitches -->
+  <path d="M35 50C44 58 46 70 37 82" stroke="#FB5B68" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="3.5 4.5"/>
+  <!-- Live signal arc -->
+  <circle cx="91" cy="37" r="6" fill="#24D69A"/>
+  <circle cx="91" cy="37" r="11" stroke="#24D69A" stroke-width="2" stroke-opacity="0.45"/>
 </svg>

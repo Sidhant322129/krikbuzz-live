@@ -1,35 +1,116 @@
 @import 'tailwindcss';
 
+/* ==========================================================================
+   Krikbuzz Live — Semantic Design System & Motion Language
+   Tokens derived from midnight-navy sports broadcast hierarchy & WCAG 2.2 AA
+   ========================================================================== */
+
 :root {
-  --kb-bg: #f3f7fb;
+  /* Light Theme — Crisp Daylight Broadcast */
+  --kb-bg: #f4f6f9;
   --kb-surface: #ffffff;
-  --kb-surface-muted: #eaf1f8;
-  --kb-border: #d4e0ec;
-  --kb-text: #0b192c;
-  --kb-text-muted: #4b6178;
-  --kb-accent: #059669;
-  --kb-accent-hover: #047857;
-  --kb-accent-soft: #d1fae5;
+  --kb-surface-elevated: #f8fafc;
+  --kb-surface-muted: #edf1f6;
+  --kb-border: #d7e0ea;
+  --kb-border-strong: #bcc8d6;
+
+  --kb-text: #0b1320;
+  --kb-text-secondary: #334155;
+  --kb-text-muted: #526378;
+
+  /* Brand & Live Status */
+  --kb-accent: #047857;
+  --kb-accent-hover: #065f46;
+  --kb-accent-soft: rgba(4, 120, 87, 0.1);
+  --kb-accent-ring: rgba(4, 120, 87, 0.25);
+
+  /* Electric Blue Accent (Interactive / AI / Info) */
+  --kb-blue: #2563eb;
+  --kb-blue-soft: rgba(37, 99, 235, 0.1);
+
+  /* Cricket Event Semantics (Distinct from UI Chrome) */
+  --kb-four: #0284c7;
+  --kb-four-soft: rgba(2, 132, 199, 0.12);
+  --kb-six: #b45309;
+  --kb-six-soft: rgba(217, 119, 6, 0.14);
+  --kb-wicket: #be123c;
+  --kb-wicket-soft: rgba(190, 18, 60, 0.11);
   --kb-danger: #be123c;
-  --kb-danger-soft: #ffe4e6;
+  --kb-danger-soft: rgba(190, 18, 60, 0.1);
   --kb-warning: #b45309;
-  --kb-warning-soft: #fef3c7;
+  --kb-warning-soft: rgba(180, 83, 9, 0.11);
+  --kb-freehit: #7c3aed;
+  --kb-freehit-soft: rgba(124, 58, 237, 0.1);
+
+  /* Elevation & Depth */
+  --kb-shadow-sm: 0 1px 2px rgba(11, 19, 32, 0.04);
+  --kb-shadow-md: 0 6px 20px -8px rgba(11, 19, 32, 0.08);
+  --kb-shadow-lg: 0 16px 40px -16px rgba(11, 19, 32, 0.12);
+
+  /* Motion Timing Curves (showcase-motion choreography) */
+  --kb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --kb-ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --kb-ease-camera: cubic-bezier(0.65, 0, 0.35, 1);
+  --kb-dur-press: 110ms;
+  --kb-dur-hover: 150ms;
+  --kb-dur-move: 320ms;
+  --kb-dur-section: 420ms;
+  --kb-dur-scene: 580ms;
+
+  /* Safe-area spacing */
+  --kb-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .dark {
-  --kb-bg: #07111f;
-  --kb-surface: #0d1c30;
-  --kb-surface-muted: #132742;
-  --kb-border: #1e3554;
-  --kb-text: #f1f6fb;
-  --kb-text-muted: #9ab0c9;
-  --kb-accent: #10b981;
-  --kb-accent-hover: #34d399;
-  --kb-accent-soft: rgba(16, 185, 129, 0.16);
-  --kb-danger: #fb7185;
-  --kb-danger-soft: rgba(251, 113, 133, 0.16);
+  /* Dark Theme — Deep Midnight Navy Broadcast */
+  --kb-bg: #080d16;
+  --kb-surface: #101925;
+  --kb-surface-elevated: #162231;
+  --kb-surface-muted: #131e2c;
+  --kb-border: #223044;
+  --kb-border-strong: #31435c;
+
+  --kb-text: #f5f7fa;
+  --kb-text-secondary: #cbd5e1;
+  --kb-text-muted: #93a4ba;
+
+  /* Brand & Live Status (Emerald) */
+  --kb-accent: #24d69a;
+  --kb-accent-hover: #3be3aa;
+  --kb-accent-soft: rgba(36, 214, 154, 0.13);
+  --kb-accent-ring: rgba(36, 214, 154, 0.3);
+
+  /* Electric Blue Accent */
+  --kb-blue: #60a5fa;
+  --kb-blue-soft: rgba(96, 165, 250, 0.13);
+
+  /* Cricket Event Semantics */
+  --kb-four: #38bdf8;
+  --kb-four-soft: rgba(56, 189, 248, 0.15);
+  --kb-six: #fbbf24;
+  --kb-six-soft: rgba(251, 191, 36, 0.16);
+  --kb-wicket: #fb5b68;
+  --kb-wicket-soft: rgba(251, 91, 104, 0.16);
+  --kb-danger: #fb5b68;
+  --kb-danger-soft: rgba(251, 91, 104, 0.14);
   --kb-warning: #fbbf24;
-  --kb-warning-soft: rgba(251, 191, 36, 0.16);
+  --kb-warning-soft: rgba(251, 191, 36, 0.14);
+  --kb-freehit: #a78bfa;
+  --kb-freehit-soft: rgba(167, 139, 250, 0.16);
+
+  /* Elevation & Depth */
+  --kb-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --kb-shadow-md: 0 10px 28px -12px rgba(0, 0, 0, 0.5);
+  --kb-shadow-lg: 0 24px 56px -20px rgba(0, 0, 0, 0.65);
+}
+
+html {
+  scroll-behavior: smooth;
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 html,
@@ -45,9 +126,324 @@ body {
     Roboto,
     sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
 }
 
+/* Tabular numerals utility for zero layout shift on live scores */
+.kb-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Focus indicators — WCAG 2.2 AA visible focus ring */
 *:focus-visible {
   outline: 2px solid var(--kb-accent);
   outline-offset: 2px;
+}
+
+/* Subtle broadcast surface texture (pointer-transparent, non-distracting) */
+.kb-scoreboard-surface {
+  background-image:
+    radial-gradient(ellipse 65% 80% at 88% -15%, rgba(36, 214, 154, 0.1), transparent 62%),
+    radial-gradient(ellipse 45% 70% at 10% 110%, rgba(56, 189, 248, 0.06), transparent 60%);
+}
+
+html:not(.dark) .kb-scoreboard-surface {
+  background-image:
+    radial-gradient(ellipse 65% 80% at 88% -15%, rgba(4, 120, 87, 0.07), transparent 62%),
+    radial-gradient(ellipse 45% 70% at 10% 110%, rgba(2, 132, 199, 0.05), transparent 60%);
+}
+
+/* Subtle custom scrollbars for chat & commentary feeds */
+.kb-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--kb-border-strong) transparent;
+}
+.kb-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.kb-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.kb-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--kb-border-strong);
+  border-radius: 999px;
+}
+
+/* ==========================================================================
+   Keyframe Motion Choreography (GPU-composited transform & opacity only)
+   ========================================================================== */
+
+@keyframes kb-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kb-chip-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.76) translateY(4px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes kb-score-tick {
+  0% {
+    transform: translateY(6px);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes kb-live-ping {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes kb-event-sweep-four {
+  0% {
+    transform: translateX(-105%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(105%);
+    opacity: 0;
+  }
+}
+
+@keyframes kb-event-banner {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+  14% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+@keyframes kb-bail-left {
+  0% {
+    transform: translate(0, 0) rotate(0deg);
+    opacity: 1;
+  }
+  65% {
+    transform: translate(-10px, -11px) rotate(-38deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-14px, -9px) rotate(-52deg);
+    opacity: 0.85;
+  }
+}
+
+@keyframes kb-bail-right {
+  0% {
+    transform: translate(0, 0) rotate(0deg);
+    opacity: 1;
+  }
+  65% {
+    transform: translate(11px, -12px) rotate(42deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(15px, -8px) rotate(56deg);
+    opacity: 0.85;
+  }
+}
+
+@keyframes kb-stump-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2px);
+  }
+  50% {
+    transform: translateX(2px);
+  }
+  75% {
+    transform: translateX(-1px);
+  }
+}
+
+@keyframes kb-six-arc {
+  0% {
+    stroke-dashoffset: 160;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.15;
+  }
+}
+
+@keyframes kb-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes kb-slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Utility classes for animations */
+.kb-animate-enter {
+  animation: kb-fade-up var(--kb-dur-move) var(--kb-ease-out) both;
+}
+
+.kb-animate-chip {
+  animation: kb-chip-pop 280ms var(--kb-ease-spring) both;
+}
+
+.kb-animate-score {
+  animation: kb-score-tick 260ms var(--kb-ease-out) both;
+}
+
+.kb-animate-live-ping {
+  animation: kb-live-ping 1.8s var(--kb-ease-out) infinite;
+}
+
+.kb-animate-event-banner {
+  animation: kb-event-banner 2.8s var(--kb-ease-out) forwards;
+}
+
+.kb-animate-sweep-four {
+  animation: kb-event-sweep-four 1.3s var(--kb-ease-camera) both;
+}
+
+.kb-animate-bail-left {
+  animation: kb-bail-left 0.75s var(--kb-ease-out) forwards;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.kb-animate-bail-right {
+  animation: kb-bail-right 0.75s var(--kb-ease-out) forwards;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.kb-animate-stump-shake {
+  animation: kb-stump-shake 0.35s ease-in-out;
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+
+.kb-animate-six-arc {
+  stroke-dasharray: 160;
+  animation: kb-six-arc 1.15s var(--kb-ease-out) forwards;
+}
+
+.kb-animate-slide-down {
+  animation: kb-slide-down 240ms var(--kb-ease-out) both;
+}
+
+.kb-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--kb-surface-muted);
+}
+
+.kb-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  animation: kb-shimmer 1.5s infinite;
+}
+
+html:not(.dark) .kb-skeleton::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+}
+
+/* Honor OS reduced-motion AND user low-data / motion-off preference */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+html[data-motion='off'] *,
+html[data-motion='off'] *::before,
+html[data-motion='off'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Press feedback */
+.kb-press {
+  transition:
+    transform var(--kb-dur-press) var(--kb-ease-out),
+    background-color var(--kb-dur-hover) ease,
+    border-color var(--kb-dur-hover) ease,
+    color var(--kb-dur-hover) ease,
+    opacity var(--kb-dur-hover) ease;
+}
+.kb-press:active:not(:disabled) {
+  transform: scale(0.97);
 }
