@@ -214,7 +214,7 @@ export function PredictionPanel({
       </div>
 
       {lastSettledBanner && (
-        <div className="flex items-center gap-2 rounded-xl border border-[var(--kb-accent)]/30 bg-[var(--kb-accent-soft)] px-3 py-2 text-xs font-medium text-[var(--kb-accent)] motion-safe:animate-pulse">
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--kb-accent)]/30 bg-[var(--kb-accent-soft)] px-3 py-2 text-xs font-medium text-[var(--kb-accent)] motion-safe:animate-pulse motion-reduce:animate-none">
           <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             Over {lastSettledBanner.overNumber + 1} settled: {lastSettledBanner.actualRuns} runs (
@@ -352,39 +352,87 @@ export function PredictionPanel({
         </div>
       )}
 
-      {data && data.history.length > 0 && (
-        <div className="border-t border-[var(--kb-border)] pt-4">
-          <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
-            <History className="h-3.5 w-3.5" aria-hidden="true" />
-            Recent Predictions
-          </p>
-          <ul className="flex flex-col gap-1.5">
-            {data.history.slice(0, 6).map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--kb-surface-muted)] px-3 py-2 text-xs"
-              >
-                <span className="font-medium text-[var(--kb-text)]">
-                  I{item.inningsNumber} · Ov {item.overNumber + 1} ·{' '}
-                  <span className="font-semibold">{BUCKET_META[item.bucket].label}</span>
-                  {item.actualRuns !== null && (
-                    <span className="text-[var(--kb-text-muted)]"> (actual {item.actualRuns})</span>
-                  )}
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 font-semibold ${
-                    item.status === 'settled'
-                      ? pointsTone(item.awardedPoints)
-                      : 'bg-[var(--kb-surface)] text-[var(--kb-text-muted)]'
-                  }`}
+      {data &&
+        data.history.length > 0 &&
+        (() => {
+          const cycleSettled = data.history.filter(
+            (p) => p.matchCycleId === data.cycleId && p.status === 'settled',
+          );
+          const exactCount = cycleSettled.filter((p) => p.awardedPoints === 10).length;
+          const adjCount = cycleSettled.filter((p) => p.awardedPoints === 3).length;
+          const missCount = cycleSettled.filter((p) => p.awardedPoints === 0).length;
+          return (
+            <div className="border-t border-[var(--kb-border)] pt-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">
+                  <History className="h-3.5 w-3.5" aria-hidden="true" />
+                  Recent Predictions
+                </p>
+                {cycleSettled.length > 0 && (
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold">
+                    <span className="rounded bg-[var(--kb-accent-soft)] px-1.5 py-0.5 text-[var(--kb-accent)]">
+                      {exactCount} Exact
+                    </span>
+                    <span className="rounded bg-[var(--kb-warning-soft)] px-1.5 py-0.5 text-[var(--kb-warning)]">
+                      {adjCount} Adj
+                    </span>
+                    <span className="rounded bg-[var(--kb-surface-muted)] px-1.5 py-0.5 text-[var(--kb-text-muted)]">
+                      {missCount} Miss
+                    </span>
+                  </div>
+                )}
+              </div>
+              {cycleSettled.length > 0 && (
+                <div
+                  className="mb-2.5 flex items-center gap-1"
+                  aria-label="Recent settled prediction outcomes"
                 >
-                  {item.status === 'settled' ? `+${item.awardedPoints ?? 0}` : item.status}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+                  {cycleSettled.slice(0, 12).map((item) => (
+                    <span
+                      key={`dot-${item.id}`}
+                      title={`I${item.inningsNumber} Ov ${item.overNumber + 1}: +${item.awardedPoints ?? 0} pts`}
+                      className={`h-2 flex-1 rounded-full ${
+                        item.awardedPoints === 10
+                          ? 'bg-[var(--kb-accent)]'
+                          : item.awardedPoints === 3
+                            ? 'bg-[var(--kb-warning)]'
+                            : 'bg-[var(--kb-border)]'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+              <ul className="flex flex-col gap-1.5">
+                {data.history.slice(0, 6).map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-[var(--kb-surface-muted)] px-3 py-2 text-xs"
+                  >
+                    <span className="font-medium text-[var(--kb-text)]">
+                      I{item.inningsNumber} · Ov {item.overNumber + 1} ·{' '}
+                      <span className="font-semibold">{BUCKET_META[item.bucket].label}</span>
+                      {item.actualRuns !== null && (
+                        <span className="text-[var(--kb-text-muted)]">
+                          {' '}
+                          (actual {item.actualRuns})
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-semibold ${
+                        item.status === 'settled'
+                          ? pointsTone(item.awardedPoints)
+                          : 'bg-[var(--kb-surface)] text-[var(--kb-text-muted)]'
+                      }`}
+                    >
+                      {item.status === 'settled' ? `+${item.awardedPoints ?? 0}` : item.status}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()}
     </section>
   );
 }

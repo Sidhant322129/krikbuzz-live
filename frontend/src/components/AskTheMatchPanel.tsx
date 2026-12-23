@@ -1,21 +1,50 @@
-import { useState, type FormEvent } from 'react';
-import { ChevronDown, ChevronUp, HelpCircle, Send, ShieldCheck } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  HelpCircle,
+  Send,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import type { AskResponse } from '@krikbuzz/shared';
+import { useAuth } from '../context/AuthContext';
 
 const SUGGESTED_QUESTIONS = [
   'Who is the top scorer?',
   'How many sixes have been hit?',
   'What happened in the last over?',
   'Who has taken the most wickets?',
-  'What is the current run rate?',
+  'Sabse zyada runs kisne banaye?',
+  'Kitne chhakke lage?',
 ];
 
+interface AskHistoryItem {
+  id: string;
+  question: string;
+  response: AskResponse;
+}
+
 export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
+  const { user } = useAuth();
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ question: string; response: AskResponse } | null>(null);
+  const [history, setHistory] = useState<AskHistoryItem[]>([]);
   const [showEvidence, setShowEvidence] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Clear scoped Q&A history on logout so another user session never inherits it.
+  useEffect(() => {
+    if (!user) {
+      setHistory([]);
+      setShowEvidence(false);
+    }
+  }, [user]);
+
+  const result = history[0] ?? null;
 
   const ask = async (q: string) => {
     const trimmed = q.trim();
@@ -38,7 +67,12 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
         throw new Error(body.error ?? `Request failed (HTTP ${res.status})`);
       }
       const data = (await res.json()) as AskResponse;
-      setResult({ question: trimmed, response: data });
+      const entry: AskHistoryItem = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        question: trimmed,
+        response: data,
+      };
+      setHistory((prev) => [entry, ...prev].slice(0, 5));
       setQuestion('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to answer question right now.');
@@ -50,6 +84,16 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     void ask(question);
+  };
+
+  const handleCopy = async (item: AskHistoryItem) => {
+    try {
+      await navigator.clipboard.writeText(item.response.answer);
+      setCopiedId(item.id);
+      window.setTimeout(() => setCopiedId((id) => (id === item.id ? null : id)), 1500);
+    } catch {
+      // Clipboard unavailable in restricted browser contexts.
+    }
   };
 
   return (
@@ -97,7 +141,7 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           maxLength={240}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about score, top scorer, run rate, wickets…"
+          placeholder="Ask in English or Hinglish about score, wickets, sixes…"
           className="h-11 flex-1 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-3 text-xs text-[var(--kb-text)] placeholder:text-[var(--kb-text-muted)]/70 sm:text-sm"
         />
         <button
@@ -124,10 +168,38 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
           aria-live="polite"
           className="mt-4 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] p-3.5"
         >
-          <p className="text-[11px] font-semibold text-[var(--kb-text-muted)]">
-            Q: {result.question}
-          </p>
-          <p className="mt-1 text-sm font-medium leading-relaxed text-[var(--kb-text)]">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] font-semibold text-[var(--kb-text-muted)]">
+              Q: {result.question}
+            </p>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleCopy(result)}
+                aria-label="Copy answer"
+                className="rounded p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-text)]"
+              >
+                {copiedId === result.id ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--kb-accent)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistory([]);
+                  setShowEvidence(false);
+                }}
+                aria-label="Clear question history"
+                className="rounded p-1 text-[var(--kb-text-muted)] hover:bg-[var(--kb-surface)] hover:text-[var(--kb-danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <p className="mt-1 text-sm leading-relaxed font-medium text-[var(--kb-text)]">
             {result.response.answer}
           </p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -158,10 +230,30 @@ export function AskTheMatchPanel({ matchId = 'demo' }: { matchId?: string }) {
                 Innings: {result.response.evidence.inningsNumber} · Verified through seq #
                 {result.response.evidence.verifiedThroughSeq}
               </p>
-              <p>Refs: {result.response.evidence.refs.join(', ')}</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {result.response.evidence.refs.map((ref) => (
+                  <a
+                    key={ref}
+                    href="#section-scorecard"
+                    className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 text-[10px] text-[var(--kb-accent)] hover:underline"
+                  >
+                    {ref}
+                  </a>
+                ))}
+              </div>
             </div>
           )}
         </div>
+      )}
+
+      {history.length > 1 && (
+        <ul className="mt-3 space-y-1 border-t border-[var(--kb-border)] pt-2.5 text-[11px] text-[var(--kb-text-muted)]">
+          {history.slice(1).map((item) => (
+            <li key={item.id} className="truncate">
+              <strong className="text-[var(--kb-text)]">Q:</strong> {item.question}
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );

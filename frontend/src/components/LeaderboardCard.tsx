@@ -20,10 +20,16 @@ export function LeaderboardCard({
   const [cycleNumber, setCycleNumber] = useState<number>(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const prevCycleRef = useRef<number>(1);
   const prevRanksRef = useRef<Map<string, number>>(new Map());
   const [rankDelta, setRankDelta] = useState<Map<string, number>>(new Map());
 
   const applyEntries = (next: LeaderboardEntry[], nextCycle: number) => {
+    // Reset rank history on demo cycle rollover so rank movement arrows never mix across cycles.
+    if (prevCycleRef.current !== nextCycle) {
+      prevRanksRef.current = new Map();
+      prevCycleRef.current = nextCycle;
+    }
     const deltas = new Map<string, number>();
     for (const entry of next) {
       const prev = prevRanksRef.current.get(entry.userId);
@@ -95,6 +101,27 @@ export function LeaderboardCard({
         </p>
       ) : (
         <div className="mt-4 overflow-x-auto">
+          {entries.length >= 3 && (
+            <div
+              className="mb-3 grid grid-cols-3 gap-2 text-center text-[11px]"
+              aria-label="Top three predictors"
+            >
+              {entries.slice(0, 3).map((top) => (
+                <div
+                  key={`top-${top.userId}`}
+                  className="rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2 py-2"
+                >
+                  <p className="font-mono text-[10px] font-bold text-[var(--kb-accent)]">
+                    #{top.rank}
+                  </p>
+                  <p className="truncate font-semibold text-[var(--kb-text)]">{top.displayName}</p>
+                  <p className="font-mono text-[10px] text-[var(--kb-text-muted)]">
+                    {top.totalPoints} pts
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
           <table className="w-full min-w-[280px] border-collapse text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-[var(--kb-border)] text-[11px] font-semibold tracking-wide text-[var(--kb-text-muted)] uppercase">

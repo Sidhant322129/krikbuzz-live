@@ -134,8 +134,10 @@ export function FanChatPanel({
     }
   };
 
-  const handleSend = async () => {
-    const trimmed = draft.trim();
+  const QUICK_REACTIONS = ['SIX! 🔥', 'FOUR! 👏', 'WICKET! 🎯', 'What a match!'];
+
+  const handleSend = async (overrideText?: string) => {
+    const trimmed = (overrideText ?? draft).trim();
     if (!token || !trimmed || sending || cooldownSeconds > 0) return;
 
     setSending(true);
@@ -145,7 +147,7 @@ export function FanChatPanel({
     try {
       const res = await postChatMessage(matchId, token, trimmed);
       setMessages((prev) => mergeDeduplicated(prev, [res.message]));
-      setDraft('');
+      if (!overrideText) setDraft('');
       setNotice('Message posted.');
       requestAnimationFrame(scrollToBottom);
     } catch (err) {
@@ -293,6 +295,20 @@ export function FanChatPanel({
           </div>
         ) : (
           <div className="flex flex-col gap-2">
+            {/* Quick cricket reactions routed through the same moderation & 5/10s limiter */}
+            <div className="flex flex-wrap gap-1.5" aria-label="Quick cricket reactions">
+              {QUICK_REACTIONS.map((rx) => (
+                <button
+                  key={rx}
+                  type="button"
+                  disabled={sending || cooldownSeconds > 0}
+                  onClick={() => void handleSend(rx)}
+                  className="rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-muted)] px-2.5 py-1 text-[11px] font-medium text-[var(--kb-text)] hover:border-[var(--kb-accent)] hover:bg-[var(--kb-accent-soft)] disabled:opacity-50"
+                >
+                  {rx}
+                </button>
+              ))}
+            </div>
             <label htmlFor="fan-chat-input" className="sr-only">
               Chat message
             </label>
