@@ -421,6 +421,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           connectionStatus={stream.status}
           reconnectCount={stream.reconnectCount}
           lastChatMessage={stream.lastChatMessage}
+          latestBall={stream.latestBall}
         />
       </div>
 

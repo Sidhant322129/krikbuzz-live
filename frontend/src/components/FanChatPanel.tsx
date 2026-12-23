@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { MessageSquare, Send, ShieldAlert } from 'lucide-react';
 import {
   CHAT_MAX_LENGTH,
+  type BallWsMessage,
   type ChatWsMessage,
   type PublicChatMessage,
   type WsConnectionState,
@@ -15,6 +16,13 @@ interface FanChatPanelProps {
   connectionStatus: WsConnectionState;
   reconnectCount: number;
   lastChatMessage: ChatWsMessage | null;
+  latestBall?: BallWsMessage | null;
+}
+
+interface ChatEventSeparator {
+  seq: number;
+  label: string;
+  tone: 'wicket' | 'boundary';
 }
 
 function getInitials(name: string): string {
@@ -43,6 +51,7 @@ export function FanChatPanel({
   connectionStatus,
   reconnectCount,
   lastChatMessage,
+  latestBall,
 }: FanChatPanelProps) {
   const { user, token } = useAuth();
   const [messages, setMessages] = useState<PublicChatMessage[]>([]);
@@ -55,6 +64,31 @@ export function FanChatPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
+  const [recentMoment, setRecentMoment] = useState<ChatEventSeparator | null>(null);
+
+  // Surface wicket/boundary moment separator banner directly in chat without extra API calls.
+  useEffect(() => {
+    if (!latestBall || latestBall.matchId !== matchId) return;
+    if (latestBall.isWicket) {
+      setRecentMoment({
+        seq: latestBall.seq,
+        label: `WICKET · Over ${latestBall.overNumber}.${latestBall.legalBallCount}`,
+        tone: 'wicket',
+      });
+    } else if (latestBall.boundaryType === 'six' || latestBall.batterRuns === 6) {
+      setRecentMoment({
+        seq: latestBall.seq,
+        label: `SIX · Over ${latestBall.overNumber}.${latestBall.legalBallCount}`,
+        tone: 'boundary',
+      });
+    } else if (latestBall.boundaryType === 'four' || latestBall.batterRuns === 4) {
+      setRecentMoment({
+        seq: latestBall.seq,
+        label: `FOUR · Over ${latestBall.overNumber}.${latestBall.legalBallCount}`,
+        tone: 'boundary',
+      });
+    }
+  }, [latestBall, matchId]);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -259,6 +293,20 @@ export function FanChatPanel({
           })
         )}
       </div>
+
+      {recentMoment && (
+        <div
+          role="separator"
+          aria-label={recentMoment.label}
+          className={`mt-2 flex items-center justify-center rounded-full px-3 py-1 text-[10px] font-bold tracking-wide uppercase ${
+            recentMoment.tone === 'wicket'
+              ? 'bg-[var(--kb-danger-soft)] text-[var(--kb-danger)]'
+              : 'bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]'
+          }`}
+        >
+          {recentMoment.label} · seq #{recentMoment.seq}
+        </div>
+      )}
 
       {newWhileScrolledUp > 0 && (
         <button

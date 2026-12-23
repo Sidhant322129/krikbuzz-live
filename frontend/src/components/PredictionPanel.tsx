@@ -196,8 +196,11 @@ export function PredictionPanel({
               : 'Innings Complete — Awaiting Next Over'}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--kb-text-muted)]">
-            API uses zero-based over index{eligibleOver !== null ? ` (${eligibleOver})` : ''}.
-            Exact: 10 pts · Adjacent: 3 pts.
+            Locks on first delivery of over (incl. wide/no-ball) · Exact: 10 pts · Adjacent: 3 pts.
+            <span className="sr-only">
+              {' '}
+              API uses zero-based over index{eligibleOver !== null ? ` (${eligibleOver})` : ''}.
+            </span>
           </p>
         </div>
 
