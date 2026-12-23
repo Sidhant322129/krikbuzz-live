@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Krikbuzz Live — Interactive Product Showcase</title>
+    <style>
+      :root {
+        --bg: #080d16;
+        --surface: #101925;
+        --elevated: #162231;
+        --border: #223044;
+        --border-strong: #31435c;
+        --text: #f5f7fa;
+        --text-sec: #cbd5e1;
+        --muted: #93a4ba;
+        --emerald: #24d69a;
+        --emerald-soft: rgba(36, 214, 154, 0.14);
+        --blue: #60a5fa;
+        --four: #38bdf8;
+        --four-soft: rgba(56, 189, 248, 0.16);
+        --six: #fbbf24;
+        --six-soft: rgba(251, 191, 36, 0.16);
+        --wicket: #fb5b68;
+        --wicket-soft: rgba(251, 91, 104, 0.16);
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        background:
+          radial-gradient(ellipse 70% 50% at 50% -10%, rgba(36, 214, 154, 0.12), transparent 65%),
+          radial-gradient(ellipse 50% 45% at 85% 95%, rgba(56, 189, 248, 0.08), transparent 60%),
+          var(--bg);
+        color: var(--text);
+        font-family:
+          'Inter',
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .stage-wrap {
+        width: 100%;
+        max-width: 980px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .top-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 800;
+        font-size: 16px;
+        letter-spacing: -0.02em;
+      }
+
+      .brand span {
+        color: var(--emerald);
+      }
+
+      .badge {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        padding: 5px 10px;
+        border-radius: 999px;
+      }
+
+      /* Showcase Viewport Frame */
+      .viewport {
+        position: relative;
+        aspect-ratio: 16 / 10;
+        min-height: 460px;
+        width: 100%;
+        border-radius: 24px;
+        border: 1px solid var(--border-strong);
+        background:
+          radial-gradient(ellipse 65% 65% at 88% 0%, rgba(36, 214, 154, 0.09), transparent 60%),
+          var(--surface);
+        box-shadow: 0 30px 70px -24px rgba(0, 0, 0, 0.72);
+        overflow: hidden;
+        padding: clamp(18px, 3.2vw, 36px);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .scene-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        z-index: 2;
+      }
+
+      .scene-caption {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .scene-kicker {
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--emerald);
+      }
+
+      .scene-title {
+        font-size: clamp(18px, 2.4vw, 24px);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+
+      .live-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        background: var(--emerald-soft);
+        color: var(--emerald);
+        border: 1px solid rgba(36, 214, 154, 0.35);
+      }
+
+      .live-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--emerald);
+      }
+
+      /* Scenes Container */
+      .scenes {
+        position: relative;
+        flex: 1;
+        margin-top: 16px;
+      }
+
+      .scene {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 16px;
+        opacity: 0;
+        pointer-events: none;
+        transform: translateY(16px) scale(0.985);
+        will-change: transform, opacity;
+      }
+
+      .scene.active {
+        pointer-events: auto;
+      }
+
+      .card {
+        background: var(--elevated);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 20px;
+      }
+
+      .score-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 24px;
+      }
+
+      .score-big {
+        font-size: clamp(44px, 7vw, 76px);
+        font-weight: 900;
+        line-height: 1;
+        letter-spacing: -0.03em;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .stat-group {
+        display: flex;
+        gap: 20px;
+      }
+
+      .stat-label {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--muted);
+      }
+
+      .stat-val {
+        font-size: 20px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+
+      .chip {
+        min-width: 38px;
+        height: 38px;
+        padding: 0 10px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 800;
+        font-size: 13px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .chip.four {
+        background: var(--four);
+        color: #080d16;
+        border-color: var(--four);
+      }
+      .chip.six {
+        background: var(--six);
+        color: #080d16;
+        border-color: var(--six);
+      }
+      .chip.wicket {
+        background: var(--wicket);
+        color: #fff;
+        border-color: var(--wicket);
+      }
+      .chip.dot {
+        color: var(--muted);
+      }
+
+      .event-ribbon {
+        border-radius: 14px;
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 800;
+        letter-spacing: 0.05em;
+        border: 1px solid transparent;
+      }
+
+      .event-ribbon.four {
+        background: var(--four-soft);
+        border-color: rgba(56, 189, 248, 0.45);
+        color: var(--four);
+      }
+      .event-ribbon.six {
+        background: var(--six-soft);
+        border-color: rgba(251, 191, 36, 0.45);
+        color: var(--six);
+      }
+      .event-ribbon.wicket {
+        background: var(--wicket-soft);
+        border-color: rgba(251, 91, 104, 0.45);
+        color: var(--wicket);
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+
+      @media (max-width: 680px) {
+        .viewport {
+          aspect-ratio: auto;
+          min-height: 520px;
+        }
+        .two-col {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .bucket-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .bucket {
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        border-radius: 12px;
+        padding: 14px 8px;
+        text-align: center;
+      }
+
+      .bucket.selected {
+        border-color: var(--emerald);
+        background: var(--emerald-soft);
+      }
+
+      .lb-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        font-size: 13px;
+        margin-top: 8px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .lb-row.me {
+        border-color: var(--emerald);
+        background: var(--emerald-soft);
+      }
+
+      .progress-track {
+        height: 4px;
+        background: var(--elevated);
+        border-radius: 999px;
+        overflow: hidden;
+        margin-top: 12px;
+      }
+
+      .progress-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, var(--emerald), var(--four), var(--six));
+      }
+
+      /* Controls */
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 14px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+      }
+
+      .btn-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      button {
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--text);
+        background: var(--elevated);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        padding: 7px 12px;
+        cursor: pointer;
+        transition:
+          border-color 140ms ease,
+          background 140ms ease,
+          transform 100ms ease;
+      }
+
+      button:hover {
+        border-color: var(--emerald);
+      }
+      button:active {
+        transform: scale(0.97);
+      }
+      button.primary {
+        background: var(--emerald);
+        color: #080d16;
+        border-color: var(--emerald);
+      }
+      button.step.active {
+        border-color: var(--emerald);
+        background: var(--emerald-soft);
+        color: var(--emerald);
+      }
+
+      .time-readout {
+        font-family: ui-monospace, SFMono-Regular, monospace;
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .scene {
+          transform: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="stage-wrap">
+      <div class="top-bar">
+        <div class="brand">
+          <svg width="28" height="28" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+            <rect width="128" height="128" rx="30" fill="#080D16" />
+            <rect x="4" y="4" width="120" height="120" rx="26" stroke="#26364A" stroke-width="3" />
+            <circle cx="64" cy="64" r="38" fill="#101925" stroke="#24D69A" stroke-width="4" />
+            <path d="M46 40V88" stroke="#F5F7FA" stroke-width="8" stroke-linecap="round" />
+            <path
+              d="M79 42L52 64L81 86"
+              stroke="#24D69A"
+              stroke-width="8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M35 50C44 58 46 70 37 82"
+              stroke="#FB5B68"
+              stroke-width="2.8"
+              stroke-linecap="round"
+              stroke-dasharray="3.5 4.5"
+            />
+            <circle cx="91" cy="37" r="6.5" fill="#24D69A" />
+          </svg>
+          Krikbuzz <span>Live</span>
+        </div>
+        <span class="badge">Product Showcase · Simulated Match Data</span>
+      </div>
+
+      <section class="viewport" aria-label="Krikbuzz Live product animation">
+        <div class="scene-header">
+          <div class="scene-caption">
+            <span class="scene-kicker" id="kicker">01 · Real-Time Match Centre</span>
+            <h1 class="scene-title" id="sceneTitle">Broadcast Scoreboard</h1>
+          </div>
+          <span class="live-pill">
+            <span class="live-dot"></span>
+            <span id="statusText">LIVE</span>
+          </span>
+        </div>
+
+        <div class="scenes">
+          <!-- Scene 0: Live Scoreboard -->
+          <div class="scene active" data-scene="0">
+            <div class="card">
+              <div
+                style="font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 10px"
+              >
+                MUMBAI MARINERS vs BENGALURU BLAZE · INNINGS 2
+              </div>
+              <div class="score-row">
+                <div class="score-big">124/3</div>
+                <div class="stat-group">
+                  <div>
+                    <div class="stat-label">Overs</div>
+                    <div class="stat-val">13.4</div>
+                  </div>
+                  <div>
+                    <div class="stat-label">CRR</div>
+                    <div class="stat-val">9.07</div>
+                  </div>
+                  <div>
+                    <div class="stat-label">RRR</div>
+                    <div class="stat-val" style="color: var(--four)">7.92</div>
+                  </div>
+                </div>
+              </div>
+              <div class="chips">
+                <span class="chip dot">•</span>
+                <span class="chip">1</span>
+                <span class="chip four">4</span>
+                <span class="chip">2</span>
+                <span class="chip six">6</span>
+                <span class="chip wicket">W</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scene 1: Event Choreography -->
+          <div class="scene" data-scene="1">
+            <div class="event-ribbon four">
+              <span>⚡</span>
+              <span>FOUR · Boundary through extra cover · seq #204</span>
+            </div>
+            <div class="event-ribbon six">
+              <svg width="36" height="20" viewBox="0 0 48 28" fill="none" aria-hidden="true">
+                <path
+                  d="M4 24C14 4 32 4 44 20"
+                  stroke="currentColor"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                />
+                <circle cx="44" cy="20" r="3.5" fill="currentColor" />
+              </svg>
+              <span>MAXIMUM SIX · +6 runs over long-on · seq #205</span>
+            </div>
+            <div class="event-ribbon wicket">
+              <svg width="28" height="24" viewBox="0 0 36 30" fill="none" aria-hidden="true">
+                <rect x="8" y="10" width="3" height="18" rx="1.5" fill="currentColor" />
+                <rect x="16.5" y="10" width="3" height="18" rx="1.5" fill="currentColor" />
+                <rect x="25" y="10" width="3" height="18" rx="1.5" fill="currentColor" />
+                <rect
+                  x="4"
+                  y="3"
+                  width="9"
+                  height="2.6"
+                  rx="1.3"
+                  fill="currentColor"
+                  transform="rotate(-32 8 4)"
+                />
+                <rect
+                  x="23"
+                  y="2"
+                  width="9"
+                  height="2.6"
+                  rx="1.3"
+                  fill="currentColor"
+                  transform="rotate(38 27 3)"
+                />
+              </svg>
+              <span>WICKET · BOWLED · Deduplicated live event · seq #206</span>
+            </div>
+          </div>
+
+          <!-- Scene 2: Predictions & Leaderboard -->
+          <div class="scene" data-scene="2">
+            <div class="two-col">
+              <div class="card">
+                <div class="stat-label" style="color: var(--emerald)">Over 15 Prediction</div>
+                <div style="font-weight: 800; font-size: 16px; margin-top: 4px">
+                  Call the next over
+                </div>
+                <div class="bucket-grid">
+                  <div class="bucket">
+                    <div style="font-weight: 900; font-size: 18px; color: var(--four)">0–5</div>
+                    <div style="font-size: 10px; color: var(--muted)">Quiet</div>
+                  </div>
+                  <div class="bucket selected">
+                    <div style="font-weight: 900; font-size: 18px; color: var(--emerald)">6–10</div>
+                    <div style="font-size: 10px; color: var(--muted)">Locked ✓</div>
+                  </div>
+                  <div class="bucket">
+                    <div style="font-weight: 900; font-size: 18px; color: var(--six)">11+</div>
+                    <div style="font-size: 10px; color: var(--muted)">Big over</div>
+                  </div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="stat-label" style="color: var(--six)">Live Leaderboard</div>
+                <div class="lb-row">
+                  <span><strong>#1</strong> Aarav S.</span>
+                  <strong>63 pts</strong>
+                </div>
+                <div class="lb-row me">
+                  <span><strong>#2</strong> You ↑2</span>
+                  <strong>56 pts</strong>
+                </div>
+                <div class="lb-row">
+                  <span><strong>#3</strong> Priya K.</span>
+                  <strong>49 pts</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scene 3: Grounded AI & Analytics -->
+          <div class="scene" data-scene="3">
+            <div class="two-col">
+              <div class="card">
+                <div class="stat-label" style="color: var(--blue)">Ask the Match · Verified DB</div>
+                <div style="font-size: 13px; color: var(--muted); margin-top: 10px">
+                  Q: Who has hit the most sixes so far?
+                </div>
+                <div style="font-size: 15px; font-weight: 700; margin-top: 8px; line-height: 1.45">
+                  R. Sharma leads with 3 sixes across 42 balls (SR 161.9), verified through seq
+                  #206.
+                </div>
+                <div
+                  style="margin-top: 12px; font-size: 11px; color: var(--blue); font-weight: 700"
+                >
+                  Direct DB Answer · View scorecard evidence →
+                </div>
+              </div>
+              <div class="card">
+                <div class="stat-label" style="color: var(--emerald)">
+                  Worm &amp; Momentum Chart
+                </div>
+                <svg viewBox="0 0 320 120" style="width: 100%; height: auto; margin-top: 10px">
+                  <line
+                    x1="12"
+                    y1="104"
+                    x2="308"
+                    y2="104"
+                    stroke="#26364A"
+                    stroke-dasharray="3 4"
+                  />
+                  <line x1="12" y1="60" x2="308" y2="60" stroke="#26364A" stroke-dasharray="3 4" />
+                  <polyline
+                    fill="none"
+                    stroke="#38BDF8"
+                    stroke-width="3"
+                    stroke-linecap="round"
+                    points="12,104 60,92 108,76 156,64 204,48 252,32 304,22"
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#24D69A"
+                    stroke-width="3.5"
+                    stroke-linecap="round"
+                    points="12,104 60,86 108,68 156,56 204,36 252,24"
+                  />
+                  <circle cx="156" cy="56" r="5" fill="#FB5B68" stroke="#162231" stroke-width="2" />
+                  <circle cx="252" cy="24" r="5" fill="#FB5B68" stroke="#162231" stroke-width="2" />
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scene 4: Resilient Offline Recovery -->
+          <div class="scene" data-scene="4">
+            <div
+              class="card"
+              style="border-color: rgba(36, 214, 154, 0.4); background: var(--emerald-soft)"
+            >
+              <div class="stat-label" style="color: var(--emerald)">
+                What Did I Miss? · seq #207–#213
+              </div>
+              <div style="font-size: 20px; font-weight: 800; margin-top: 6px">
+                Caught up seamlessly — 0 missing deliveries, 0 duplicates.
+              </div>
+              <div class="stat-group" style="margin-top: 16px; flex-wrap: wrap">
+                <div>
+                  <div class="stat-label">Balls</div>
+                  <div class="stat-val">7</div>
+                </div>
+                <div>
+                  <div class="stat-label">Runs</div>
+                  <div class="stat-val">14</div>
+                </div>
+                <div>
+                  <div class="stat-label">Wickets</div>
+                  <div class="stat-val" style="color: var(--wicket)">1</div>
+                </div>
+                <div>
+                  <div class="stat-label">Boundaries</div>
+                  <div class="stat-val" style="color: var(--four)">2</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+      </section>
+
+      <div class="controls">
+        <div class="btn-row">
+          <button type="button" class="primary" id="playPauseBtn">Pause</button>
+          <button type="button" id="replayBtn">Replay</button>
+          <button type="button" class="step active" data-jump="0">Score</button>
+          <button type="button" class="step" data-jump="1">Events</button>
+          <button type="button" class="step" data-jump="2">Predict</button>
+          <button type="button" class="step" data-jump="3">AI &amp; Charts</button>
+          <button type="button" class="step" data-jump="4">Recovery</button>
+        </div>
+        <span class="time-readout" id="timeReadout">0.0s / 18.0s</span>
+      </div>
+    </main>
+
+    <script>
+      (function () {
+        const DURATION_MS = 18000;
+        const BEATS = [
+          { kicker: '01 · Real-Time Match Centre', title: 'Broadcast Scoreboard', status: 'LIVE' },
+          {
+            kicker: '02 · Event Choreography',
+            title: 'FOUR, SIX & Animated Wicket',
+            status: 'LIVE',
+          },
+          {
+            kicker: '03 · Interactive Gameplay',
+            title: 'Predictions & Leaderboard',
+            status: 'LOCKED',
+          },
+          {
+            kicker: '04 · Match Intelligence',
+            title: 'Grounded AI & SVG Analytics',
+            status: 'VERIFIED',
+          },
+          {
+            kicker: '05 · Resilient WebSockets',
+            title: 'Seamless Catch-Up Recovery',
+            status: 'SYNCED',
+          },
+        ];
+
+        const scenes = Array.from(document.querySelectorAll('.scene'));
+        const steps = Array.from(document.querySelectorAll('.step'));
+        const kickerEl = document.getElementById('kicker');
+        const titleEl = document.getElementById('sceneTitle');
+        const statusEl = document.getElementById('statusText');
+        const progressEl = document.getElementById('progressFill');
+        const timeEl = document.getElementById('timeReadout');
+        const playPauseBtn = document.getElementById('playPauseBtn');
+        const replayBtn = document.getElementById('replayBtn');
+
+        const prefersReduced =
+          window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let playing = !prefersReduced;
+        let elapsed = 0;
+        let lastTs = null;
+
+        function easeOutCubic(u) {
+          const c = Math.max(0, Math.min(1, u));
+          return 1 - Math.pow(1 - c, 3);
+        }
+
+        function render(ms) {
+          const clamped = ((ms % DURATION_MS) + DURATION_MS) % DURATION_MS;
+          const beatDur = DURATION_MS / BEATS.length;
+          const activeIdx = Math.min(BEATS.length - 1, Math.floor(clamped / beatDur));
+          const localU = (clamped - activeIdx * beatDur) / beatDur;
+
+          const beat = BEATS[activeIdx];
+          kickerEl.textContent = beat.kicker;
+          titleEl.textContent = beat.title;
+          statusEl.textContent = beat.status;
+          progressEl.style.width = ((clamped / DURATION_MS) * 100).toFixed(2) + '%';
+          timeEl.textContent =
+            (clamped / 1000).toFixed(1) + 's / ' + (DURATION_MS / 1000).toFixed(1) + 's';
+
+          scenes.forEach((el, idx) => {
+            if (idx === activeIdx) {
+              el.classList.add('active');
+              const enter = prefersReduced ? 1 : easeOutCubic(localU / 0.18);
+              const exit = prefersReduced
+                ? 1
+                : localU > 0.88
+                  ? 1 - easeOutCubic((localU - 0.88) / 0.12)
+                  : 1;
+              const alpha = Math.min(enter, exit);
+              const y = (1 - enter) * 14 - (1 - exit) * 8;
+              el.style.opacity = alpha.toFixed(3);
+              el.style.transform = prefersReduced ? 'none' : 'translateY(' + y.toFixed(1) + 'px)';
+            } else {
+              el.classList.remove('active');
+              el.style.opacity = '0';
+              el.style.transform = prefersReduced ? 'none' : 'translateY(14px)';
+            }
+          });
+
+          steps.forEach((btn, idx) => {
+            btn.classList.toggle('active', idx === activeIdx);
+          });
+        }
+
+        function tick(ts) {
+          if (lastTs === null) lastTs = ts;
+          const dt = Math.min(100, ts - lastTs);
+          lastTs = ts;
+          if (playing) {
+            elapsed = (elapsed + dt) % DURATION_MS;
+          }
+          render(elapsed);
+          window.requestAnimationFrame(tick);
+        }
+
+        playPauseBtn.addEventListener('click', () => {
+          playing = !playing;
+          playPauseBtn.textContent = playing ? 'Pause' : 'Play';
+        });
+
+        replayBtn.addEventListener('click', () => {
+          elapsed = 0;
+          playing = true;
+          playPauseBtn.textContent = 'Pause';
+          render(0);
+        });
+
+        steps.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.jump || '0');
+            elapsed = idx * (DURATION_MS / BEATS.length) + 120;
+            render(elapsed);
+          });
+        });
+
+        playPauseBtn.textContent = playing ? 'Pause' : 'Play';
+        render(0);
+        window.requestAnimationFrame(tick);
+      })();
+    </script>
+  </body>
+</html>
