@@ -33,7 +33,10 @@ import type { AiProvider } from './services/ai/ai.provider.js';
 import type { AiQuotaManager } from './services/ai/ai.quota.js';
 import type { ModerationService } from './services/ai/moderation.service.js';
 import type { ChatWsMessage } from '@krikbuzz/shared';
-import { createAuthenticateMiddleware } from './middleware/authenticate.js';
+import {
+  createAuthenticateMiddleware,
+  createOptionalAuthenticateMiddleware,
+} from './middleware/authenticate.js';
 import { createAuthRateLimiter, type AuthRateLimitOptions } from './middleware/auth-rate-limit.js';
 import type { PgPool } from './db/pool.js';
 import type { TokenConfig } from './utils/token.js';
@@ -141,6 +144,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   };
 
   const authenticate = createAuthenticateMiddleware(userRepository, tokenConfig);
+  const optionalAuthenticate = createOptionalAuthenticateMiddleware(userRepository, tokenConfig);
   const authService = createAuthService(userRepository, {
     bcryptSaltRounds: options.bcryptSaltRounds ?? 10,
     token: tokenConfig,
@@ -225,6 +229,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
         summaryService,
       },
       scorecardRepository,
+      optionalAuthenticate,
     ),
   );
 

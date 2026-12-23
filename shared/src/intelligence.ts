@@ -108,10 +108,45 @@ export const inningsSummarySchema = z.object({
 
 export type InningsSummary = z.infer<typeof inningsSummarySchema>;
 
+export const inningsSummaryReadyWsMessageSchema = z.object({
+  type: z.literal('innings_summary_ready'),
+  matchId: z.string().min(1).max(64),
+  cycleId: z.string().min(1),
+  inningsId: z.string().min(1),
+  inningsNumber: z.number().int().min(1).max(2),
+  source: z.enum(['ai', 'fallback']),
+});
+
+export type InningsSummaryReadyWsMessage = z.infer<typeof inningsSummaryReadyWsMessageSchema>;
+
 export interface InningsSummariesResponse {
   readonly matchId: string;
   readonly cycleId: string | null;
   readonly summaries: InningsSummary[];
+}
+
+export interface CatchUpSegment {
+  readonly cycleId: string;
+  readonly cycleNumber: number;
+  readonly inningsNumber: number;
+  readonly fromSeq: number;
+  readonly toSeq: number;
+  readonly ballsMissed: number;
+  readonly runsScored: number;
+  readonly wicketsFallen: number;
+  readonly fours: number;
+  readonly sixes: number;
+}
+
+export interface CatchUpSettlement {
+  readonly predictionId: string;
+  readonly cycleId: string;
+  readonly inningsNumber: number;
+  readonly overNumber: number;
+  readonly bucket: '0-5' | '6-10' | '11+';
+  readonly actualRuns: number;
+  readonly awardedPoints: 0 | 3 | 10;
+  readonly settledAt: string;
 }
 
 export interface CatchUpSummaryResponse {
@@ -124,5 +159,9 @@ export interface CatchUpSummaryResponse {
   readonly wicketsFallen: number;
   readonly fours: number;
   readonly sixes: number;
+  readonly boundaries: number;
+  readonly segments: CatchUpSegment[];
+  readonly missedDeliverySeqs: number[];
+  readonly settlements: CatchUpSettlement[];
   readonly summaryText: string;
 }

@@ -7,9 +7,14 @@ import { createMatchRepository } from './repositories/match.repository.js';
 import { createCommentaryRepository } from './repositories/commentary.repository.js';
 import { AiQuotaManager } from './services/ai/ai.quota.js';
 import { createCommentaryService } from './services/ai/commentary.service.js';
+import { createSummaryService } from './services/ai/summary.service.js';
 import { createGeminiProvider } from './services/ai/gemini.client.js';
 import { createModerationService } from './services/ai/moderation.service.js';
-import type { ChatWsMessage, CommentaryReadyWsMessage } from '@krikbuzz/shared';
+import type {
+  ChatWsMessage,
+  CommentaryReadyWsMessage,
+  InningsSummaryReadyWsMessage,
+} from '@krikbuzz/shared';
 import {
   createDemoSimulatorRunner,
   type CommittedBallNotification,
@@ -30,7 +35,8 @@ let broadcastMatchEvent:
         | NonNullable<CommittedBallNotification['overSettled']>
         | NonNullable<CommittedBallNotification['leaderboardUpdated']>
         | ChatWsMessage
-        | CommentaryReadyWsMessage,
+        | CommentaryReadyWsMessage
+        | InningsSummaryReadyWsMessage,
     ) => void)
   | null = null;
 
@@ -54,6 +60,13 @@ const commentaryService = createCommentaryService({
   logger,
   timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
 });
+const summaryService = dbPool
+  ? createSummaryService(dbPool, {
+      provider: geminiProvider,
+      quotaManager,
+      timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
+    })
+  : null;
 
 const simulator =
   dbPool && env.SIMULATOR_ENABLED
@@ -77,6 +90,23 @@ const simulator =
               if (notif.leaderboardUpdated && broadcastMatchEvent) {
                 broadcastMatchEvent(notif.leaderboardUpdated);
               }
+              // Fire-and-forget G2 innings summary discovery — never blocks ball stream or changes lastSeq.
+              if (summaryService) {
+                void summaryService
+                  .ensureMissingSummaries(notif.matchId)
+                  .then((events) => {
+                    for (const ev of events) {
+                      broadcastMatchEvent?.(ev);
+                    }
+                  })
+                  .catch((err: unknown) => {
+                    logger.warn('Async innings summary check failed', {
+                      matchId: notif.matchId,
+                      error: err instanceof Error ? err.message : 'Unknown error',
+                    });
+                  });
+              }
+
               // Fire-and-forget async commentary generation — NEVER blocks simulator or WS ball broadcast!
               if (commentaryRepository) {
                 const ws = notif.wsMessage;
@@ -154,6 +184,7 @@ const app = createApp({
   moderationService,
   aiProvider: geminiProvider,
   aiQuotaManager: quotaManager,
+  summaryService,
   onChatBroadcast: (msg) => {
     broadcastMatchEvent?.(msg);
   },

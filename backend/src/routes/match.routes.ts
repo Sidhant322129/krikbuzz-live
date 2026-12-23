@@ -21,6 +21,7 @@ import type { ModerationService } from '../services/ai/moderation.service.js';
 import type { SummaryService } from '../services/ai/summary.service.js';
 
 const sinceQuerySchema = z.coerce.number().int().min(0).default(0);
+const throughQuerySchema = z.coerce.number().int().min(0);
 const chatLimitSchema = z.coerce.number().int().min(1).max(100).default(30);
 const commentaryLimitSchema = z.coerce.number().int().min(1).max(50).default(20);
 const beforeSeqSchema = z.coerce.number().int().positive();
@@ -50,6 +51,7 @@ export function createMatchRouter(
   chatDeps?: ChatRouteDeps | null,
   intelligenceDeps?: IntelligenceRouteDeps | null,
   scorecardRepository?: ScorecardRepository | null,
+  optionalAuthenticate?: RequestHandler,
 ): Router {
   const router = Router();
 
@@ -544,7 +546,9 @@ export function createMatchRouter(
     }
   });
 
-  router.get('/:id/catch-up', async (req, res, next) => {
+  const catchUpAuth: RequestHandler = optionalAuthenticate ?? ((_req, _res, next) => next());
+
+  router.get('/:id/catch-up', catchUpAuth, async (req, res, next) => {
     const summaryService = intelligenceDeps?.summaryService ?? null;
     if (!summaryService) {
       res.status(503).json({
@@ -569,8 +573,24 @@ export function createMatchRouter(
       return;
     }
 
+    let throughSeq: number | undefined;
+    if (req.query.through !== undefined && req.query.through !== '') {
+      const parsedThrough = throughQuerySchema.safeParse(req.query.through);
+      if (!parsedThrough.success) {
+        res.status(400).json({
+          error: 'Query parameter "through" must be a non-negative integer',
+          requestId: req.requestId,
+        });
+        return;
+      }
+      throughSeq = parsedThrough.data;
+    }
+
     try {
-      const data = await summaryService.getCatchUp(matchId, parsedSince.data);
+      const data = await summaryService.getCatchUp(matchId, parsedSince.data, {
+        throughSeq,
+        userId: req.user?.id,
+      });
       res.status(200).json(data);
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('MATCH_NOT_FOUND:')) {

@@ -3,19 +3,28 @@ import {
   ballWsMessageSchema,
   chatWsMessageSchema,
   commentaryReadyWsMessageSchema,
+  inningsSummaryReadyWsMessageSchema,
   type BallWsMessage,
   type ChatWsMessage,
   type CommentaryReadyWsMessage,
+  type InningsSummaryReadyWsMessage,
   type LeaderboardUpdatedWsMessage,
   type OverSettledWsMessage,
   type PredictionLockedWsMessage,
   type WsConnectionState,
 } from '@krikbuzz/shared';
 
+export interface ReconnectEpisode {
+  id: string;
+  fromSeq: number;
+  toSeq: number;
+}
+
 export interface MatchStreamSnapshot {
   status: WsConnectionState;
   lastSeq: number;
   reconnectCount: number;
+  reconnectEpisode: ReconnectEpisode | null;
   balls: BallWsMessage[];
   latestBall: BallWsMessage | null;
   lastPredictionLocked: PredictionLockedWsMessage | null;
@@ -23,6 +32,7 @@ export interface MatchStreamSnapshot {
   lastLeaderboardUpdate: LeaderboardUpdatedWsMessage | null;
   lastChatMessage: ChatWsMessage | null;
   lastCommentaryReady: CommentaryReadyWsMessage | null;
+  lastSummaryReady: InningsSummaryReadyWsMessage | null;
   error: string | null;
 }
 
@@ -81,6 +91,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   const [status, setStatus] = useState<WsConnectionState>('CONNECTING');
   const [lastSeq, setLastSeq] = useState<number>(initialSince ?? 0);
   const [reconnectCount, setReconnectCount] = useState<number>(0);
+  const [reconnectEpisode, setReconnectEpisode] = useState<ReconnectEpisode | null>(null);
   const [balls, setBalls] = useState<BallWsMessage[]>([]);
   const [lastPredictionLocked, setLastPredictionLocked] =
     useState<PredictionLockedWsMessage | null>(null);
@@ -91,6 +102,9 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   const [lastCommentaryReady, setLastCommentaryReady] = useState<CommentaryReadyWsMessage | null>(
     null,
   );
+  const [lastSummaryReady, setLastSummaryReady] = useState<InningsSummaryReadyWsMessage | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const lastSeqRef = useRef<number>(initialSince ?? 0);
@@ -98,6 +112,9 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   const socketGenRef = useRef<number>(0);
   const gapRecoveryInFlightRef = useRef<boolean>(false);
   const pendingBufferRef = useRef<Map<number, BallWsMessage>>(new Map());
+  const hasOpenedOnceRef = useRef<boolean>(false);
+  const outageFromSeqRef = useRef<number | null>(null);
+  const lastEpisodeKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (initialSince === null) {
@@ -109,14 +126,32 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let gapRetryTimer: number | null = null;
+    let replaySettleTimer: number | null = null;
 
     lastSeqRef.current = initialSince;
     pendingBufferRef.current.clear();
     gapRecoveryInFlightRef.current = false;
+    hasOpenedOnceRef.current = false;
+    outageFromSeqRef.current = null;
+    lastEpisodeKeyRef.current = null;
     setLastSeq(initialSince);
+    setReconnectEpisode(null);
     setBalls([]);
     setError(null);
     setStatus(navigator.onLine ? 'CONNECTING' : 'OFFLINE');
+
+    const finalizeOutageIfCaughtUp = () => {
+      if (outageFromSeqRef.current === null) return;
+      if (pendingBufferRef.current.size > 0) return;
+      const fromSeq = outageFromSeqRef.current;
+      const toSeq = lastSeqRef.current;
+      outageFromSeqRef.current = null;
+      if (toSeq <= fromSeq) return;
+      const id = `${fromSeq}-${toSeq}`;
+      if (lastEpisodeKeyRef.current === id) return;
+      lastEpisodeKeyRef.current = id;
+      setReconnectEpisode({ id, fromSeq, toSeq });
+    };
 
     const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
@@ -130,6 +165,24 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
         window.clearTimeout(gapRetryTimer);
         gapRetryTimer = null;
       }
+    };
+
+    const clearReplaySettleTimer = () => {
+      if (replaySettleTimer !== null) {
+        window.clearTimeout(replaySettleTimer);
+        replaySettleTimer = null;
+      }
+    };
+
+    const scheduleReplaySettle = () => {
+      clearReplaySettleTimer();
+      replaySettleTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (pendingBufferRef.current.size === 0) {
+          setStatus('LIVE');
+          finalizeOutageIfCaughtUp();
+        }
+      }, 350);
     };
 
     const mergeSortedBalls = (incoming: BallWsMessage[]) => {
@@ -203,6 +256,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
           shouldRetry = true;
         } else {
           setStatus('LIVE');
+          finalizeOutageIfCaughtUp();
         }
       } catch {
         if (!cancelled) {
@@ -254,13 +308,17 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
 
       socket.addEventListener('open', () => {
         if (!isActive()) return;
-        const wasReconnect = attemptRef.current > 0;
+        const wasReconnect =
+          hasOpenedOnceRef.current && (attemptRef.current > 0 || outageFromSeqRef.current !== null);
+        hasOpenedOnceRef.current = true;
         attemptRef.current = 0;
         if (wasReconnect) {
           setReconnectCount((c) => c + 1);
         }
         setError(null);
         setStatus(pendingBufferRef.current.size > 0 ? 'CATCHING_UP' : 'LIVE');
+        // Note: wait briefly for any replayed balls on reconnect before closing zero-ball outages
+        // when balls arrive sequentially via WS replay.
       });
 
       socket.addEventListener('message', (event) => {
@@ -297,6 +355,13 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
                 }
                 return;
               }
+              if (msgType === 'innings_summary_ready') {
+                const parsedSummary = inningsSummaryReadyWsMessageSchema.safeParse(raw);
+                if (parsedSummary.success) {
+                  setLastSummaryReady(parsedSummary.data);
+                }
+                return;
+              }
             }
           }
 
@@ -319,14 +384,17 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
           lastSeqRef.current = ball.seq;
           const extraDrained = drainContiguousBuffer();
           setLastSeq(lastSeqRef.current);
-          setStatus(
-            pendingBufferRef.current.size > 0
-              ? 'CATCHING_UP'
-              : ball.replayed
-                ? 'CATCHING_UP'
-                : 'LIVE',
-          );
+          const isCatchingUp = pendingBufferRef.current.size > 0 || Boolean(ball.replayed);
+          setStatus(isCatchingUp ? 'CATCHING_UP' : 'LIVE');
           mergeSortedBalls([ball, ...extraDrained]);
+          // When replay completes and we return to LIVE, finalize the reconnect catch-up range.
+          if (!isCatchingUp) {
+            clearReplaySettleTimer();
+            finalizeOutageIfCaughtUp();
+          } else if (pendingBufferRef.current.size === 0) {
+            // Also settle automatically after replay burst ends even if no new live ball arrives yet.
+            scheduleReplaySettle();
+          }
         } catch {
           // Ignore malformed non-JSON frames.
         }
@@ -334,6 +402,9 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
 
       socket.addEventListener('close', () => {
         if (!isActive()) return;
+        if (hasOpenedOnceRef.current && outageFromSeqRef.current === null) {
+          outageFromSeqRef.current = lastSeqRef.current;
+        }
         scheduleReconnect();
       });
 
@@ -351,8 +422,22 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     };
     const handleOffline = () => {
       if (!cancelled) {
+        if (hasOpenedOnceRef.current && outageFromSeqRef.current === null) {
+          outageFromSeqRef.current = lastSeqRef.current;
+        }
         clearReconnectTimer();
         clearGapRetryTimer();
+        clearReplaySettleTimer();
+        if (ws) {
+          socketGenRef.current += 1;
+          const oldWs = ws;
+          ws = null;
+          try {
+            oldWs.close(1000, 'Browser offline');
+          } catch {
+            // ignore
+          }
+        }
         setStatus('OFFLINE');
       }
     };
@@ -366,6 +451,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
       socketGenRef.current += 1;
       clearReconnectTimer();
       clearGapRetryTimer();
+      clearReplaySettleTimer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       if (ws) {
@@ -382,6 +468,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     status,
     lastSeq,
     reconnectCount,
+    reconnectEpisode,
     balls,
     latestBall: balls[0] ?? null,
     lastPredictionLocked,
@@ -389,6 +476,7 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     lastLeaderboardUpdate,
     lastChatMessage,
     lastCommentaryReady,
+    lastSummaryReady,
     error,
   };
 }

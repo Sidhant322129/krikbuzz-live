@@ -24,6 +24,7 @@ import { AiCommentaryFeed } from './AiCommentaryFeed';
 import { AskTheMatchPanel } from './AskTheMatchPanel';
 import { InningsSummaryCard } from './InningsSummaryCard';
 import { ScorecardPanel } from './ScorecardPanel';
+import { WhatDidIMissBanner } from './WhatDidIMissBanner';
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -119,6 +120,7 @@ function formatBallChip(b: { totalRuns: number; extraType: string; isWicket: boo
 
 export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const [snapshot, setSnapshot] = useState<ScorecardSnapshot | null>(null);
+  const [initialStreamSince, setInitialStreamSince] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lowDataMode, setLowDataMode] = useState(false);
 
@@ -140,6 +142,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           return;
         }
         setSnapshot((prev) => (prev && prev.lastSeq > data.lastSeq ? prev : data));
+        setInitialStreamSince((prev) => (prev === null ? data.lastSeq : prev));
         setLoadError(null);
       })
       .catch((err: unknown) => {
@@ -150,8 +153,8 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     return () => controller.abort();
   }, [matchId]);
 
-  // Only open WebSocket AFTER initial scorecard snapshot loads (prevents unnecessary since=0).
-  const stream = useMatchStream(matchId, snapshot ? snapshot.lastSeq : null);
+  // Only open WebSocket AFTER initial scorecard snapshot loads; keep cursor stable across scorecard reconciliations.
+  const stream = useMatchStream(matchId, initialStreamSince);
 
   // Keep full scorecard fresh on wicket, end of over, or when a ball message lacks score data.
   useEffect(() => {
@@ -253,6 +256,12 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           {badge.label}
         </span>
       </div>
+
+      <WhatDidIMissBanner
+        matchId={matchId}
+        episode={stream.reconnectEpisode}
+        liveLastSeq={currentSeq}
+      />
 
       <section
         id="section-live"
@@ -378,7 +387,11 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         />
       </div>
 
-      <InningsSummaryCard matchId={matchId} reconnectCount={stream.reconnectCount} />
+      <InningsSummaryCard
+        matchId={matchId}
+        reconnectCount={stream.reconnectCount}
+        lastSummaryReady={stream.lastSummaryReady}
+      />
 
       <ScorecardPanel
         innings={snapshot.innings ?? []}

@@ -76,3 +76,43 @@ export function createAuthenticateMiddleware(
     }
   };
 }
+
+/**
+ * Optional auth middleware for public endpoints that safely enrich responses
+ * with the caller's own private data when a valid Bearer token is provided.
+ * Guests and invalid/expired tokens proceed cleanly with req.user undefined.
+ */
+export function createOptionalAuthenticateMiddleware(
+  userRepository: UserRepository | null,
+  tokenConfig: TokenConfig,
+): RequestHandler {
+  return async (req, _res, next) => {
+    const header = req.header('authorization');
+    if (!header || !header.startsWith('Bearer ') || !userRepository) {
+      next();
+      return;
+    }
+
+    const token = header.slice('Bearer '.length).trim();
+    if (!token) {
+      next();
+      return;
+    }
+
+    try {
+      const claims = verifyAccessToken(token, tokenConfig);
+      const user = await userRepository.findById(claims.sub);
+      if (user) {
+        req.user = {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+        };
+      }
+    } catch {
+      // Guest fallback on invalid/expired token; never leak auth error details.
+    }
+    next();
+  };
+}

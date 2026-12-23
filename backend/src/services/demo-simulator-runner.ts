@@ -503,9 +503,13 @@ export function createDemoSimulatorRunner(pool: PgPool) {
 
         const nextCycleRes = await client.query<CycleRow>(
           `INSERT INTO match_cycles (match_id, cycle_number, status)
-           VALUES ($1, $2, 'live')
+           VALUES (
+             $1,
+             (SELECT COALESCE(MAX(cycle_number), 0) + 1 FROM match_cycles WHERE match_id = $1),
+             'live'
+           )
            RETURNING id, cycle_number`,
-          [match.id, cycleNumber + 1],
+          [match.id],
         );
         nextCycleId = nextCycleRes.rows[0]!.id;
         cycleCache.set(nextCycleId, nextCycleRes.rows[0]!.cycle_number);

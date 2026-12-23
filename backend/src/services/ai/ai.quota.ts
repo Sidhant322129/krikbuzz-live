@@ -1,4 +1,4 @@
-export type AiWorkload = 'moderation' | 'commentary' | 'ask';
+export type AiWorkload = 'moderation' | 'commentary' | 'ask' | 'summary';
 
 export interface WorkloadBudget {
   readonly maxPerMinute: number;
@@ -40,6 +40,10 @@ export function loadAiQuotaConfigFromEnv(): AiQuotaConfig {
         maxPerMinute: envPositiveInt('AI_COMMENTARY_RPM', 3),
         maxPerDay: envPositiveInt('AI_COMMENTARY_RPD', 120),
       },
+      summary: {
+        maxPerMinute: envPositiveInt('AI_SUMMARY_RPM', 2),
+        maxPerDay: envPositiveInt('AI_SUMMARY_RPD', 40),
+      },
     },
   };
 }
@@ -62,11 +66,13 @@ export class AiQuotaManager {
     moderation: [],
     commentary: [],
     ask: [],
+    summary: [],
   };
   private readonly dayHits: Record<AiWorkload, number[]> = {
     moderation: [],
     commentary: [],
     ask: [],
+    summary: [],
   };
   private readonly counters: Record<
     AiWorkload,
@@ -75,6 +81,7 @@ export class AiQuotaManager {
     moderation: { aiAccepted: 0, quotaRejected: 0, fallbackUsed: 0 },
     commentary: { aiAccepted: 0, quotaRejected: 0, fallbackUsed: 0 },
     ask: { aiAccepted: 0, quotaRejected: 0, fallbackUsed: 0 },
+    summary: { aiAccepted: 0, quotaRejected: 0, fallbackUsed: 0 },
   };
 
   constructor(private readonly config: AiQuotaConfig = loadAiQuotaConfigFromEnv()) {}

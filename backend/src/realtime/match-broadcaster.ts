@@ -2,6 +2,7 @@ import type {
   BallWsMessage,
   ChatWsMessage,
   CommentaryReadyWsMessage,
+  InningsSummaryReadyWsMessage,
   LeaderboardUpdatedWsMessage,
   OverSettledWsMessage,
   PredictionLockedWsMessage,
@@ -15,7 +16,8 @@ export type NonBallBroadcastMessage =
   | OverSettledWsMessage
   | LeaderboardUpdatedWsMessage
   | ChatWsMessage
-  | CommentaryReadyWsMessage;
+  | CommentaryReadyWsMessage
+  | InningsSummaryReadyWsMessage;
 
 /**
  * Post-commit match broadcaster.

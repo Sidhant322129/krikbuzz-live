@@ -1,7 +1,11 @@
 import { expect, test } from '@playwright/test';
 
 async function readDisplayedSeq(page: import('@playwright/test').Page): Promise<number> {
-  const txt = await page.locator('text=/seq #\\d+/i').first().textContent();
+  const txt = await page
+    .locator('#section-live')
+    .locator('text=/seq #\\d+/i')
+    .first()
+    .textContent();
   const match = txt?.match(/seq #(\d+)/i);
   if (!match) throw new Error(`Could not read displayed seq from: ${txt}`);
   return Number(match[1]);
@@ -30,6 +34,10 @@ test('two independent browsers stay live and offline browser recovers 5+ missed 
 
     const startSeqA = await readDisplayedSeq(pageA);
 
+    // First visit must NOT show the "What Did I Miss?" banner
+    await expect(pageA.getByRole('region', { name: 'What Did I Miss' })).toHaveCount(0);
+    await expect(pageB.getByRole('region', { name: 'What Did I Miss' })).toHaveCount(0);
+
     // Take Browser A offline while Browser B stays connected to the real simulator
     await ctxA.setOffline(true);
 
@@ -48,16 +56,47 @@ test('two independent browsers stay live and offline browser recovers 5+ missed 
       .poll(async () => readDisplayedSeq(pageA), { timeout: 20_000, intervals: [500] })
       .toBeGreaterThanOrEqual(seqBBeforeReconnect);
 
+    // Verify "What Did I Miss?" banner appears EXACTLY ONCE on Browser A (and never on Browser B)
+    const banner = pageA.getByRole('region', { name: 'What Did I Miss' });
+    await expect(banner).toBeVisible({ timeout: 10_000 });
+    await expect(banner).toHaveCount(1);
+    await expect(pageB.getByRole('region', { name: 'What Did I Miss' })).toHaveCount(0);
+
     const finalSeqA = await readDisplayedSeq(pageA);
     const scorecard = await pageA.evaluate(async () => {
       const res = await fetch('/api/matches/demo/scorecard', { cache: 'no-store' });
       return (await res.json()) as { lastSeq: number };
     });
 
+    // Verify banner heading matches authoritative catch-up range
+    const catchUpCheck = await pageA.evaluate(
+      async ({ fromSeq, toSeq }) => {
+        const res = await fetch(`/api/matches/demo/catch-up?since=${fromSeq}&through=${toSeq}`, {
+          cache: 'no-store',
+        });
+        return (await res.json()) as {
+          ballsMissed: number;
+          runsScored: number;
+          wicketsFallen: number;
+          boundaries: number;
+          sixes: number;
+          segments: unknown[];
+          settlements: unknown[];
+        };
+      },
+      { fromSeq: startSeqA, toSeq: seqBBeforeReconnect },
+    );
+
     expect(finalSeqA).toBeGreaterThanOrEqual(startSeqA + 6);
     expect(scorecard.lastSeq).toBeGreaterThanOrEqual(finalSeqA);
+    expect(catchUpCheck.ballsMissed).toBe(seqBBeforeReconnect - startSeqA);
+    expect(catchUpCheck.settlements).toEqual([]); // guest must never receive private settlements
     expect(errorsA).toEqual([]);
     expect(errorsB).toEqual([]);
+
+    // Dismiss banner and confirm it stays hidden
+    await banner.getByRole('button', { name: 'Dismiss catch-up summary' }).click();
+    await expect(banner).toHaveCount(0);
 
     await test.info().attach('reconnect-metrics', {
       body: JSON.stringify({
@@ -66,6 +105,7 @@ test('two independent browsers stay live and offline browser recovers 5+ missed 
         seqBBeforeReconnect,
         finalSeqA,
         authoritativeLastSeq: scorecard.lastSeq,
+        catchUpCheck,
       }),
       contentType: 'application/json',
     });

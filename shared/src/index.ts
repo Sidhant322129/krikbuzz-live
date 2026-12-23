@@ -65,6 +65,7 @@ export {
   askIntentSchema,
   inningsSummaryHighlightSchema,
   inningsSummarySchema,
+  inningsSummaryReadyWsMessageSchema,
   type CommentarySource,
   type CommentaryItem,
   type CommentaryListResponse,
@@ -75,7 +76,10 @@ export {
   type AskEvidence,
   type AskResponse,
   type InningsSummary,
+  type InningsSummaryReadyWsMessage,
   type InningsSummariesResponse,
+  type CatchUpSegment,
+  type CatchUpSettlement,
   type CatchUpSummaryResponse,
 } from './intelligence.js';
 

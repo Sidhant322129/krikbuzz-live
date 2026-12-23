@@ -1,13 +1,22 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Sparkles } from 'lucide-react';
-import type { InningsSummariesResponse, InningsSummary } from '@krikbuzz/shared';
+import type {
+  InningsSummariesResponse,
+  InningsSummary,
+  InningsSummaryReadyWsMessage,
+} from '@krikbuzz/shared';
 
 interface InningsSummaryCardProps {
   matchId: string;
   reconnectCount: number;
+  lastSummaryReady?: InningsSummaryReadyWsMessage | null;
 }
 
-export function InningsSummaryCard({ matchId, reconnectCount }: InningsSummaryCardProps) {
+export function InningsSummaryCard({
+  matchId,
+  reconnectCount,
+  lastSummaryReady,
+}: InningsSummaryCardProps) {
   const [summaries, setSummaries] = useState<InningsSummary[]>([]);
 
   useEffect(() => {
@@ -26,7 +35,7 @@ export function InningsSummaryCard({ matchId, reconnectCount }: InningsSummaryCa
         // Optional G2 panel; stay quiet on transient errors.
       });
     return () => controller.abort();
-  }, [matchId, reconnectCount]);
+  }, [matchId, reconnectCount, lastSummaryReady?.inningsId]);
 
   if (summaries.length === 0) return null;
 
