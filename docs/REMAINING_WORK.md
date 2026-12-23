@@ -1,6 +1,6 @@
 # Krikbuzz Live — Definitive Remaining Work Matrix
 
-Last updated: **23 December 2026** (through `7c24de3` + Step 11 UX polish).
+Last updated: **23 December 2026** (Release candidate SHA: `5c1f8b39ed809207d06ba9a762da7253178254bb`).
 
 Status legend:
 - `IMPLEMENTED_AND_VERIFIED` — Built, tested with automated checks, verified against real behavior.
@@ -26,5 +26,27 @@ Status legend:
 | **6** | M7 / D1 / D2 / D6 / D9 | Full scorecard, Worm/Manhattan/Momentum charts, replay scrubber, timeline filters, bottom nav | Mandatory / UX | `IMPLEMENTED_AND_VERIFIED` | `shared/src/scorecard.ts` (`overSummaries` + rolling 12-legal-ball `momentumRuns`, `boundaries`, `extras`), `scorecard.repository.ts`, `ScorecardPanel.tsx`, `MatchAnalyticsPanel.tsx` (Worm/Manhattan/Momentum/Table + keyboard scrubber + `REPLAY MODE` + `Jump to live`), `LiveMatchPreview.tsx` | Optional manual screen-reader walkthrough (NVDA/VoiceOver) |
 | **7** | G1 | Redis Pub/Sub cross-instance WS fan-out + v1 envelope validation | Good-to-Have | `IMPLEMENTED_AND_VERIFIED` | `redis-bridge.ts` (`version: 1`), `server.ts`, `env.ts` (`REDIS_URL`), `redis-bridge.test.ts`, `scripts/test-redis-two-instances.mjs` | **Verified live:** 2 Node processes (`3021`/`3022`), 25 clients/server (50 total), 30 deliveries (`4744–4773`): `missing: 0`, `duplicates: 0`, `outOfOrder: 0`, `passed: true` |
 | **8** | B1–B3 | Offline PWA (versioned SW + IndexedDB), Web Push wicket alerts, Voice Ask | Bonus | `IMPLEMENTED_AND_VERIFIED` | `sw.js`, `offline-scorecard.ts`, `manifest.webmanifest`, `AskTheMatchPanel.tsx` (EN/HI Voice Ask + TTS), `push.repository.ts`, `push.service.ts`, `push.routes.ts`, `WicketAlertsToggle.tsx` | Live browser Web Push delivery (`B2`) requires `web-push` transport + `VAPID_*` keys over HTTPS (Phase 9) |
-| **9** | Ops | Single-origin Render deployment, public `wss://` 50-client benchmark | Mandatory | `BLOCKED_BY_EXTERNAL_DEPENDENCY` | `docs/DEPLOYMENT.md` | Local single-origin prod probe passed (`/` 200, `/login` 200, `/api/health` 200, `/api/health/ready` 200, unknown API 404 JSON, missing asset 404, native `/ws` ball frame). Public deploy requires explicit approval + Render dashboard setup |
-| **10** | Docs | Final submission README, diagrams, 3-line summary, walkthrough prep | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `README.md`, `docs/INTERVIEW_WALKTHROUGH.md`, `ARCHITECTURE.md`, `docs/*` | Refresh live URL & public `wss://` benchmark numbers after Phase 9 |
+| **9** | Ops | Single-origin Render deployment, public `wss://` 50-client benchmark | Mandatory | `BLOCKED_BY_EXTERNAL_DEPENDENCY` | `docs/DEPLOYMENT.md`, `docs/OPERATIONS_RUNBOOK.md`, `scripts/smoke-public.mjs`, `scripts/benchmark-ws-remote.mjs` | Local single-origin prod probe passed (`/` 200, `/login` 200, `/api/health` 200, `/api/health/ready` 200, unknown API 404 JSON, missing asset 404, native `/ws` ball frame). Public deploy & `wss://` evaluator checks remain **UNVERIFIED** pending approved Render URL |
+| **10** | Docs | Final submission README, diagrams, 3-line summary, walkthrough prep | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `README.md`, `docs/INTERVIEW_WALKTHROUGH.md`, `ARCHITECTURE.md`, `docs/OPERATIONS_RUNBOOK.md`, `docs/*` | Refresh live URL & public `wss://` benchmark numbers after Phase 9 |
+
+## Release Candidate Evaluator Matrix (`5c1f8b3`)
+
+| Check | Local / Isolated Result | Public Deployment Result |
+| --- | --- | --- |
+| `GET /api/health` exact `{"status":"ok"}` | PASS (prod single-origin & unit tests) | UNVERIFIED (awaiting Render URL) |
+| `GET /api/health/ready` | PASS (`200 {"status":"ready"}`) | UNVERIFIED (awaiting Render URL) |
+| `POST /api/auth/signup` & `/login` | PASS (unit + real DB `test:integration`) | UNVERIFIED (awaiting Render URL) |
+| `GET /api/matches` includes `demo` | PASS | UNVERIFIED (awaiting Render URL) |
+| `GET /api/matches/demo/balls?since=<seq>` | PASS (strictly increasing integer `seq`) | UNVERIFIED (awaiting Render URL) |
+| `/ws?matchId=demo&since=<seq>` (`type: "ball"`, increasing `seq`) | PASS (1,500/1,500, 50×30) | UNVERIFIED (awaiting Render URL) |
+| `POST /api/matches/demo/predictions` (`0-5`, `6-10`, `11+`) | PASS (unit + real DB concurrency) | UNVERIFIED (awaiting Render URL) |
+| `GET /api/matches/demo/leaderboard` | PASS | UNVERIFIED (awaiting Render URL) |
+| `POST /api/matches/demo/chat` (normal / `422` / `429`) | PASS (unit + real DB burst) | UNVERIFIED (awaiting Render URL) |
+| `POST /api/matches/demo/ask` (grounded `{answer}`) | PASS | UNVERIFIED (awaiting Render URL) |
+| `POST /api/matches/demo/simulate` (guest `401`, fan `403`) | PASS | UNVERIFIED (awaiting Render URL) |
+| 3-second simulator cadence | PASS locally (`SIMULATOR_INTERVAL_MS=2500`) | UNVERIFIED (public RTT/tier) |
+| 50-client 1-second delivery latency | PASS locally (`1,500/1,500`, 0 gaps/dups) | UNVERIFIED (`wss://` clock-bounded test pending) |
+| 2-instance Redis Pub/Sub (`G1`) | PASS locally (`3021`/`3022`, 50 clients, `4744–4773`) | Optional on Render |
+| Dual-browser offline reconnect (`M3`/`D3`) | PASS locally (`tests/e2e-live`) | UNVERIFIED (staging/public) |
+| Offline PWA (`B1`) / Voice Ask (`B3`) / Web Push (`B2`) | B1/B3 verified locally; B2 infra built | HTTPS mic + `VAPID_*` keys pending Phase 9 |
+| Free-tier Gemini 100% live commentary (`M6`) | `BLOCKED_BY_EXTERNAL_DEPENDENCY` (`~2.08%` at 6-ball batch) | Requires higher quota / paid key |
