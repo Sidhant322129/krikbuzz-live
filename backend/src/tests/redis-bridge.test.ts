@@ -30,11 +30,20 @@ describe('Redis Pub/Sub cross-instance bridge (G1)', () => {
 
     // Echo from same instance -> dropped
     const sameOrigin = JSON.stringify({
+      version: 1,
       originInstanceId: 'inst-a',
       kind: 'ball',
       payload: ball,
     });
     expect(parseRemoteRedisEnvelope(sameOrigin, 'inst-a')).toBeNull();
+
+    // Wrong envelope version -> dropped
+    expect(
+      parseRemoteRedisEnvelope(
+        JSON.stringify({ version: 2, originInstanceId: 'inst-a', kind: 'ball', payload: ball }),
+        'inst-b',
+      ),
+    ).toBeNull();
 
     // Event from another instance -> accepted
     const accepted = parseRemoteRedisEnvelope(sameOrigin, 'inst-b');

@@ -1,0 +1,162 @@
+import { spawn } from 'node:child_process';
+import WebSocket from 'ws';
+
+const PORT_A = Number(process.env.TEST_PORT_A ?? 3021);
+const PORT_B = Number(process.env.TEST_PORT_B ?? 3022);
+const CLIENTS_PER_SERVER = Number(process.env.CLIENTS_PER_SERVER ?? 25);
+const TARGET_DELIVERIES = Number(process.env.TARGET_DELIVERIES ?? 6);
+const DB_URL = process.env.DATABASE_URL ?? '';
+const REDIS_URL = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
+
+function assertSafeLocalDb(urlStr) {
+  if (!urlStr) {
+    throw new Error('DATABASE_URL is required (must point to local loopback krikbuzz_test)');
+  }
+  const u = new URL(urlStr);
+  const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+  if (!local || u.pathname !== '/krikbuzz_test') {
+    throw new Error(`Refusing unsafe database target: ${u.hostname}${u.pathname}`);
+  }
+}
+
+async function waitForHealth(port, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Server on port ${port} did not become healthy in time`);
+}
+
+function spawnBackend(port, simulatorEnabled) {
+  return spawn(process.execPath, ['backend/dist/server.js'], {
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      DATABASE_URL: DB_URL,
+      SUPABASE_CA_CERT_PATH: '',
+      REDIS_URL,
+      JWT_SECRET: 'local-redis-two-instance-test-secret-0123456789',
+      AI_ENABLED: 'false',
+      SIMULATOR_ENABLED: simulatorEnabled ? 'true' : 'false',
+      SIMULATOR_INTERVAL_MS: '600',
+      LOG_LEVEL: 'error',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+async function main() {
+  assertSafeLocalDb(DB_URL);
+
+  // Server A runs the simulator; Server B receives committed balls ONLY via Redis Pub/Sub!
+  const procA = spawnBackend(PORT_A, true);
+  const procB = spawnBackend(PORT_B, false);
+
+  try {
+    await Promise.all([waitForHealth(PORT_A), waitForHealth(PORT_B)]);
+
+    const scRes = await fetch(`http://127.0.0.1:${PORT_A}/api/matches/demo/scorecard`);
+    const sc = await scRes.json();
+    const startSeq = sc.lastSeq;
+
+    const allClients = [];
+
+    const openClient = (port, idx) =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=${startSeq}`);
+        const seqs = [];
+        const timer = setTimeout(() => reject(new Error(`WS open timeout #${idx}`)), 10_000);
+        ws.on('open', () => {
+          clearTimeout(timer);
+          resolve({ ws, seqs, port });
+        });
+        ws.on('message', (data) => {
+          try {
+            const msg = JSON.parse(String(data));
+            if (msg.type === 'ball' && typeof msg.seq === 'number') {
+              seqs.push(msg.seq);
+            }
+          } catch {
+            // ignore
+          }
+        });
+        ws.on('error', reject);
+      });
+
+    for (let i = 0; i < CLIENTS_PER_SERVER; i++) {
+      allClients.push(openClient(PORT_A, `A-${i}`));
+      allClients.push(openClient(PORT_B, `B-${i}`));
+    }
+    const opened = await Promise.all(allClients);
+
+    // Wait until every single client on BOTH servers receives at least TARGET_DELIVERIES balls
+    const deadline = Date.now() + 25_000;
+    while (Date.now() < deadline) {
+      const done = opened.every((c) => new Set(c.seqs).size >= TARGET_DELIVERIES);
+      if (done) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+
+    let missing = 0;
+    let duplicates = 0;
+    let outOfOrder = 0;
+
+    const expectedStart = startSeq + 1;
+    const expected = [];
+    for (let s = expectedStart; s < expectedStart + TARGET_DELIVERIES; s++) expected.push(s);
+
+    for (const c of opened) {
+      const filtered = c.seqs.filter(
+        (s) => s >= expectedStart && s < expectedStart + TARGET_DELIVERIES,
+      );
+      const seen = new Set();
+      let prev = -1;
+      for (const s of filtered) {
+        if (seen.has(s)) duplicates += 1;
+        seen.add(s);
+        if (s < prev) outOfOrder += 1;
+        prev = s;
+      }
+      for (const e of expected) {
+        if (!seen.has(e)) missing += 1;
+      }
+      c.ws.close();
+    }
+
+    console.log(
+      JSON.stringify(
+        {
+          portA: PORT_A,
+          portB: PORT_B,
+          clientsPerServer: CLIENTS_PER_SERVER,
+          totalClients: opened.length,
+          expectedRange: `${expected[0]}-${expected[expected.length - 1]}`,
+          targetDeliveries: TARGET_DELIVERIES,
+          missing,
+          duplicates,
+          outOfOrder,
+          passed: missing === 0 && duplicates === 0 && outOfOrder === 0,
+        },
+        null,
+        2,
+      ),
+    );
+
+    if (missing > 0 || duplicates > 0 || outOfOrder > 0) {
+      process.exitCode = 1;
+    }
+  } finally {
+    procA.kill('SIGTERM');
+    procB.kill('SIGTERM');
+  }
+}
+
+await main();

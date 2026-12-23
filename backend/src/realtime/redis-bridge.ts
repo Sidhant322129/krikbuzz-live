@@ -6,7 +6,10 @@ import type { Logger } from '../utils/logger.js';
 
 export const REDIS_REALTIME_CHANNEL = 'krikbuzz:realtime:events';
 
+export const REDIS_ENVELOPE_VERSION = 1;
+
 export interface RedisEnvelope {
+  readonly version: typeof REDIS_ENVELOPE_VERSION;
   readonly originInstanceId: string;
   readonly kind: 'ball' | 'event';
   readonly payload: BallWsMessage | NonBallBroadcastMessage;
@@ -40,6 +43,7 @@ export function parseRemoteRedisEnvelope(
   try {
     const parsed = JSON.parse(raw) as Partial<RedisEnvelope>;
     if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.version !== REDIS_ENVELOPE_VERSION) return null;
     if (typeof parsed.originInstanceId !== 'string' || !parsed.originInstanceId) return null;
     if (parsed.originInstanceId === localInstanceId) return null;
     if (parsed.kind !== 'ball' && parsed.kind !== 'event') return null;
@@ -129,6 +133,7 @@ export async function createRedisRealtimeBridge(
     async publishBall(message: BallWsMessage): Promise<void> {
       if (!connected || !pubClient.isOpen) return;
       const envelope: RedisEnvelope = {
+        version: REDIS_ENVELOPE_VERSION,
         originInstanceId: instanceId,
         kind: 'ball',
         payload: message,
@@ -144,6 +149,7 @@ export async function createRedisRealtimeBridge(
     async publishMatchEvent(message: NonBallBroadcastMessage): Promise<void> {
       if (!connected || !pubClient.isOpen) return;
       const envelope: RedisEnvelope = {
+        version: REDIS_ENVELOPE_VERSION,
         originInstanceId: instanceId,
         kind: 'event',
         payload: message,
