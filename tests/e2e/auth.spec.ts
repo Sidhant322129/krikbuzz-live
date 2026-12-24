@@ -111,14 +111,14 @@ test('signup, refresh persistence, logout, invalid login, and responsive screens
     );
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'login-dark-1440.png'), fullPage: true });
-
-  await page.getByRole('button', { name: /switch to light theme/i }).click();
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, 'login-light-1440.png'),
     fullPage: true,
   });
+
   await page.getByRole('button', { name: /switch to dark theme/i }).click();
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'login-dark-1440.png'), fullPage: true });
+  await page.getByRole('button', { name: /switch to light theme/i }).click();
 
   // Navigate to /signup and verify mobile layout + password toggle + signup flow
   await page.setViewportSize({ width: 375, height: 667 });
@@ -139,14 +139,15 @@ test('signup, refresh persistence, logout, invalid login, and responsive screens
   await expect(page.getByLabel(/^password$/i)).toHaveAttribute('type', 'text');
 
   await page.getByRole('button', { name: /create account/i }).click();
-  await expect(page.getByRole('button', { name: /sign out/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /demo fan/i })).toBeVisible();
 
   // Session persists across refresh via sessionStorage + /api/auth/me
   await page.reload();
-  await expect(page.getByRole('button', { name: /sign out/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /demo fan/i })).toBeVisible();
 
-  // Logout
-  await page.getByRole('button', { name: /sign out/i }).click();
+  // Logout via account dropdown menu
+  await page.getByRole('button', { name: /demo fan/i }).click();
+  await page.getByRole('menuitem', { name: /sign out/i }).click();
   await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
 
   // Invalid login feedback

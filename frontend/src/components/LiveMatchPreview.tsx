@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -22,19 +22,30 @@ import { useCricketEventController } from '../hooks/useCricketEventController';
 import { useMatchUi } from '../context/MatchUiContext';
 import { shareOrDownloadScorecard } from '../lib/share-scorecard';
 import { loadOfflineScorecard, saveOfflineScorecard } from '../lib/offline-scorecard';
-import { ScoreboardSkeleton } from './Skeletons';
+import { PanelSkeleton, ScoreboardSkeleton } from './Skeletons';
 import { MatchHeroScoreboard } from './MatchHeroScoreboard';
 import { AtTheCreaseCard } from './AtTheCreaseCard';
 import { PredictionPanel } from './PredictionPanel';
 import { StreakCard } from './StreakCard';
 import { LeaderboardCard } from './LeaderboardCard';
-import { FanChatPanel } from './FanChatPanel';
 import { AiCommentaryFeed } from './AiCommentaryFeed';
-import { AskTheMatchPanel } from './AskTheMatchPanel';
-import { InningsSummaryCard } from './InningsSummaryCard';
-import { ScorecardPanel } from './ScorecardPanel';
-import { MatchAnalyticsPanel } from './MatchAnalyticsPanel';
 import { WhatDidIMissBanner } from './WhatDidIMissBanner';
+
+const MatchAnalyticsPanel = lazy(() =>
+  import('./MatchAnalyticsPanel').then((m) => ({ default: m.MatchAnalyticsPanel })),
+);
+const ScorecardPanel = lazy(() =>
+  import('./ScorecardPanel').then((m) => ({ default: m.ScorecardPanel })),
+);
+const FanChatPanel = lazy(() =>
+  import('./FanChatPanel').then((m) => ({ default: m.FanChatPanel })),
+);
+const AskTheMatchPanel = lazy(() =>
+  import('./AskTheMatchPanel').then((m) => ({ default: m.AskTheMatchPanel })),
+);
+const InningsSummaryCard = lazy(() =>
+  import('./InningsSummaryCard').then((m) => ({ default: m.InningsSummaryCard })),
+);
 
 interface ScorecardSnapshot {
   matchId: string;
@@ -71,7 +82,7 @@ const STATUS_STYLE: Record<WsConnectionState, { label: string; dot: string; clas
   LIVE: {
     label: 'LIVE',
     dot: 'bg-[var(--kb-accent)]',
-    className: 'bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]',
+    className: 'bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]',
   },
   CONNECTING: {
     label: 'CONNECTING',
@@ -86,7 +97,7 @@ const STATUS_STYLE: Record<WsConnectionState, { label: string; dot: string; clas
   CATCHING_UP: {
     label: 'CATCHING UP',
     dot: 'bg-[var(--kb-four)]',
-    className: 'bg-[var(--kb-four-soft)] text-[var(--kb-four)]',
+    className: 'bg-[var(--kb-four-soft)] text-[var(--kb-four-text)]',
   },
   OFFLINE: {
     label: 'OFFLINE',
@@ -144,6 +155,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const [userPredictionStats, setUserPredictionStats] = useState<
     MyPredictionsResponse['stats'] | null
   >(null);
+  const [backLive, setBackLive] = useState(false);
 
   const scoreboardRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
@@ -154,6 +166,8 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const reconcilePendingCycleRef = useRef<string | null>(null);
   const reconcileTimerRef = useRef<number | null>(null);
   const snapshotCycleRef = useRef<string | null>(null);
+  const prevStreamStatusRef = useRef<WsConnectionState | null>(null);
+  const prevBatterRunsRef = useRef<{ cycleId: string; runs: Map<string, number> } | null>(null);
 
   const { setActiveSectionId, setFocusMode: setUiFocusMode } = useMatchUi();
   const {
@@ -255,12 +269,71 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
 
   const stream = useMatchStream(matchId, initialStreamSince);
 
-  const { activeEvent } = useCricketEventController({
+  const { activeEvent, triggerCustomEvent } = useCricketEventController({
     matchId,
     latestBall: stream.latestBall,
     enabled: prefs.celebrationsEnabled && !prefs.lowDataMode && !prefs.motionReduced,
     baselineSeq: initialStreamSince,
   });
+
+  // Brief "Back live" confirmation badge strictly when recovering from an outage/catch-up state.
+  useEffect(() => {
+    const prev = prevStreamStatusRef.current;
+    prevStreamStatusRef.current = stream.status;
+    if (
+      prev &&
+      (prev === 'RECONNECTING' || prev === 'CATCHING_UP' || prev === 'OFFLINE') &&
+      stream.status === 'LIVE'
+    ) {
+      setBackLive(true);
+      const id = window.setTimeout(() => setBackLive(false), 2400);
+      return () => window.clearTimeout(id);
+    }
+    return undefined;
+  }, [stream.status]);
+
+  // Detect live batter milestones (50 / 100) across consecutive reconciled snapshots in same cycle.
+  useEffect(() => {
+    if (!snapshot?.cycleId || !snapshot.innings || initialStreamSince === null) return;
+    if (snapshot.lastSeq <= initialStreamSince) {
+      const seed = new Map<string, number>();
+      for (const inn of snapshot.innings) {
+        for (const bat of inn.batting) seed.set(`${inn.inningsNumber}:${bat.playerId}`, bat.runs);
+      }
+      prevBatterRunsRef.current = { cycleId: snapshot.cycleId, runs: seed };
+      return;
+    }
+
+    const prev = prevBatterRunsRef.current;
+    const nextMap = new Map<string, number>();
+    for (const inn of snapshot.innings) {
+      for (const bat of inn.batting) {
+        const key = `${inn.inningsNumber}:${bat.playerId}`;
+        nextMap.set(key, bat.runs);
+        if (prev && prev.cycleId === snapshot.cycleId) {
+          const oldRuns = prev.runs.get(key) ?? 0;
+          if (oldRuns < 100 && bat.runs >= 100) {
+            triggerCustomEvent({
+              dedupeKey: `${matchId}:${snapshot.cycleId}:century:${key}`,
+              kind: 'century',
+              headline: 'CENTURY',
+              subline: `${bat.name} · ${bat.runs} (${bat.ballsFaced})`,
+              seq: snapshot.lastSeq,
+            });
+          } else if (oldRuns < 50 && bat.runs >= 50) {
+            triggerCustomEvent({
+              dedupeKey: `${matchId}:${snapshot.cycleId}:fifty:${key}`,
+              kind: 'fifty',
+              headline: 'FIFTY',
+              subline: `${bat.name} · ${bat.runs} (${bat.ballsFaced})`,
+              seq: snapshot.lastSeq,
+            });
+          }
+        }
+      }
+    }
+    prevBatterRunsRef.current = { cycleId: snapshot.cycleId, runs: nextMap };
+  }, [snapshot, matchId, initialStreamSince, triggerCustomEvent]);
 
   // Throttled scorecard reconciler: at most 1 request in flight, ~1s interval,
   // never aborts an in-flight request when rapid balls arrive, and always catches up
@@ -646,6 +719,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
             onToggleMotion={toggleMotionReduced}
             onToggleFocus={toggleFocusMode}
             latestSeq={currentSeq}
+            baselineSeq={initialStreamSince}
+            latestBallReplayed={Boolean(stream.latestBall?.replayed)}
+            backLive={backLive}
             cycleId={currentCycleId}
           />
           <AiCommentaryFeed
@@ -700,6 +776,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 onToggleMotion={toggleMotionReduced}
                 onToggleFocus={toggleFocusMode}
                 latestSeq={currentSeq}
+                baselineSeq={initialStreamSince}
+                latestBallReplayed={Boolean(stream.latestBall?.replayed)}
+                backLive={backLive}
                 cycleId={currentCycleId}
               />
             </div>
@@ -732,16 +811,19 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
 
             {/* Row 2, Col 2: Run flow (Orange rounded bars / Green cumulative line) */}
             <div className={`${mobileTab === 'stats' ? 'block' : 'hidden md:block'}`}>
-              <MatchAnalyticsPanel
-                innings={snapshot.innings ?? []}
-                currentInningsNumber={inningsNumber}
-              />
+              <Suspense fallback={<PanelSkeleton lines={5} />}>
+                <MatchAnalyticsPanel
+                  innings={snapshot.innings ?? []}
+                  currentInningsNumber={inningsNumber}
+                />
+              </Suspense>
             </div>
 
             {/* Row 2–3, Col 3: Streak (real authenticated data only) + Leaderboard */}
             <aside
+              id="section-leaderboard"
               aria-label="Prediction streak and leaderboard"
-              className={`flex flex-col gap-[18px] lg:col-start-3 lg:row-span-2 lg:row-start-2 ${
+              className={`flex scroll-mt-24 flex-col gap-[18px] lg:col-start-3 lg:row-span-2 lg:row-start-2 ${
                 mobileTab === 'predict' ? 'flex' : 'hidden md:flex'
               }`}
             >
@@ -754,7 +836,10 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
             </aside>
 
             {/* Row 3, Col 1–2: Ball-by-ball Commentary */}
-            <div className={`md:col-span-2 ${mobileTab === 'live' ? 'block' : 'hidden md:block'}`}>
+            <div
+              id="section-commentary"
+              className={`scroll-mt-24 md:col-span-2 ${mobileTab === 'live' ? 'block' : 'hidden md:block'}`}
+            >
               <AiCommentaryFeed
                 matchId={matchId}
                 reconnectCount={stream.reconnectCount}
@@ -767,24 +852,28 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
 
           {/* Grounded Match Highlights (shown only when summaries exist) */}
           <div className={mobileTab === 'live' ? 'block' : 'hidden md:block'}>
-            <InningsSummaryCard
-              matchId={matchId}
-              reconnectCount={stream.reconnectCount}
-              lastSummaryReady={stream.lastSummaryReady}
-            />
+            <Suspense fallback={null}>
+              <InningsSummaryCard
+                matchId={matchId}
+                reconnectCount={stream.reconnectCount}
+                lastSummaryReady={stream.lastSummaryReady}
+              />
+            </Suspense>
           </div>
 
           {/* Full MCC-Reconciled Scorecard */}
           <div className={mobileTab === 'scorecard' ? 'block' : 'hidden md:block'}>
-            <ScorecardPanel
-              innings={snapshot.innings ?? []}
-              homeTeam={snapshot.homeTeam}
-              awayTeam={snapshot.awayTeam}
-              targetRuns={snapshot.targetRuns}
-              requiredRunRate={snapshot.requiredRunRate}
-              result={snapshot.result}
-              currentInningsNumber={inningsNumber}
-            />
+            <Suspense fallback={<PanelSkeleton lines={6} />}>
+              <ScorecardPanel
+                innings={snapshot.innings ?? []}
+                homeTeam={snapshot.homeTeam}
+                awayTeam={snapshot.awayTeam}
+                targetRuns={snapshot.targetRuns}
+                requiredRunRate={snapshot.requiredRunRate}
+                result={snapshot.result}
+                currentInningsNumber={inningsNumber}
+              />
+            </Suspense>
           </div>
 
           {/* Discussion Row: Fan Chat + Ask the Match (items-start prevents half-empty stretch!) */}
@@ -831,17 +920,21 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
             </div>
 
             <div className={railTab === 'chat' ? 'block' : 'hidden lg:block'}>
-              <FanChatPanel
-                matchId={matchId}
-                connectionStatus={stream.status}
-                reconnectCount={stream.reconnectCount}
-                lastChatMessage={stream.lastChatMessage}
-                latestBall={stream.latestBall}
-              />
+              <Suspense fallback={<PanelSkeleton lines={4} />}>
+                <FanChatPanel
+                  matchId={matchId}
+                  connectionStatus={stream.status}
+                  reconnectCount={stream.reconnectCount}
+                  lastChatMessage={stream.lastChatMessage}
+                  latestBall={stream.latestBall}
+                />
+              </Suspense>
             </div>
 
             <div id="section-ask" className={railTab === 'ask' ? 'block' : 'hidden lg:block'}>
-              <AskTheMatchPanel matchId={matchId} />
+              <Suspense fallback={<PanelSkeleton lines={4} />}>
+                <AskTheMatchPanel matchId={matchId} />
+              </Suspense>
             </div>
           </div>
         </>
@@ -869,7 +962,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 h-[3px] w-8 rounded-full bg-[var(--kb-accent)]"
+                    className="kb-animate-nav-indicator absolute top-0 h-[3px] w-8 origin-center rounded-full bg-[var(--kb-accent)]"
                   />
                 )}
                 <Icon className="h-[18px] w-[18px]" aria-hidden="true" />

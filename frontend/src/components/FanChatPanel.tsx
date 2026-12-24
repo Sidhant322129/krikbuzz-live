@@ -18,6 +18,9 @@ interface FanChatPanelProps {
   lastChatMessage: ChatWsMessage | null;
   latestBall?: BallWsMessage | null;
   embedded?: boolean;
+  fullPage?: boolean;
+  externalDraft?: string;
+  onDraftChange?: (val: string) => void;
 }
 
 interface ChatEventSeparator {
@@ -54,13 +57,18 @@ export function FanChatPanel({
   lastChatMessage,
   latestBall,
   embedded = false,
+  fullPage = false,
+  externalDraft,
+  onDraftChange,
 }: FanChatPanelProps) {
   const { user, token } = useAuth();
   const [messages, setMessages] = useState<PublicChatMessage[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [localDraft, setLocalDraft] = useState('');
+  const draft = externalDraft !== undefined ? externalDraft : localDraft;
+  const setDraft = onDraftChange ?? setLocalDraft;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -220,25 +228,39 @@ export function FanChatPanel({
 
   return (
     <section
-      aria-labelledby="fan-chat-heading"
-      className={embedded ? 'flex flex-col p-4 sm:p-5' : 'kb-card flex flex-col p-6'}
+      aria-label="Live fan chat messages"
+      className={
+        embedded
+          ? 'flex flex-col p-4 sm:p-5'
+          : fullPage
+            ? 'kb-card kb-card-pad flex min-h-[280px] max-h-[68vh] flex-col'
+            : 'kb-card kb-card-pad flex flex-col'
+      }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]">
-            <MessageSquare className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div>
-            <h2
-              id="fan-chat-heading"
-              className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
-            >
-              Fan chat
-            </h2>
-            <p className="text-[12px] text-[var(--kb-text-muted)]">AI-moderated live discussion</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
+        {fullPage ? (
+          <p className="text-[13px] font-semibold text-[var(--kb-text-secondary)]">
+            {messages.length} message{messages.length === 1 ? '' : 's'} loaded · AI-moderated
+          </p>
+        ) : (
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 items-center justify-center rounded-full bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]">
+              <MessageSquare className="size-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2
+                id="fan-chat-heading"
+                className="text-[18px] font-bold tracking-[-0.035em] text-[var(--kb-text)]"
+              >
+                Fan chat
+              </h2>
+              <p className="text-[12px] text-[var(--kb-text-muted)]">
+                AI-moderated live discussion
+              </p>
+            </div>
           </div>
-        </div>
-        <span className="rounded-full bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text-secondary)] uppercase">
+        )}
+        <span className="rounded-full bg-[var(--kb-surface-elevated)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-text-secondary)] uppercase">
           {connectionStatus}
         </span>
       </div>
@@ -250,7 +272,9 @@ export function FanChatPanel({
       <div
         ref={listRef}
         onScroll={handleScroll}
-        className="kb-scroll mt-3.5 flex h-72 flex-col gap-2 overflow-y-auto pr-1"
+        className={`kb-scroll mt-2 flex flex-col gap-2 overflow-y-auto pr-1 ${
+          fullPage ? 'min-h-[260px] flex-1' : 'max-h-[300px] min-h-[140px]'
+        }`}
       >
         {nextCursor && (
           <button
@@ -280,38 +304,36 @@ export function FanChatPanel({
             return (
               <div
                 key={msg.id}
-                className={`flex items-start gap-2.5 rounded-xl px-3 py-2 text-sm ${
+                className={`flex w-fit max-w-[88%] items-start gap-2.5 rounded-[16px] px-3 py-2 text-sm sm:max-w-[78%] ${
                   shouldAnimate ? 'kb-animate-enter' : ''
-                } ${isOwn ? 'bg-[var(--kb-accent-soft)]' : 'bg-[var(--kb-surface-elevated)]/70'}`}
+                } ${isOwn ? 'ml-auto flex-row-reverse bg-[var(--kb-accent-soft)]' : 'mr-auto bg-[var(--kb-surface-elevated)]'}`}
               >
                 <span
                   aria-hidden="true"
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${
-                    isOwn
-                      ? 'bg-[var(--kb-accent)] text-[#080D16]'
-                      : 'bg-[var(--kb-surface)] text-[var(--kb-text-secondary)]'
+                  className={`flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                    isOwn ? 'bg-[var(--kb-accent)] text-[var(--kb-accent-ink)]' : 'kb-face-blue'
                   }`}
                 >
                   {getInitials(msg.displayName)}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                     <span className="truncate text-xs font-bold text-[var(--kb-text)]">
                       {msg.displayName}
                       {isOwn && (
-                        <span className="ml-1.5 rounded bg-[var(--kb-accent)] px-1.5 py-0.5 text-xs font-bold text-[#080D16]">
+                        <span className="ml-1.5 rounded-full bg-[var(--kb-accent)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--kb-accent-ink)]">
                           You
                         </span>
                       )}
                     </span>
-                    <span className="kb-num font-mono text-xs text-[var(--kb-text-muted)]">
+                    <span className="kb-num font-mono text-[11px] text-[var(--kb-text-muted)]">
                       {new Date(msg.createdAt).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
                     </span>
                   </div>
-                  <p className="mt-0.5 break-words text-xs leading-relaxed text-[var(--kb-text-secondary)] sm:text-sm">
+                  <p className="mt-0.5 break-words text-[13px] leading-relaxed text-[var(--kb-text-secondary)]">
                     {msg.text}
                   </p>
                 </div>
@@ -339,7 +361,7 @@ export function FanChatPanel({
         <button
           type="button"
           onClick={scrollToBottom}
-          className="kb-press mt-2 self-center rounded-full bg-[var(--kb-accent)] px-3 py-1 text-[11px] font-bold text-[#080D16]"
+          className="kb-press mt-2 self-center rounded-full bg-[var(--kb-accent)] px-3.5 py-1.5 text-[11px] font-bold text-[var(--kb-accent-ink)]"
         >
           {newWhileScrolledUp} new message{newWhileScrolledUp > 1 ? 's' : ''} ↓
         </button>

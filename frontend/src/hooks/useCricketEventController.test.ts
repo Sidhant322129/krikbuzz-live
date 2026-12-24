@@ -107,4 +107,70 @@ describe('useCricketEventController', () => {
 
     expect(result.current.activeEvent).toBeNull();
   });
+
+  it('triggers over_complete, innings_end, and deduplicated milestone events strictly on live transitions', () => {
+    vi.useFakeTimers();
+
+    const { result, rerender } = renderHook(
+      ({ ball }) =>
+        useCricketEventController({
+          matchId: 'demo',
+          latestBall: ball,
+          enabled: true,
+          baselineSeq: 100,
+        }),
+      { initialProps: { ball: null as BallWsMessage | null } },
+    );
+
+    // Legal ball 6 completes the over
+    rerender({
+      ball: makeBall({
+        seq: 101,
+        overNumber: 2,
+        legalBallCount: 6,
+        isLegalDelivery: true,
+        batterRuns: 1,
+        totalRuns: 1,
+      }),
+    });
+    expect(result.current.activeEvent?.kind).toBe('over_complete');
+    expect(result.current.activeEvent?.headline).toBe('OVER 3 COMPLETE');
+
+    // Innings transition from 1 -> 2 in the same cycle
+    rerender({
+      ball: makeBall({
+        seq: 102,
+        inningsNumber: 2,
+        overNumber: 0,
+        legalBallCount: 1,
+      }),
+    });
+    expect(result.current.activeEvent?.kind).toBe('innings_end');
+
+    // Custom batter milestone (fifty), deduplicated
+    act(() => {
+      result.current.triggerCustomEvent({
+        dedupeKey: 'demo:cycle-1:fifty:p1',
+        kind: 'fifty',
+        headline: 'FIFTY',
+        subline: 'R. Sharma · 52 runs',
+        seq: 103,
+      });
+    });
+    expect(result.current.activeEvent?.kind).toBe('fifty');
+    act(() => {
+      vi.advanceTimersByTime(3600);
+    });
+    expect(result.current.activeEvent).toBeNull();
+    act(() => {
+      result.current.triggerCustomEvent({
+        dedupeKey: 'demo:cycle-1:fifty:p1',
+        kind: 'fifty',
+        headline: 'FIFTY',
+        subline: 'R. Sharma · 52 runs',
+        seq: 103,
+      });
+    });
+    expect(result.current.activeEvent).toBeNull();
+  });
 });

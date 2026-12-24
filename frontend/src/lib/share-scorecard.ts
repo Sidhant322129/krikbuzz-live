@@ -28,21 +28,21 @@ export async function shareOrDownloadScorecard(
   const ctx = canvas.getContext('2d');
   if (!ctx) return 'unsupported';
 
-  // Background — deep midnight navy
-  ctx.fillStyle = '#080D16';
+  // Background — deep graphite matching Krikbuzz Live visual identity
+  ctx.fillStyle = '#111312';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Subtle top accent gradient bar
+  // Subtle top accent gradient bar (emerald -> lime -> amber)
   const grad = ctx.createLinearGradient(0, 0, 1200, 0);
-  grad.addColorStop(0, '#24D69A');
-  grad.addColorStop(0.55, '#38BDF8');
-  grad.addColorStop(1, '#FBBF24');
+  grad.addColorStop(0, '#00875A');
+  grad.addColorStop(0.55, '#B9F56A');
+  grad.addColorStop(1, '#FF971F');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1200, 8);
 
   // Inner surface card
-  ctx.fillStyle = '#101925';
-  ctx.strokeStyle = '#26364A';
+  ctx.fillStyle = '#171918';
+  ctx.strokeStyle = '#2C312E';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.roundRect(56, 56, 1088, 518, 28);
@@ -50,23 +50,23 @@ export async function shareOrDownloadScorecard(
   ctx.stroke();
 
   // Brand wordmark
-  ctx.fillStyle = '#24D69A';
-  ctx.font = 'bold 26px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#B9F56A';
+  ctx.font = 'bold 26px "Plus Jakarta Sans", "DM Sans", system-ui, sans-serif';
   ctx.fillText('KRIKBUZZ LIVE', 104, 124);
 
-  ctx.fillStyle = '#93A4BA';
-  ctx.font = '600 18px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#B8BCB9';
+  ctx.font = '600 18px "DM Sans", system-ui, sans-serif';
   ctx.fillText(`INNINGS ${data.inningsNumber}  ·  VERIFIED SEQ #${data.lastSeq}`, 104, 160);
 
   // Match title
-  ctx.fillStyle = '#F5F7FA';
-  ctx.font = 'bold 34px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 34px "Plus Jakarta Sans", system-ui, sans-serif';
   const truncatedTitle = data.title.length > 52 ? `${data.title.slice(0, 49)}…` : data.title;
   ctx.fillText(truncatedTitle, 104, 224);
 
   // Hero Score
-  ctx.fillStyle = '#24D69A';
-  ctx.font = '800 128px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#B9F56A';
+  ctx.font = '800 128px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText(`${data.totalRuns}/${data.wickets}`, 104, 382);
 
   // Overs & CRR

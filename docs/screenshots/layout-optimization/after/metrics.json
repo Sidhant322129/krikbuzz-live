@@ -1,0 +1,1311 @@
+{
+  "mode": "after",
+  "baseUrl": "http://127.0.0.1:3029",
+  "capturedAt": "2026-12-24T05:04:44.751Z",
+  "consoleErrors": [],
+  "pageErrors": [],
+  "wsConnectionsDuringNav": {
+    "before": 1,
+    "after": 1,
+    "delta": 0
+  },
+  "viewports": {
+    "320x568": {
+      "overflowX": false,
+      "scrollWidth": 320,
+      "innerWidth": 320,
+      "scrollHeight": 2784,
+      "headerHeight": 65,
+      "mainWidth": 320,
+      "mainX": 0,
+      "footerTop": 2649,
+      "boxes": {
+        "hero": {
+          "x": 12,
+          "y": 77,
+          "w": 296,
+          "h": 450,
+          "bottom": 527,
+          "right": 308
+        },
+        "predict": {
+          "x": 12,
+          "y": 1648,
+          "w": 296,
+          "h": 288,
+          "bottom": 1936,
+          "right": 308
+        },
+        "players": {
+          "x": 12,
+          "y": 543,
+          "w": 296,
+          "h": 326,
+          "bottom": 869,
+          "right": 308
+        },
+        "analytics": {
+          "x": 12,
+          "y": 1952,
+          "w": 296,
+          "h": 345,
+          "bottom": 2296,
+          "right": 308
+        },
+        "leaderboard": {
+          "x": 12,
+          "y": 2312,
+          "w": 296,
+          "h": 316,
+          "bottom": 2629,
+          "right": 308
+        },
+        "commentary": {
+          "x": 12,
+          "y": 885,
+          "w": 296,
+          "h": 496,
+          "bottom": 1381,
+          "right": 308
+        },
+        "explore": {
+          "x": 12,
+          "y": 1397,
+          "w": 296,
+          "h": 235,
+          "bottom": 1632,
+          "right": 308
+        },
+        "chartSvg": {
+          "x": 26,
+          "y": 2044,
+          "w": 268,
+          "h": 180,
+          "bottom": 2224,
+          "right": 294
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 16,
+        "playersToCommentary": 16,
+        "commentaryToExplore": 16,
+        "predictToAnalytics": 16,
+        "analyticsToLeaderboard": 16,
+        "columnBalanceDelta": 997
+      },
+      "chartRatio": 1.49,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "360x800": {
+      "overflowX": false,
+      "scrollWidth": 360,
+      "innerWidth": 360,
+      "scrollHeight": 2640,
+      "headerHeight": 65,
+      "mainWidth": 360,
+      "mainX": 0,
+      "footerTop": 2505,
+      "boxes": {
+        "hero": {
+          "x": 12,
+          "y": 77,
+          "w": 336,
+          "h": 424,
+          "bottom": 501,
+          "right": 348
+        },
+        "predict": {
+          "x": 12,
+          "y": 1528,
+          "w": 336,
+          "h": 288,
+          "bottom": 1816,
+          "right": 348
+        },
+        "players": {
+          "x": 12,
+          "y": 517,
+          "w": 336,
+          "h": 326,
+          "bottom": 842,
+          "right": 348
+        },
+        "analytics": {
+          "x": 12,
+          "y": 1832,
+          "w": 336,
+          "h": 356,
+          "bottom": 2188,
+          "right": 348
+        },
+        "leaderboard": {
+          "x": 12,
+          "y": 2204,
+          "w": 336,
+          "h": 281,
+          "bottom": 2485,
+          "right": 348
+        },
+        "commentary": {
+          "x": 12,
+          "y": 858,
+          "w": 336,
+          "h": 421,
+          "bottom": 1279,
+          "right": 348
+        },
+        "explore": {
+          "x": 12,
+          "y": 1295,
+          "w": 336,
+          "h": 217,
+          "bottom": 1512,
+          "right": 348
+        },
+        "chartSvg": {
+          "x": 26,
+          "y": 1925,
+          "w": 308,
+          "h": 191,
+          "bottom": 2116,
+          "right": 334
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 16,
+        "playersToCommentary": 16,
+        "commentaryToExplore": 16,
+        "predictToAnalytics": 16,
+        "analyticsToLeaderboard": 16,
+        "columnBalanceDelta": 973
+      },
+      "chartRatio": 1.61,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "375x812": {
+      "overflowX": false,
+      "scrollWidth": 375,
+      "innerWidth": 375,
+      "scrollHeight": 2594,
+      "headerHeight": 65,
+      "mainWidth": 375,
+      "mainX": 0,
+      "footerTop": 2459,
+      "boxes": {
+        "hero": {
+          "x": 12,
+          "y": 77,
+          "w": 351,
+          "h": 397,
+          "bottom": 474,
+          "right": 363
+        },
+        "predict": {
+          "x": 12,
+          "y": 1473,
+          "w": 351,
+          "h": 288,
+          "bottom": 1761,
+          "right": 363
+        },
+        "players": {
+          "x": 12,
+          "y": 490,
+          "w": 351,
+          "h": 297,
+          "bottom": 787,
+          "right": 363
+        },
+        "analytics": {
+          "x": 12,
+          "y": 1777,
+          "w": 351,
+          "h": 365,
+          "bottom": 2142,
+          "right": 363
+        },
+        "leaderboard": {
+          "x": 12,
+          "y": 2158,
+          "w": 351,
+          "h": 281,
+          "bottom": 2439,
+          "right": 363
+        },
+        "commentary": {
+          "x": 12,
+          "y": 803,
+          "w": 351,
+          "h": 421,
+          "bottom": 1224,
+          "right": 363
+        },
+        "explore": {
+          "x": 12,
+          "y": 1240,
+          "w": 351,
+          "h": 217,
+          "bottom": 1457,
+          "right": 363
+        },
+        "chartSvg": {
+          "x": 26,
+          "y": 1870,
+          "w": 323,
+          "h": 200,
+          "bottom": 2070,
+          "right": 349
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 16,
+        "playersToCommentary": 16,
+        "commentaryToExplore": 16,
+        "predictToAnalytics": 16,
+        "analyticsToLeaderboard": 16,
+        "columnBalanceDelta": 982
+      },
+      "chartRatio": 1.61,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "390x844": {
+      "overflowX": false,
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "scrollHeight": 2576,
+      "headerHeight": 65,
+      "mainWidth": 390,
+      "mainX": 0,
+      "footerTop": 2441,
+      "boxes": {
+        "hero": {
+          "x": 12,
+          "y": 77,
+          "w": 366,
+          "h": 370,
+          "bottom": 447,
+          "right": 378
+        },
+        "predict": {
+          "x": 12,
+          "y": 1446,
+          "w": 366,
+          "h": 288,
+          "bottom": 1734,
+          "right": 378
+        },
+        "players": {
+          "x": 12,
+          "y": 463,
+          "w": 366,
+          "h": 297,
+          "bottom": 760,
+          "right": 378
+        },
+        "analytics": {
+          "x": 12,
+          "y": 1750,
+          "w": 366,
+          "h": 375,
+          "bottom": 2124,
+          "right": 378
+        },
+        "leaderboard": {
+          "x": 12,
+          "y": 2140,
+          "w": 366,
+          "h": 281,
+          "bottom": 2421,
+          "right": 378
+        },
+        "commentary": {
+          "x": 12,
+          "y": 776,
+          "w": 366,
+          "h": 421,
+          "bottom": 1197,
+          "right": 378
+        },
+        "explore": {
+          "x": 12,
+          "y": 1213,
+          "w": 366,
+          "h": 217,
+          "bottom": 1430,
+          "right": 378
+        },
+        "chartSvg": {
+          "x": 26,
+          "y": 1842,
+          "w": 338,
+          "h": 210,
+          "bottom": 2052,
+          "right": 364
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 16,
+        "playersToCommentary": 16,
+        "commentaryToExplore": 16,
+        "predictToAnalytics": 16,
+        "analyticsToLeaderboard": 16,
+        "columnBalanceDelta": 991
+      },
+      "chartRatio": 1.61,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "414x896": {
+      "overflowX": false,
+      "scrollWidth": 414,
+      "innerWidth": 414,
+      "scrollHeight": 2555,
+      "headerHeight": 65,
+      "mainWidth": 414,
+      "mainX": 0,
+      "footerTop": 2420,
+      "boxes": {
+        "hero": {
+          "x": 12,
+          "y": 77,
+          "w": 390,
+          "h": 370,
+          "bottom": 447,
+          "right": 402
+        },
+        "predict": {
+          "x": 12,
+          "y": 1414,
+          "w": 390,
+          "h": 288,
+          "bottom": 1702,
+          "right": 402
+        },
+        "players": {
+          "x": 12,
+          "y": 463,
+          "w": 390,
+          "h": 297,
+          "bottom": 760,
+          "right": 402
+        },
+        "analytics": {
+          "x": 12,
+          "y": 1718,
+          "w": 390,
+          "h": 385,
+          "bottom": 2103,
+          "right": 402
+        },
+        "leaderboard": {
+          "x": 12,
+          "y": 2119,
+          "w": 390,
+          "h": 281,
+          "bottom": 2400,
+          "right": 402
+        },
+        "commentary": {
+          "x": 12,
+          "y": 776,
+          "w": 390,
+          "h": 421,
+          "bottom": 1197,
+          "right": 402
+        },
+        "explore": {
+          "x": 12,
+          "y": 1213,
+          "w": 390,
+          "h": 186,
+          "bottom": 1398,
+          "right": 402
+        },
+        "chartSvg": {
+          "x": 26,
+          "y": 1811,
+          "w": 362,
+          "h": 220,
+          "bottom": 2031,
+          "right": 388
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 16,
+        "playersToCommentary": 16,
+        "commentaryToExplore": 16,
+        "predictToAnalytics": 16,
+        "analyticsToLeaderboard": 16,
+        "columnBalanceDelta": 1002
+      },
+      "chartRatio": 1.65,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "768x1024": {
+      "overflowX": false,
+      "scrollWidth": 768,
+      "innerWidth": 768,
+      "scrollHeight": 2381,
+      "headerHeight": 69,
+      "mainWidth": 768,
+      "mainX": 0,
+      "footerTop": 2266,
+      "boxes": {
+        "hero": {
+          "x": 20,
+          "y": 85,
+          "w": 728,
+          "h": 422,
+          "bottom": 507,
+          "right": 748
+        },
+        "predict": {
+          "x": 20,
+          "y": 1246,
+          "w": 728,
+          "h": 288,
+          "bottom": 1534,
+          "right": 748
+        },
+        "players": {
+          "x": 20,
+          "y": 523,
+          "w": 728,
+          "h": 196,
+          "bottom": 719,
+          "right": 748
+        },
+        "analytics": {
+          "x": 20,
+          "y": 1550,
+          "w": 728,
+          "h": 395,
+          "bottom": 1945,
+          "right": 748
+        },
+        "leaderboard": {
+          "x": 20,
+          "y": 1961,
+          "w": 728,
+          "h": 281,
+          "bottom": 2242,
+          "right": 748
+        },
+        "commentary": {
+          "x": 20,
+          "y": 735,
+          "w": 728,
+          "h": 342,
+          "bottom": 1077,
+          "right": 748
+        },
+        "explore": {
+          "x": 20,
+          "y": 1093,
+          "w": 728,
+          "h": 137,
+          "bottom": 1230,
+          "right": 748
+        },
+        "chartSvg": {
+          "x": 34,
+          "y": 1643,
+          "w": 700,
+          "h": 230,
+          "bottom": 1873,
+          "right": 734
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 16,
+        "playersToCommentary": 16,
+        "commentaryToExplore": 16,
+        "predictToAnalytics": 16,
+        "analyticsToLeaderboard": 16,
+        "columnBalanceDelta": 1012
+      },
+      "chartRatio": 3.04,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "1024x768": {
+      "overflowX": false,
+      "scrollWidth": 1024,
+      "innerWidth": 1024,
+      "scrollHeight": 1337,
+      "headerHeight": 69,
+      "mainWidth": 1024,
+      "mainX": 0,
+      "footerTop": 1282,
+      "boxes": {
+        "hero": {
+          "x": 24,
+          "y": 85,
+          "w": 645,
+          "h": 442,
+          "bottom": 527,
+          "right": 669
+        },
+        "predict": {
+          "x": 685,
+          "y": 85,
+          "w": 315,
+          "h": 291,
+          "bottom": 376,
+          "right": 1000
+        },
+        "players": {
+          "x": 24,
+          "y": 543,
+          "w": 645,
+          "h": 198,
+          "bottom": 741,
+          "right": 669
+        },
+        "analytics": {
+          "x": 685,
+          "y": 392,
+          "w": 315,
+          "h": 347,
+          "bottom": 739,
+          "right": 1000
+        },
+        "leaderboard": {
+          "x": 685,
+          "y": 755,
+          "w": 315,
+          "h": 284,
+          "bottom": 1039,
+          "right": 1000
+        },
+        "commentary": {
+          "x": 24,
+          "y": 757,
+          "w": 645,
+          "h": 345,
+          "bottom": 1102,
+          "right": 669
+        },
+        "explore": {
+          "x": 24,
+          "y": 1118,
+          "w": 645,
+          "h": 140,
+          "bottom": 1258,
+          "right": 669
+        },
+        "chartSvg": {
+          "x": 701,
+          "y": 486,
+          "w": 284,
+          "h": 180,
+          "bottom": 666,
+          "right": 985
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 16,
+        "playersToCommentary": 16,
+        "commentaryToExplore": 16,
+        "predictToAnalytics": 16,
+        "analyticsToLeaderboard": 16,
+        "columnBalanceDelta": 219
+      },
+      "chartRatio": 1.58,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "1280x720": {
+      "overflowX": false,
+      "scrollWidth": 1280,
+      "innerWidth": 1280,
+      "scrollHeight": 1274,
+      "headerHeight": 69,
+      "mainWidth": 1280,
+      "mainX": 0,
+      "footerTop": 1219,
+      "boxes": {
+        "hero": {
+          "x": 24,
+          "y": 85,
+          "w": 815,
+          "h": 442,
+          "bottom": 527,
+          "right": 839
+        },
+        "predict": {
+          "x": 859,
+          "y": 85,
+          "w": 397,
+          "h": 298,
+          "bottom": 383,
+          "right": 1256
+        },
+        "players": {
+          "x": 24,
+          "y": 547,
+          "w": 815,
+          "h": 139,
+          "bottom": 686,
+          "right": 839
+        },
+        "analytics": {
+          "x": 859,
+          "y": 403,
+          "w": 397,
+          "h": 395,
+          "bottom": 798,
+          "right": 1256
+        },
+        "leaderboard": {
+          "x": 859,
+          "y": 818,
+          "w": 397,
+          "h": 292,
+          "bottom": 1110,
+          "right": 1256
+        },
+        "commentary": {
+          "x": 24,
+          "y": 706,
+          "w": 815,
+          "h": 353,
+          "bottom": 1059,
+          "right": 839
+        },
+        "explore": {
+          "x": 24,
+          "y": 1079,
+          "w": 815,
+          "h": 116,
+          "bottom": 1195,
+          "right": 839
+        },
+        "chartSvg": {
+          "x": 878,
+          "y": 501,
+          "w": 359,
+          "h": 220,
+          "bottom": 721,
+          "right": 1237
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 20,
+        "playersToCommentary": 20,
+        "commentaryToExplore": 20,
+        "predictToAnalytics": 20,
+        "analyticsToLeaderboard": 20,
+        "columnBalanceDelta": 85
+      },
+      "chartRatio": 1.63,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "1366x768": {
+      "overflowX": false,
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "scrollHeight": 1279,
+      "headerHeight": 69,
+      "mainWidth": 1366,
+      "mainX": 0,
+      "footerTop": 1224,
+      "boxes": {
+        "hero": {
+          "x": 24,
+          "y": 85,
+          "w": 872,
+          "h": 442,
+          "bottom": 527,
+          "right": 896
+        },
+        "predict": {
+          "x": 916,
+          "y": 85,
+          "w": 426,
+          "h": 300,
+          "bottom": 385,
+          "right": 1342
+        },
+        "players": {
+          "x": 24,
+          "y": 547,
+          "w": 872,
+          "h": 141,
+          "bottom": 687,
+          "right": 896
+        },
+        "analytics": {
+          "x": 916,
+          "y": 405,
+          "w": 426,
+          "h": 397,
+          "bottom": 802,
+          "right": 1342
+        },
+        "leaderboard": {
+          "x": 916,
+          "y": 822,
+          "w": 426,
+          "h": 293,
+          "bottom": 1115,
+          "right": 1342
+        },
+        "commentary": {
+          "x": 24,
+          "y": 707,
+          "w": 872,
+          "h": 354,
+          "bottom": 1062,
+          "right": 896
+        },
+        "explore": {
+          "x": 24,
+          "y": 1082,
+          "w": 872,
+          "h": 118,
+          "bottom": 1200,
+          "right": 896
+        },
+        "chartSvg": {
+          "x": 936,
+          "y": 504,
+          "w": 386,
+          "h": 220,
+          "bottom": 724,
+          "right": 1322
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 20,
+        "playersToCommentary": 20,
+        "commentaryToExplore": 20,
+        "predictToAnalytics": 20,
+        "analyticsToLeaderboard": 20,
+        "columnBalanceDelta": 85
+      },
+      "chartRatio": 1.75,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "1440x900": {
+      "overflowX": false,
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "scrollHeight": 1279,
+      "headerHeight": 69,
+      "mainWidth": 1440,
+      "mainX": 0,
+      "footerTop": 1224,
+      "boxes": {
+        "hero": {
+          "x": 24,
+          "y": 85,
+          "w": 921,
+          "h": 442,
+          "bottom": 527,
+          "right": 945
+        },
+        "predict": {
+          "x": 965,
+          "y": 85,
+          "w": 451,
+          "h": 300,
+          "bottom": 385,
+          "right": 1416
+        },
+        "players": {
+          "x": 24,
+          "y": 547,
+          "w": 921,
+          "h": 141,
+          "bottom": 687,
+          "right": 945
+        },
+        "analytics": {
+          "x": 965,
+          "y": 405,
+          "w": 451,
+          "h": 397,
+          "bottom": 802,
+          "right": 1416
+        },
+        "leaderboard": {
+          "x": 965,
+          "y": 822,
+          "w": 451,
+          "h": 293,
+          "bottom": 1115,
+          "right": 1416
+        },
+        "commentary": {
+          "x": 24,
+          "y": 707,
+          "w": 921,
+          "h": 354,
+          "bottom": 1062,
+          "right": 945
+        },
+        "explore": {
+          "x": 24,
+          "y": 1082,
+          "w": 921,
+          "h": 118,
+          "bottom": 1200,
+          "right": 945
+        },
+        "chartSvg": {
+          "x": 985,
+          "y": 504,
+          "w": 411,
+          "h": 220,
+          "bottom": 724,
+          "right": 1396
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 20,
+        "playersToCommentary": 20,
+        "commentaryToExplore": 20,
+        "predictToAnalytics": 20,
+        "analyticsToLeaderboard": 20,
+        "columnBalanceDelta": 85
+      },
+      "chartRatio": 1.87,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "1536x864": {
+      "overflowX": false,
+      "scrollWidth": 1536,
+      "innerWidth": 1536,
+      "scrollHeight": 1279,
+      "headerHeight": 69,
+      "mainWidth": 1480,
+      "mainX": 28,
+      "footerTop": 1224,
+      "boxes": {
+        "hero": {
+          "x": 52,
+          "y": 85,
+          "w": 948,
+          "h": 442,
+          "bottom": 527,
+          "right": 1000
+        },
+        "predict": {
+          "x": 1020,
+          "y": 85,
+          "w": 464,
+          "h": 300,
+          "bottom": 385,
+          "right": 1484
+        },
+        "players": {
+          "x": 52,
+          "y": 547,
+          "w": 948,
+          "h": 141,
+          "bottom": 687,
+          "right": 1000
+        },
+        "analytics": {
+          "x": 1020,
+          "y": 405,
+          "w": 464,
+          "h": 397,
+          "bottom": 802,
+          "right": 1484
+        },
+        "leaderboard": {
+          "x": 1020,
+          "y": 822,
+          "w": 464,
+          "h": 293,
+          "bottom": 1115,
+          "right": 1484
+        },
+        "commentary": {
+          "x": 52,
+          "y": 707,
+          "w": 948,
+          "h": 354,
+          "bottom": 1062,
+          "right": 1000
+        },
+        "explore": {
+          "x": 52,
+          "y": 1082,
+          "w": 948,
+          "h": 118,
+          "bottom": 1200,
+          "right": 1000
+        },
+        "chartSvg": {
+          "x": 1040,
+          "y": 504,
+          "w": 424,
+          "h": 220,
+          "bottom": 724,
+          "right": 1464
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 20,
+        "playersToCommentary": 20,
+        "commentaryToExplore": 20,
+        "predictToAnalytics": 20,
+        "analyticsToLeaderboard": 20,
+        "columnBalanceDelta": 85
+      },
+      "chartRatio": 1.93,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "1920x1080": {
+      "overflowX": false,
+      "scrollWidth": 1920,
+      "innerWidth": 1920,
+      "scrollHeight": 1279,
+      "headerHeight": 69,
+      "mainWidth": 1480,
+      "mainX": 220,
+      "footerTop": 1224,
+      "boxes": {
+        "hero": {
+          "x": 244,
+          "y": 85,
+          "w": 948,
+          "h": 442,
+          "bottom": 527,
+          "right": 1192
+        },
+        "predict": {
+          "x": 1212,
+          "y": 85,
+          "w": 464,
+          "h": 300,
+          "bottom": 385,
+          "right": 1676
+        },
+        "players": {
+          "x": 244,
+          "y": 547,
+          "w": 948,
+          "h": 141,
+          "bottom": 687,
+          "right": 1192
+        },
+        "analytics": {
+          "x": 1212,
+          "y": 405,
+          "w": 464,
+          "h": 397,
+          "bottom": 802,
+          "right": 1676
+        },
+        "leaderboard": {
+          "x": 1212,
+          "y": 822,
+          "w": 464,
+          "h": 293,
+          "bottom": 1115,
+          "right": 1676
+        },
+        "commentary": {
+          "x": 244,
+          "y": 707,
+          "w": 948,
+          "h": 354,
+          "bottom": 1062,
+          "right": 1192
+        },
+        "explore": {
+          "x": 244,
+          "y": 1082,
+          "w": 948,
+          "h": 118,
+          "bottom": 1200,
+          "right": 1192
+        },
+        "chartSvg": {
+          "x": 1232,
+          "y": 504,
+          "w": 424,
+          "h": 220,
+          "bottom": 724,
+          "right": 1656
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 20,
+        "playersToCommentary": 20,
+        "commentaryToExplore": 20,
+        "predictToAnalytics": 20,
+        "analyticsToLeaderboard": 20,
+        "columnBalanceDelta": 85
+      },
+      "chartRatio": 1.93,
+      "clippedCount": 0,
+      "clipped": []
+    },
+    "2560x1440": {
+      "overflowX": false,
+      "scrollWidth": 2560,
+      "innerWidth": 2560,
+      "scrollHeight": 1440,
+      "headerHeight": 69,
+      "mainWidth": 1480,
+      "mainX": 540,
+      "footerTop": 1385,
+      "boxes": {
+        "hero": {
+          "x": 564,
+          "y": 85,
+          "w": 948,
+          "h": 442,
+          "bottom": 527,
+          "right": 1512
+        },
+        "predict": {
+          "x": 1532,
+          "y": 85,
+          "w": 464,
+          "h": 300,
+          "bottom": 385,
+          "right": 1996
+        },
+        "players": {
+          "x": 564,
+          "y": 547,
+          "w": 948,
+          "h": 141,
+          "bottom": 687,
+          "right": 1512
+        },
+        "analytics": {
+          "x": 1532,
+          "y": 405,
+          "w": 464,
+          "h": 397,
+          "bottom": 802,
+          "right": 1996
+        },
+        "leaderboard": {
+          "x": 1532,
+          "y": 822,
+          "w": 464,
+          "h": 293,
+          "bottom": 1115,
+          "right": 1996
+        },
+        "commentary": {
+          "x": 564,
+          "y": 707,
+          "w": 948,
+          "h": 354,
+          "bottom": 1062,
+          "right": 1512
+        },
+        "explore": {
+          "x": 564,
+          "y": 1082,
+          "w": 948,
+          "h": 118,
+          "bottom": 1200,
+          "right": 1512
+        },
+        "chartSvg": {
+          "x": 1552,
+          "y": 504,
+          "w": 424,
+          "h": 220,
+          "bottom": 724,
+          "right": 1976
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 20,
+        "playersToCommentary": 20,
+        "commentaryToExplore": 20,
+        "predictToAnalytics": 20,
+        "analyticsToLeaderboard": 20,
+        "columnBalanceDelta": 85
+      },
+      "chartRatio": 1.93,
+      "clippedCount": 0,
+      "clipped": []
+    }
+  },
+  "routes": {
+    "scorecard": {
+      "path": "/matches/demo/scorecard",
+      "overflowX": false,
+      "scrollHeight": 1895,
+      "mainWidth": 1440,
+      "asideHeight": 466,
+      "chart": null
+    },
+    "commentary": {
+      "path": "/matches/demo/commentary",
+      "overflowX": false,
+      "scrollHeight": 1428,
+      "mainWidth": 1440,
+      "asideHeight": 642,
+      "chart": null
+    },
+    "analytics": {
+      "path": "/matches/demo/analytics",
+      "overflowX": false,
+      "scrollHeight": 1330,
+      "mainWidth": 1440,
+      "asideHeight": 614,
+      "chart": {
+        "w": 992,
+        "h": 350,
+        "ratio": 2.83
+      }
+    },
+    "predictions": {
+      "path": "/matches/demo/predictions",
+      "overflowX": false,
+      "scrollHeight": 900,
+      "mainWidth": 1440,
+      "asideHeight": 244,
+      "chart": null
+    },
+    "leaderboard": {
+      "path": "/matches/demo/leaderboard",
+      "overflowX": false,
+      "scrollHeight": 900,
+      "mainWidth": 1440,
+      "asideHeight": 241,
+      "chart": null
+    },
+    "chat": {
+      "path": "/matches/demo/chat",
+      "overflowX": false,
+      "scrollHeight": 900,
+      "mainWidth": 1440,
+      "asideHeight": 376,
+      "chart": null
+    },
+    "ask": {
+      "path": "/matches/demo/ask",
+      "overflowX": false,
+      "scrollHeight": 900,
+      "mainWidth": 1440,
+      "asideHeight": 417,
+      "chart": null
+    },
+    "login": {
+      "path": "/login",
+      "overflowX": false,
+      "scrollHeight": 900
+    },
+    "signup": {
+      "path": "/signup",
+      "overflowX": false,
+      "scrollHeight": 900
+    }
+  },
+  "themes": {
+    "dark1440": {
+      "overflowX": false,
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "scrollHeight": 1285,
+      "headerHeight": 69,
+      "mainWidth": 1440,
+      "mainX": 0,
+      "footerTop": 1230,
+      "boxes": {
+        "hero": {
+          "x": 24,
+          "y": 85,
+          "w": 921,
+          "h": 442,
+          "bottom": 527,
+          "right": 945
+        },
+        "predict": {
+          "x": 965,
+          "y": 85,
+          "w": 451,
+          "h": 302,
+          "bottom": 387,
+          "right": 1416
+        },
+        "players": {
+          "x": 24,
+          "y": 547,
+          "w": 921,
+          "h": 143,
+          "bottom": 689,
+          "right": 945
+        },
+        "analytics": {
+          "x": 965,
+          "y": 407,
+          "w": 451,
+          "h": 399,
+          "bottom": 806,
+          "right": 1416
+        },
+        "leaderboard": {
+          "x": 965,
+          "y": 826,
+          "w": 451,
+          "h": 295,
+          "bottom": 1121,
+          "right": 1416
+        },
+        "commentary": {
+          "x": 24,
+          "y": 709,
+          "w": 921,
+          "h": 356,
+          "bottom": 1066,
+          "right": 945
+        },
+        "explore": {
+          "x": 24,
+          "y": 1086,
+          "w": 921,
+          "h": 120,
+          "bottom": 1206,
+          "right": 945
+        },
+        "chartSvg": {
+          "x": 986,
+          "y": 507,
+          "w": 409,
+          "h": 220,
+          "bottom": 727,
+          "right": 1395
+        }
+      },
+      "verticalGaps": {
+        "heroToPlayers": 20,
+        "playersToCommentary": 20,
+        "commentaryToExplore": 20,
+        "predictToAnalytics": 20,
+        "analyticsToLeaderboard": 20,
+        "columnBalanceDelta": 85
+      },
+      "chartRatio": 1.86,
+      "clippedCount": 0,
+      "clipped": []
+    }
+  },
+  "liveUpdateShift": {
+    "heroHeightBefore": 442,
+    "heroHeightAfter": 442,
+    "delta": 0
+  }
+}

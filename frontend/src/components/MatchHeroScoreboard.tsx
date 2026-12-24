@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react';
+import { memo, useState, type RefObject } from 'react';
 import { Check, Info, Maximize2, Minimize2, Radio, Share2 } from 'lucide-react';
 import type { BallWsMessage, ScorecardMatchResult, WsConnectionState } from '@krikbuzz/shared';
 import type { ActiveCricketEvent } from '../hooks/useCricketEventController';
@@ -49,6 +49,9 @@ interface MatchHeroScoreboardProps {
   onToggleMotion: () => void;
   onToggleFocus: () => void;
   latestSeq?: number;
+  baselineSeq?: number | null;
+  latestBallReplayed?: boolean;
+  backLive?: boolean;
   cycleId?: string | null;
 }
 
@@ -104,10 +107,16 @@ function splitCurrentOver(
  * Original lime cricket ball artwork ported from Krikbuzz-Motion.html.
  * Placed safely in the right negative space so it never covers team names or score digits.
  */
-function CricketBallOrb({ rollKey, animate }: { rollKey: number; animate: boolean }) {
+const CricketBallOrb = memo(function CricketBallOrb({
+  rollKey,
+  animate,
+}: {
+  rollKey: number;
+  animate: boolean;
+}) {
   return (
     <svg
-      className="pointer-events-none absolute top-0 right-0 -z-10 h-full w-[52%] max-w-[390px] opacity-95 sm:opacity-100"
+      className="pointer-events-none absolute -top-2 -right-3 -z-10 h-[86%] w-[44%] max-w-[380px] opacity-85 sm:top-0 sm:right-0 sm:h-full sm:w-[50%] sm:opacity-100"
       viewBox="0 0 400 360"
       aria-hidden="true"
       preserveAspectRatio="xMidYMid meet"
@@ -168,7 +177,7 @@ function CricketBallOrb({ rollKey, animate }: { rollKey: number; animate: boolea
       </g>
     </svg>
   );
-}
+});
 
 export function MatchHeroScoreboard({
   scoreboardRef,
@@ -199,6 +208,9 @@ export function MatchHeroScoreboard({
   onToggleMotion,
   onToggleFocus,
   latestSeq,
+  baselineSeq = null,
+  latestBallReplayed = false,
+  backLive = false,
   cycleId,
 }: MatchHeroScoreboardProps) {
   const [showDiag, setShowDiag] = useState(false);
@@ -207,14 +219,22 @@ export function MatchHeroScoreboard({
   const teamA = teamParts[0]?.trim() || homeCode;
   const teamB = teamParts[1]?.trim() || awayCode;
   const currentOverRuns = currentOver.reduce((sum, b) => sum + (b.totalRuns ?? 0), 0);
-  const animateLive = status === 'LIVE' && !prefs.lowDataMode && !prefs.motionReduced;
+  const isNewLiveDelivery =
+    status === 'LIVE' &&
+    !latestBallReplayed &&
+    typeof latestSeq === 'number' &&
+    baselineSeq !== null &&
+    latestSeq > baselineSeq;
+  const animateLive = isNewLiveDelivery && !prefs.lowDataMode && !prefs.motionReduced;
+
+  const latestChip = recentBalls[0] ? getDeliveryChipMeta(recentBalls[0]) : null;
 
   return (
     <section
       id="section-live"
       ref={scoreboardRef}
       aria-labelledby="live-match-heading"
-      className={`kb-hero-surface kb-animate-enter isolate relative flex h-full scroll-mt-24 flex-col justify-between gap-4 overflow-hidden p-5 sm:p-7 ${
+      className={`kb-hero-surface kb-animate-enter isolate relative flex scroll-mt-24 flex-col justify-between gap-3.5 overflow-hidden p-4 sm:p-6 ${
         activeEvent?.kind === 'wicket'
           ? 'ring-2 ring-[var(--kb-wicket)]/70'
           : activeEvent?.kind === 'six'
@@ -245,6 +265,15 @@ export function MatchHeroScoreboard({
             </span>
             {badge.label}
           </span>
+          {backLive && (
+            <span
+              role="status"
+              aria-live="polite"
+              className="kb-animate-settle rounded-full bg-[var(--kb-lime)] px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-[var(--kb-lime-ink)] uppercase"
+            >
+              Back live
+            </span>
+          )}
           <span className="text-xs font-medium text-[var(--kb-hero-muted)]">
             T20 &nbsp;/&nbsp; {inningsNumber === 1 ? '1st' : '2nd'} innings
             <span className="hidden sm:inline"> &nbsp;·&nbsp; Simulated Demo</span>
@@ -331,10 +360,27 @@ export function MatchHeroScoreboard({
       )}
 
       {/* Teams + Giant Tabular Score */}
-      <div className="max-w-[76%] sm:max-w-[68%]">
+      <div className="max-w-[74%] sm:max-w-[66%]">
+        <div className="mb-2 flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="inline-flex h-6 items-center justify-center rounded-full bg-white/12 px-2.5 text-[10px] font-bold tracking-wider text-white"
+          >
+            {homeCode}
+          </span>
+          <span className="text-[11px] font-semibold text-white/45" aria-hidden="true">
+            vs
+          </span>
+          <span
+            aria-hidden="true"
+            className="inline-flex h-6 items-center justify-center rounded-full bg-white/8 px-2.5 text-[10px] font-bold tracking-wider text-white/80"
+          >
+            {awayCode}
+          </span>
+        </div>
         <h1
           id="live-match-heading"
-          className="text-[20px] leading-[1.15] font-bold tracking-[-0.04em] text-white sm:text-[26px] lg:text-[29px]"
+          className="text-[20px] leading-[1.15] font-bold tracking-[-0.035em] text-white sm:text-[26px] lg:text-[29px]"
         >
           {teamParts.length >= 2 ? (
             <>
@@ -402,7 +448,10 @@ export function MatchHeroScoreboard({
         )}
 
         {result && (
-          <p className="mt-2.5 inline-flex items-center rounded-full bg-[var(--kb-lime)]/15 px-3 py-1 text-xs font-bold text-[var(--kb-lime)]">
+          <p
+            aria-live="polite"
+            className="kb-animate-settle mt-2.5 inline-flex items-center rounded-full bg-[var(--kb-lime)]/15 px-3 py-1 text-xs font-bold text-[var(--kb-lime)]"
+          >
             {result.summary}
           </p>
         )}
@@ -415,11 +464,33 @@ export function MatchHeroScoreboard({
         )}
       </div>
 
-      {/* Inline Broadcast Event Ribbon */}
-      {activeEvent && <CricketEventRibbon event={activeEvent} />}
+      {/* Fixed-height Broadcast Event Slot — zero layout shift during live boundaries/wickets */}
+      <div className="flex min-h-[44px] items-center">
+        {activeEvent ? (
+          <div className="w-full">
+            <CricketEventRibbon event={activeEvent} />
+          </div>
+        ) : (
+          <div className="flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs text-[var(--kb-hero-muted)]">
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--kb-lime)]"
+              aria-hidden="true"
+            />
+            {latestChip ? (
+              <span className="truncate">
+                Latest delivery:{' '}
+                <strong className="font-bold text-white">{latestChip.label}</strong>
+                {` · ${currentOverLabel}`}
+              </span>
+            ) : (
+              <span className="truncate">Ready for the next live delivery</span>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Bottom Current Over Strip */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--kb-hero-divider)] pt-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--kb-hero-divider)] pt-3.5">
         <span className="shrink-0 text-[12px] font-medium text-[var(--kb-hero-muted)]">
           {currentOverLabel}
         </span>

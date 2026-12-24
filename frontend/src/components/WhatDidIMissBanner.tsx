@@ -83,9 +83,12 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <History className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kb-accent)]" aria-hidden="true" />
+          <History
+            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kb-accent-text)]"
+            aria-hidden="true"
+          />
           <div role="status" aria-live="polite">
-            <p className="text-xs font-bold tracking-wider text-[var(--kb-accent)] uppercase">
+            <p className="text-xs font-bold tracking-wider text-[var(--kb-accent-text)] uppercase">
               What Did I Miss?
             </p>
             <p className="mt-0.5 text-sm font-bold text-[var(--kb-text)]">{summary.summaryText}</p>
@@ -116,7 +119,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
         </div>
         <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-2">
           <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">Wickets</dt>
-          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-wicket)]">
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-wicket-text)]">
             {summary.wicketsFallen}
           </dd>
         </div>
@@ -124,13 +127,13 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
           <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">
             Boundaries
           </dt>
-          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-four)]">
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-four-text)]">
             {summary.boundaries}
           </dd>
         </div>
         <div className="rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2.5 py-2">
           <dt className="text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">Sixes</dt>
-          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-six)]">
+          <dd className="kb-num font-mono text-sm font-extrabold text-[var(--kb-six-text)]">
             {summary.sixes}
           </dd>
         </div>
@@ -154,7 +157,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
 
       {user && summary.settlements.length > 0 && (
         <div className="mt-3 rounded-xl border border-[var(--kb-border)] bg-[var(--kb-surface)] p-3">
-          <p className="flex items-center gap-1.5 text-[10px] font-bold text-[var(--kb-accent)] uppercase">
+          <p className="flex items-center gap-1.5 text-[10px] font-bold text-[var(--kb-accent-text)] uppercase">
             <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
             Your Prediction Settlements
           </p>
@@ -165,7 +168,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
                   I{s.inningsNumber} · Over {s.overNumber + 1} (picked {s.bucket}, actual{' '}
                   {s.actualRuns})
                 </span>
-                <span className="kb-num font-mono font-bold text-[var(--kb-accent)]">
+                <span className="kb-num font-mono font-bold text-[var(--kb-accent-text)]">
                   +{s.awardedPoints} pts
                 </span>
               </li>
@@ -178,7 +181,7 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
         <button
           type="button"
           onClick={() => setShowSeqs((v) => !v)}
-          className="inline-flex items-center gap-1 text-xs font-bold text-[var(--kb-accent)] hover:underline"
+          className="inline-flex items-center gap-1 text-xs font-bold text-[var(--kb-accent-text)] hover:underline"
         >
           {showSeqs ? (
             <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />

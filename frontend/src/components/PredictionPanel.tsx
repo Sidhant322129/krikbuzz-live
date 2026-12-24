@@ -129,15 +129,14 @@ export function PredictionPanel({
     return (
       <article
         aria-labelledby="predict-heading"
-        className="kb-ticket-surface kb-animate-enter relative flex h-full min-h-[340px] flex-col justify-between gap-4 p-6 pb-[106px]"
-        style={{ animationDelay: '50ms' }}
+        className="kb-ticket-surface kb-animate-enter kb-card-pad flex flex-col gap-4"
       >
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold tracking-[0.09em] text-[var(--kb-text-muted)] uppercase">
               Over prediction
             </span>
-            <span className="rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-accent-text)]">
+            <span className="rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-accent-text)]">
               Next over
             </span>
           </div>
@@ -145,11 +144,11 @@ export function PredictionPanel({
           <div>
             <h2
               id="predict-heading"
-              className="text-[25px] leading-[1.14] font-bold tracking-[-0.045em] text-[var(--kb-text)]"
+              className="text-[22px] leading-[1.15] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
             >
               How many runs?
             </h2>
-            <p className="mt-1.5 text-[12px] text-[var(--kb-text-muted)]">
+            <p className="mt-1 text-[12px] text-[var(--kb-text-muted)]">
               Choose before the first delivery.
             </p>
           </div>
@@ -164,14 +163,14 @@ export function PredictionPanel({
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => setSelectedBucket(bucket)}
-                  className={`kb-press flex flex-col items-center justify-center rounded-[15px] border py-3 text-[19px] leading-tight font-bold transition-transform hover:-translate-y-0.5 ${
+                  className={`kb-press flex flex-col items-center justify-center rounded-[14px] border py-2.5 text-[18px] leading-tight font-bold transition-colors ${
                     isSelected
-                      ? 'border-[#07975E] bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]'
-                      : 'border-transparent bg-[var(--kb-surface-elevated)] text-[var(--kb-text)]'
+                      ? 'kb-animate-select border-[var(--kb-accent)] bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]'
+                      : 'border-transparent bg-[var(--kb-surface-elevated)] text-[var(--kb-text)] hover:border-[var(--kb-border-strong)]'
                   }`}
                 >
                   <span className="kb-num">{meta.label}</span>
-                  <small className="mt-1 text-[11px] font-normal text-[var(--kb-text-muted)]">
+                  <small className="mt-0.5 text-[11px] font-normal text-[var(--kb-text-muted)]">
                     {meta.hint}
                   </small>
                 </button>
@@ -189,10 +188,11 @@ export function PredictionPanel({
           </div>
         </div>
 
-        <div className="absolute inset-x-[19px] bottom-[21px] border-t-2 border-dashed border-[var(--kb-border-strong)] pt-[18px]">
+        <div className="flex flex-col gap-4">
+          <div className="kb-ticket-tear" aria-hidden="true" />
           <Link
             to="/login"
-            className="kb-press flex h-[48px] w-full items-center justify-center rounded-full bg-[var(--kb-accent)] text-[14px] font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)]"
+            className="kb-press flex h-[44px] w-full items-center justify-center rounded-full bg-[var(--kb-accent)] text-[14px] font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)]"
           >
             Sign in to predict
           </Link>
@@ -228,8 +228,7 @@ export function PredictionPanel({
   return (
     <article
       aria-labelledby="predict-heading"
-      className="kb-ticket-surface kb-animate-enter relative flex h-full min-h-[340px] flex-col justify-between gap-4 p-6 pb-[106px]"
-      style={{ animationDelay: '50ms' }}
+      className="kb-ticket-surface kb-animate-enter kb-card-pad flex flex-col gap-4"
     >
       <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -301,7 +300,7 @@ export function PredictionPanel({
                 onClick={() => setSelectedBucket(bucket)}
                 className={`kb-press flex flex-col items-center justify-center rounded-[15px] border py-3 text-[19px] leading-tight font-bold transition-transform hover:-translate-y-0.5 disabled:cursor-default disabled:hover:translate-y-0 ${
                   isPicked
-                    ? 'border-[#07975E] bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]'
+                    ? 'kb-animate-select border-[#07975E] bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]'
                     : 'border-transparent bg-[var(--kb-surface-elevated)] text-[var(--kb-text)]'
                 }`}
               >
@@ -326,7 +325,10 @@ export function PredictionPanel({
         {currentOverPrediction &&
           currentOverPrediction.overNumber !== eligibleOver &&
           currentOverPrediction.status !== 'settled' && (
-            <div className="flex items-center justify-between gap-2 rounded-[12px] bg-[var(--kb-surface-elevated)] px-3 py-2 text-[11px]">
+            <div
+              key={`locked-${currentOverPrediction.overNumber}`}
+              className="kb-animate-settle flex items-center justify-between gap-2 rounded-[12px] bg-[var(--kb-surface-elevated)] px-3 py-2 text-[11px]"
+            >
               <span className="flex items-center gap-1.5 font-semibold text-[var(--kb-text)]">
                 <Lock className="h-3 w-3 text-[var(--kb-warning)]" aria-hidden="true" />
                 In play: Ov {currentOverPrediction.overNumber + 1} ·{' '}
@@ -401,12 +403,13 @@ export function PredictionPanel({
       </div>
 
       {/* Perforated bottom CTA */}
-      <div className="absolute inset-x-[19px] bottom-[21px] border-t-2 border-dashed border-[var(--kb-border-strong)] pt-[18px]">
+      <div className="flex flex-col gap-4">
+        <div className="kb-ticket-tear" aria-hidden="true" />
         <button
           type="button"
           disabled={!canPick || submitting || loading}
           onClick={() => void handleSubmit(selectedBucket)}
-          className="kb-press flex h-[48px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--kb-accent)] text-[14px] font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] disabled:cursor-default disabled:bg-[#1B1D1C] disabled:text-white"
+          className="kb-press flex h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--kb-accent)] text-[14px] font-bold text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] disabled:cursor-default disabled:bg-[#171918] disabled:text-white"
         >
           {submitting ? (
             'Saving…'

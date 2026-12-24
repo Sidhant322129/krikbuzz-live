@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { MyPredictionsResponse } from '@krikbuzz/shared';
 
 interface StreakCardProps {
@@ -7,18 +8,28 @@ interface StreakCardProps {
 /**
  * Dark graphite Prediction Streak card ported from Krikbuzz-Motion.html.
  * Rendered ONLY when authenticated and backed by real user prediction stats.
+ * Animates only the newly lit checkmark circle when currentStreak increments.
  */
 export function StreakCard({ stats }: StreakCardProps) {
   const streak = stats.currentStreak;
   const best = stats.bestStreak;
   const filledCount = Math.min(7, streak);
+  const prevStreakRef = useRef<number>(streak);
+  const [pulseIdx, setPulseIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (streak > prevStreakRef.current) {
+      setPulseIdx(Math.min(6, streak - 1));
+      const timer = window.setTimeout(() => setPulseIdx(null), 500);
+      prevStreakRef.current = streak;
+      return () => window.clearTimeout(timer);
+    }
+    prevStreakRef.current = streak;
+    return undefined;
+  }, [streak]);
 
   return (
-    <article
-      aria-label="Prediction streak"
-      className="kb-streak-surface kb-animate-enter p-[21px] sm:p-6"
-      style={{ animationDelay: '180ms' }}
-    >
+    <article aria-label="Prediction streak" className="kb-streak-surface p-[21px] sm:p-6">
       <div className="flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-3">
           <div
@@ -55,7 +66,7 @@ export function StreakCard({ stats }: StreakCardProps) {
                 isLit
                   ? 'bg-[var(--kb-lime)] text-[#1d2614]'
                   : 'border-[1.5px] border-dashed border-[#878986] text-transparent'
-              }`}
+              } ${pulseIdx === i ? 'kb-animate-chip' : ''}`}
               aria-hidden="true"
             >
               {isLit ? '✓' : ''}

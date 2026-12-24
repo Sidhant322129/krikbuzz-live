@@ -25,9 +25,28 @@ const SUGGESTED_QUESTIONS = [
   'Kitne chhakke lage?',
 ];
 
+const QUESTION_CATEGORIES: Array<{ label: string; questions: string[] }> = [
+  {
+    label: 'Batting & Scoring',
+    questions: ['Who is the top scorer?', 'How many sixes have been hit?'],
+  },
+  {
+    label: 'Bowling & Wickets',
+    questions: ['Who has taken the most wickets?'],
+  },
+  {
+    label: 'Recent Play',
+    questions: ['What happened in the last over?'],
+  },
+  {
+    label: 'Hinglish',
+    questions: ['Sabse zyada runs kisne banaye?', 'Kitne chhakke lage?'],
+  },
+];
+
 type VoiceLang = 'en-IN' | 'hi-IN';
 
-interface AskHistoryItem {
+export interface AskHistoryItem {
   id: string;
   question: string;
   response: AskResponse;
@@ -67,15 +86,31 @@ function isSpeechSynthesisSupported(): boolean {
 export function AskTheMatchPanel({
   matchId = 'demo',
   embedded = false,
+  fullPage = false,
+  externalDraft,
+  onDraftChange,
+  externalHistory,
+  onHistoryChange,
 }: {
   matchId?: string;
   embedded?: boolean;
+  fullPage?: boolean;
+  externalDraft?: string;
+  onDraftChange?: (val: string) => void;
+  externalHistory?: AskHistoryItem[];
+  onHistoryChange?: (
+    val: AskHistoryItem[] | ((prev: AskHistoryItem[]) => AskHistoryItem[]),
+  ) => void;
 }) {
   const { user } = useAuth();
-  const [question, setQuestion] = useState('');
+  const [localQuestion, setLocalQuestion] = useState('');
+  const question = externalDraft !== undefined ? externalDraft : localQuestion;
+  const setQuestion = onDraftChange ?? setLocalQuestion;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<AskHistoryItem[]>([]);
+  const [localHistory, setLocalHistory] = useState<AskHistoryItem[]>([]);
+  const history = externalHistory !== undefined ? externalHistory : localHistory;
+  const setHistory = onHistoryChange ?? setLocalHistory;
   const [showEvidence, setShowEvidence] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -97,7 +132,7 @@ export function AskTheMatchPanel({
       }
       setSpeakingId(null);
     }
-  }, [user]);
+  }, [user, setHistory]);
 
   useEffect(() => {
     return () => {
@@ -273,26 +308,33 @@ export function AskTheMatchPanel({
 
   return (
     <section
-      aria-labelledby="ask-match-heading"
-      className={embedded ? 'flex flex-col p-4 sm:p-5' : 'kb-card flex flex-col p-6'}
+      aria-label={fullPage ? 'Ask the match assistant' : undefined}
+      aria-labelledby={fullPage ? undefined : 'ask-match-heading'}
+      className={embedded ? 'flex flex-col p-4 sm:p-5' : 'kb-card kb-card-pad flex flex-col'}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]">
-            <HelpCircle className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div>
-            <h2
-              id="ask-match-heading"
-              className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
-            >
-              Ask the match
-            </h2>
-            <p className="text-[12px] text-[var(--kb-text-muted)]">
-              English &amp; Hinglish factual Q&amp;A
-            </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--kb-border)] pb-3">
+        {fullPage ? (
+          <p className="text-[13px] font-semibold text-[var(--kb-text-secondary)]">
+            Suggested English &amp; Hinglish questions
+          </p>
+        ) : (
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 items-center justify-center rounded-full bg-[var(--kb-blue-soft)] text-[var(--kb-blue)]">
+              <HelpCircle className="size-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2
+                id="ask-match-heading"
+                className="text-[18px] font-bold tracking-[-0.035em] text-[var(--kb-text)]"
+              >
+                Ask the match
+              </h2>
+              <p className="text-[12px] text-[var(--kb-text-muted)]">
+                English &amp; Hinglish factual Q&amp;A
+              </p>
+            </div>
           </div>
-        </div>
+        )}
         {speechSupported && (
           <div className="flex items-center gap-2">
             <label className="sr-only" htmlFor="ask-voice-lang">
@@ -303,7 +345,7 @@ export function AskTheMatchPanel({
               value={voiceLang}
               disabled={listening}
               onChange={(e) => setVoiceLang(e.target.value as VoiceLang)}
-              className="min-h-[36px] rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-xs font-bold text-[var(--kb-text)]"
+              className="min-h-[34px] rounded-full border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-3 py-1 text-xs font-bold text-[var(--kb-text)]"
             >
               <option value="en-IN">EN</option>
               <option value="hi-IN">HI</option>
@@ -312,19 +354,44 @@ export function AskTheMatchPanel({
         )}
       </div>
 
-      <div className="mt-3.5 flex flex-wrap gap-1.5">
-        {SUGGESTED_QUESTIONS.map((sq) => (
-          <button
-            key={sq}
-            type="button"
-            disabled={loading}
-            onClick={() => void ask(sq)}
-            className="kb-press rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--kb-text-secondary)] hover:border-[var(--kb-blue)]/50 hover:bg-[var(--kb-blue-soft)] hover:text-[var(--kb-blue)] disabled:opacity-60"
-          >
-            {sq}
-          </button>
-        ))}
-      </div>
+      {fullPage ? (
+        <div className="mt-3.5 flex flex-col gap-2.5">
+          {QUESTION_CATEGORIES.map((cat) => (
+            <div key={cat.label} className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <span className="w-28 shrink-0 text-[11px] font-bold text-[var(--kb-text-muted)]">
+                {cat.label}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {cat.questions.map((sq) => (
+                  <button
+                    key={sq}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void ask(sq)}
+                    className="kb-press rounded-full bg-[var(--kb-surface-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--kb-text-secondary)] hover:bg-[var(--kb-blue-soft)] hover:text-[var(--kb-blue)] disabled:opacity-60"
+                  >
+                    {sq}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-3.5 flex flex-wrap gap-1.5">
+          {SUGGESTED_QUESTIONS.map((sq) => (
+            <button
+              key={sq}
+              type="button"
+              disabled={loading}
+              onClick={() => void ask(sq)}
+              className="kb-press rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--kb-text-secondary)] hover:border-[var(--kb-blue)]/50 hover:bg-[var(--kb-blue-soft)] hover:text-[var(--kb-blue)] disabled:opacity-60"
+            >
+              {sq}
+            </button>
+          ))}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="mt-3.5 flex items-center gap-2">
         <label htmlFor="ask-match-input" className="sr-only">
@@ -388,12 +455,14 @@ export function AskTheMatchPanel({
           <span className="h-2.5 w-1 animate-pulse rounded-full bg-[var(--kb-accent)]" />
           <span className="h-4 w-1 animate-pulse rounded-full bg-[var(--kb-accent)] [animation-delay:120ms]" />
           <span className="h-3 w-1 animate-pulse rounded-full bg-[var(--kb-accent)] [animation-delay:240ms]" />
-          <span className="ml-2 text-[11px] font-semibold text-[var(--kb-accent)]">Listening…</span>
+          <span className="ml-2 text-[11px] font-semibold text-[var(--kb-accent-text)]">
+            Listening…
+          </span>
         </div>
       )}
 
       {voiceNotice && (
-        <p role="status" className="mt-2 text-[11px] font-medium text-[var(--kb-accent)]">
+        <p role="status" className="mt-2 text-[11px] font-medium text-[var(--kb-accent-text)]">
           {voiceNotice}
         </p>
       )}
@@ -412,6 +481,13 @@ export function AskTheMatchPanel({
       {error && (
         <p role="alert" className="mt-3 text-xs font-semibold text-[var(--kb-danger)]">
           {error}
+        </p>
+      )}
+
+      {!result && !loading && !error && fullPage && (
+        <p className="mt-4 rounded-[14px] bg-[var(--kb-surface-elevated)]/70 px-4 py-3 text-xs text-[var(--kb-text-muted)]">
+          Pick a prompt above or type any factual question about runs, wickets, sixes, or the last
+          over. Every answer includes verifiable evidence refs from the live database.
         </p>
       )}
 
@@ -482,6 +558,7 @@ export function AskTheMatchPanel({
             </span>
             <button
               type="button"
+              aria-expanded={showEvidence}
               onClick={() => setShowEvidence((v) => !v)}
               className="inline-flex items-center gap-1 font-bold text-[var(--kb-blue)] hover:underline"
             >
@@ -494,7 +571,7 @@ export function AskTheMatchPanel({
             </button>
           </div>
           {showEvidence && (
-            <div className="mt-2.5 border-t border-[var(--kb-border)] pt-2.5 font-mono text-[11px] text-[var(--kb-text-muted)]">
+            <div className="kb-animate-popover mt-2.5 origin-top border-t border-[var(--kb-border)] pt-2.5 font-mono text-[11px] text-[var(--kb-text-muted)]">
               <p>Tool: {result.response.evidence.toolName}</p>
               <p className="kb-num">Innings: {result.response.evidence.inningsNumber}</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">

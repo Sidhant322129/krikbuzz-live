@@ -11,6 +11,8 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/dist/**',
       '**/coverage/**',
+      '.agent/**',
+      '.agents/**',
       'docs/screenshots/**',
       'playwright-report/**',
       'test-results/**',

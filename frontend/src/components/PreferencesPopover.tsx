@@ -60,7 +60,7 @@ export function PreferencesPopover({
         <div
           role="dialog"
           aria-label="Viewing preferences"
-          className="kb-animate-enter absolute right-0 z-40 mt-2 w-72 rounded-[20px] bg-[var(--kb-surface)] p-4 text-[var(--kb-text)] shadow-[var(--kb-shadow-lg)]"
+          className="kb-animate-popover absolute right-0 z-40 mt-2 w-72 origin-top-right rounded-[20px] border border-[var(--kb-border)] bg-[var(--kb-surface)] p-4 text-[var(--kb-text)] shadow-[var(--kb-shadow-lg)]"
         >
           <div className="mb-2.5 flex items-center justify-between border-b border-[var(--kb-border)] pb-2">
             <span className="text-xs font-bold text-[var(--kb-text)]">Viewing Preferences</span>
@@ -83,7 +83,7 @@ export function PreferencesPopover({
               className="flex items-center justify-between rounded-lg bg-[var(--kb-surface)] px-2.5 py-2 text-left hover:bg-[var(--kb-surface-muted)]"
             >
               <span className="flex items-center gap-2 font-medium text-[var(--kb-text)]">
-                <Sparkles className="h-3.5 w-3.5 text-[var(--kb-six)]" aria-hidden="true" />
+                <Sparkles className="h-3.5 w-3.5 text-[var(--kb-six-text)]" aria-hidden="true" />
                 Event celebrations
               </span>
               <span
@@ -124,7 +124,7 @@ export function PreferencesPopover({
               className="flex items-center justify-between rounded-lg bg-[var(--kb-surface)] px-2.5 py-2 text-left hover:bg-[var(--kb-surface-muted)]"
             >
               <span className="flex items-center gap-2 font-medium text-[var(--kb-text)]">
-                <Wifi className="h-3.5 w-3.5 text-[var(--kb-four)]" aria-hidden="true" />
+                <Wifi className="h-3.5 w-3.5 text-[var(--kb-four-text)]" aria-hidden="true" />
                 Low-data mode
               </span>
               <span
@@ -146,7 +146,10 @@ export function PreferencesPopover({
               className="flex items-center justify-between rounded-lg bg-[var(--kb-surface)] px-2.5 py-2 text-left hover:bg-[var(--kb-surface-muted)]"
             >
               <span className="flex items-center gap-2 font-medium text-[var(--kb-text)]">
-                <Maximize2 className="h-3.5 w-3.5 text-[var(--kb-accent)]" aria-hidden="true" />
+                <Maximize2
+                  className="h-3.5 w-3.5 text-[var(--kb-accent-text)]"
+                  aria-hidden="true"
+                />
                 Match focus mode
               </span>
               <span
@@ -169,7 +172,7 @@ export function PreferencesPopover({
             <div className="grid grid-cols-2 gap-1 text-[11px] text-[var(--kb-text-muted)]">
               <span>
                 <kbd className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1 font-mono text-[10px] text-[var(--kb-text)]">
-                  1–6
+                  1–5
                 </kbd>{' '}
                 Jump sections
               </span>

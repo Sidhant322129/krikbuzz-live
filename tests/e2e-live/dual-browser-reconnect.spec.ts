@@ -1,12 +1,20 @@
 import { expect, test } from '@playwright/test';
 
+async function openDiagnostics(page: import('@playwright/test').Page): Promise<void> {
+  const btn = page.getByRole('button', { name: 'Stream diagnostics' });
+  await expect(btn).toBeVisible({ timeout: 10_000 });
+  if ((await btn.getAttribute('aria-expanded')) !== 'true') {
+    await btn.click();
+  }
+}
+
 async function readDisplayedSeq(page: import('@playwright/test').Page): Promise<number> {
   const txt = await page
     .locator('#section-live')
-    .locator('text=/seq #\\d+/i')
+    .locator('text=/Seq:\\s*\\d+/i')
     .first()
     .textContent();
-  const match = txt?.match(/seq #(\d+)/i);
+  const match = txt?.match(/Seq:\s*(\d+)/i);
   if (!match) throw new Error(`Could not read displayed seq from: ${txt}`);
   return Number(match[1]);
 }
@@ -29,8 +37,10 @@ test('two independent browsers stay live and offline browser recovers 5+ missed 
     await pageB.goto('/');
 
     // Wait for both browsers to connect to the real WebSocket stream
-    await expect(pageA.locator('text=/seq #\\d+/i').first()).toBeVisible({ timeout: 10_000 });
-    await expect(pageB.locator('text=/seq #\\d+/i').first()).toBeVisible({ timeout: 10_000 });
+    await openDiagnostics(pageA);
+    await openDiagnostics(pageB);
+    await expect(pageA.locator('text=/Seq:\\s*\\d+/i').first()).toBeVisible({ timeout: 10_000 });
+    await expect(pageB.locator('text=/Seq:\\s*\\d+/i').first()).toBeVisible({ timeout: 10_000 });
 
     const startSeqA = await readDisplayedSeq(pageA);
 

@@ -22,7 +22,7 @@ test('guest leaderboard view, authenticated prediction UI, themes, and responsiv
   await page.goto('/');
 
   // Guest sees leaderboard and sign-in prompt to predict
-  await expect(page.getByRole('heading', { name: 'Match Leaderboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^leaderboard$/i })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign in to predict' })).toBeVisible();
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'guest-1440.png'), fullPage: true });
 
@@ -47,13 +47,13 @@ test('guest leaderboard view, authenticated prediction UI, themes, and responsiv
   await expect(page).toHaveURL('/');
   await expect(
     page.getByRole('heading', {
-      name: /Innings \d+ · Over \d+|Innings Complete — Awaiting Next Over/i,
+      name: /how many runs\?|prediction saved|awaiting next over/i,
     }),
   ).toBeVisible();
 
-  // Dark theme screenshot at 1440px
+  // Warm light default screenshot at 1440px
   await page.screenshot({
-    path: path.join(SCREENSHOT_DIR, 'predict-dark-1440.png'),
+    path: path.join(SCREENSHOT_DIR, 'predict-light-1440.png'),
     fullPage: true,
   });
 
@@ -66,17 +66,21 @@ test('guest leaderboard view, authenticated prediction UI, themes, and responsiv
     expect(hasOverflow, `Horizontal overflow detected at ${width}px`).toBe(false);
   }
 
-  // Toggle light theme at 375px and capture screenshot
+  // Toggle dark theme at 375px and capture screenshot
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.getByRole('button', { name: /switch to light theme/i }).click();
+  await page.getByRole('button', { name: /switch to dark theme/i }).click();
   await page.screenshot({
-    path: path.join(SCREENSHOT_DIR, 'predict-light-375.png'),
+    path: path.join(SCREENSHOT_DIR, 'predict-dark-375.png'),
     fullPage: true,
   });
 
-  // Logout returns to guest state (on 375px mobile, switch to Predict tab first)
-  await page.getByRole('button', { name: /sign out/i }).click();
-  await page.getByRole('button', { name: 'Predict', exact: true }).click();
+  // Logout via account dropdown menu returns to guest state (on 375px mobile, navigate to Predict)
+  await page.getByRole('button', { name: /playwright fan|^pf$/i }).click();
+  await page.getByRole('menuitem', { name: /sign out/i }).click();
+  await page
+    .getByRole('navigation', { name: 'Mobile match navigation' })
+    .getByRole('link', { name: 'Predict' })
+    .click();
   await expect(page.getByRole('link', { name: 'Sign in to predict' })).toBeVisible();
 
   expect(consoleErrors).toEqual([]);

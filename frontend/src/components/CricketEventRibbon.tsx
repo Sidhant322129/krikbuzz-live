@@ -1,4 +1,4 @@
-import { Award, ShieldAlert, Sparkles, Zap } from 'lucide-react';
+import { Award, Flag, ShieldAlert, Sparkles, Zap } from 'lucide-react';
 import type { ActiveCricketEvent } from '../hooks/useCricketEventController';
 
 interface CricketEventRibbonProps {
@@ -79,21 +79,23 @@ function SixTrajectoryArc() {
 export function CricketEventRibbon({ event }: CricketEventRibbonProps) {
   const toneClass =
     event.kind === 'wicket'
-      ? 'border-[var(--kb-wicket)]/50 bg-[var(--kb-wicket-soft)] text-[var(--kb-wicket)]'
+      ? 'border-[var(--kb-wicket)]/50 bg-[var(--kb-wicket-soft)] text-[var(--kb-wicket-text)]'
       : event.kind === 'six'
-        ? 'border-[var(--kb-six)]/50 bg-[var(--kb-six-soft)] text-[var(--kb-six)]'
+        ? 'border-[var(--kb-six-text)]/40 bg-[var(--kb-six-soft)] text-[var(--kb-six-text)]'
         : event.kind === 'four'
-          ? 'border-[var(--kb-four)]/50 bg-[var(--kb-four-soft)] text-[var(--kb-four)]'
+          ? 'border-[var(--kb-four-text)]/40 bg-[var(--kb-four-soft)] text-[var(--kb-four-text)]'
           : event.kind === 'free_hit'
-            ? 'border-[var(--kb-freehit)]/50 bg-[var(--kb-freehit-soft)] text-[var(--kb-freehit)]'
-            : 'border-[var(--kb-accent)]/50 bg-[var(--kb-accent-soft)] text-[var(--kb-accent)]';
+            ? 'border-[var(--kb-freehit)]/45 bg-[var(--kb-freehit-soft)] text-[var(--kb-freehit)]'
+            : event.kind === 'innings_end'
+              ? 'border-[var(--kb-four-text)]/45 bg-[var(--kb-four-soft)] text-[var(--kb-four-text)]'
+              : 'border-[var(--kb-accent)]/45 bg-[var(--kb-accent-soft)] text-[var(--kb-accent-text)]';
 
   return (
     <div
       key={event.id}
       role="status"
       aria-live="polite"
-      className={`kb-animate-event-banner relative mt-4 flex items-center justify-between gap-3 overflow-hidden rounded-xl border px-3.5 py-2.5 ${toneClass}`}
+      className={`kb-animate-event-banner relative flex min-h-[42px] w-full items-center justify-between gap-3 overflow-hidden rounded-xl border px-3.5 py-2 ${toneClass}`}
     >
       {event.kind === 'four' && (
         <span
@@ -112,6 +114,8 @@ export function CricketEventRibbon({ event }: CricketEventRibbonProps) {
           <Sparkles className="h-5 w-5 shrink-0" aria-hidden="true" />
         ) : event.kind === 'fifty' || event.kind === 'century' ? (
           <Award className="h-5 w-5 shrink-0" aria-hidden="true" />
+        ) : event.kind === 'over_complete' || event.kind === 'innings_end' ? (
+          <Flag className="h-5 w-5 shrink-0" aria-hidden="true" />
         ) : (
           <ShieldAlert className="h-5 w-5 shrink-0" aria-hidden="true" />
         )}

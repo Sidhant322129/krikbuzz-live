@@ -14,6 +14,8 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
   '.webmanifest': 'application/manifest+json',
   '.json': 'application/json',
 };
@@ -341,11 +343,13 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const browser = await chromium.launch({ headless: true });
 const viewports = [
   { width: 320, height: 568 },
+  { width: 360, height: 800 },
   { width: 375, height: 812 },
   { width: 390, height: 844 },
-  { width: 430, height: 932 },
+  { width: 414, height: 896 },
   { width: 768, height: 1024 },
   { width: 1024, height: 768 },
+  { width: 1280, height: 720 },
   { width: 1440, height: 900 },
   { width: 1920, height: 1080 },
 ];
@@ -358,6 +362,13 @@ try {
 
   const consoleErrors = [];
   const pageErrors = [];
+  const externalRequests = [];
+  page.on('request', (req) => {
+    const url = req.url();
+    if (!url.startsWith(baseUrl) && !url.startsWith('data:') && !url.startsWith('blob:')) {
+      externalRequests.push(url);
+    }
+  });
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.text().includes('WebSocket')) consoleErrors.push(m.text());
   });
@@ -512,11 +523,66 @@ try {
     .locator('#section-analytics')
     .screenshot({ path: path.join(OUT_DIR, 'analytics-worm-light-1440.png') });
 
+  // Verify self-hosted fonts loaded with zero external font requests
+  const loadedFonts = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family);
+  });
+
+  // Automated lightweight DOM accessibility checks
+  const a11yChecks = await page.evaluate(() => {
+    const buttonsWithoutName = [...document.querySelectorAll('button')].filter(
+      (b) => !b.getAttribute('aria-label') && !b.textContent?.trim(),
+    ).length;
+    const imgsWithoutAlt = [...document.querySelectorAll('img')].filter(
+      (img) => !img.hasAttribute('alt'),
+    ).length;
+    const unlabeledInputs = [...document.querySelectorAll('input, textarea, select')].filter(
+      (el) => {
+        const id = el.getAttribute('id');
+        const hasLabel = id ? Boolean(document.querySelector(`label[for="${id}"]`)) : false;
+        return !hasLabel && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby');
+      },
+    ).length;
+    const hasSkipLink = Boolean(document.querySelector('a[href="#main-content"]'));
+    const hasH1 = Boolean(document.querySelector('h1'));
+    const duplicateIds = (() => {
+      const seen = new Set();
+      const dups = [];
+      for (const el of document.querySelectorAll('[id]')) {
+        if (seen.has(el.id)) dups.push(el.id);
+        seen.add(el.id);
+      }
+      return dups;
+    })();
+    return {
+      buttonsWithoutName,
+      imgsWithoutAlt,
+      unlabeledInputs,
+      hasSkipLink,
+      hasH1,
+      duplicateIds,
+    };
+  });
+
   // Login page capture
   await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
   await page.screenshot({ path: path.join(OUT_DIR, 'login-light-1440.png'), fullPage: true });
 
-  console.log(JSON.stringify({ viewports: results, consoleErrors, pageErrors }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        viewports: results,
+        loadedFonts: [...new Set(loadedFonts)],
+        externalRequests,
+        a11yChecks,
+        consoleErrors,
+        pageErrors,
+      },
+      null,
+      2,
+    ),
+  );
 } finally {
   await browser.close();
   server.close();

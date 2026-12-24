@@ -63,7 +63,7 @@ test('toggles light/dark theme, persists across reload, and supports keyboard fo
   await expect(page.getByRole('link', { name: /krikbuzz live/i })).toBeVisible();
   await expect(page.getByText('Backend Unavailable')).toHaveCount(0);
 
-  const toggle = page.getByRole('button', { name: /switch to light theme/i });
+  const toggle = page.getByRole('button', { name: /switch to dark theme/i });
   await toggle.focus();
   await expect(toggle).toBeFocused();
   await page.keyboard.press('Enter');
@@ -71,10 +71,10 @@ test('toggles light/dark theme, persists across reload, and supports keyboard fo
   const isDarkAfterToggle = await page.evaluate(() =>
     document.documentElement.classList.contains('dark'),
   );
-  expect(isDarkAfterToggle).toBe(false);
+  expect(isDarkAfterToggle).toBe(true);
 
   await page.screenshot({
-    path: path.join(SCREENSHOT_DIR, 'home-light-1280.png'),
+    path: path.join(SCREENSHOT_DIR, 'home-dark-1280.png'),
     fullPage: true,
   });
 
@@ -85,7 +85,7 @@ test('toggles light/dark theme, persists across reload, and supports keyboard fo
   const isDarkAfterReload = await page.evaluate(() =>
     document.documentElement.classList.contains('dark'),
   );
-  expect(isDarkAfterReload).toBe(false);
+  expect(isDarkAfterReload).toBe(true);
 });
 
 test('shows loading state, error state when backend fails, and recovers on retry', async ({

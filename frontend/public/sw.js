@@ -3,8 +3,15 @@
  * Caches ONLY the public application shell and static assets.
  * Strictly NEVER caches /api/*, /ws, non-GET requests, or authenticated responses.
  */
-const CACHE_VERSION = 'krikbuzz-shell-v2';
-const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const CACHE_VERSION = 'krikbuzz-shell-v3';
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/fonts/dm-sans-latin-wght-normal.woff2',
+  '/fonts/plus-jakarta-sans-latin-wght-normal.woff2',
+];
 
 function shouldIgnoreRequest(request) {
   if (request.method !== 'GET') return true;

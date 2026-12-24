@@ -1,4 +1,22 @@
 @import 'tailwindcss';
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Self-hosted official SIL OFL variable fonts (zero runtime external requests) */
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 100 1000;
+  font-display: swap;
+  src: url('/fonts/dm-sans-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('/fonts/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2');
+}
 
 /* ==========================================================================
    Krikbuzz Live — Warm Cream Bento Design System & Event-Driven Motion
@@ -6,91 +24,105 @@
    ========================================================================== */
 
 :root {
-  /* Light Theme — Warm Paper Bento (First-visit default) */
-  --kb-bg: #f2efe9;
+  /* Light Theme — Warm Ivory Bento (First-visit default, inspired by reference.png) */
+  --kb-bg: #f5f3ee;
   --kb-surface: #ffffff;
-  --kb-surface-elevated: #f5f5f3;
-  --kb-surface-muted: #eeece6;
-  --kb-nav-bg: rgba(255, 255, 255, 0.58);
-  --kb-nav-border: #e5e3de;
-  --kb-border: #eaeae7;
-  --kb-border-strong: #d8d5ce;
+  --kb-surface-elevated: #f3f2ee;
+  --kb-surface-muted: #ebe8e1;
+  --kb-nav-bg: rgba(255, 255, 255, 0.72);
+  --kb-nav-border: #e4e1d9;
+  --kb-border: #e8e5dd;
+  --kb-border-strong: #d4d0c7;
 
-  --kb-text: #191b1a;
-  --kb-text-secondary: #454846;
-  --kb-text-muted: #686c69;
+  --kb-text: #171918;
+  --kb-text-secondary: #3f4341;
+  --kb-text-muted: #5c615d;
 
-  /* Dark surface cards (Hero Scoreboard & Streak card in BOTH themes) */
-  --kb-hero-bg: #181a1b;
-  --kb-hero-bg-end: #212820;
-  --kb-hero-border: rgba(255, 255, 255, 0.08);
+  /* Deep Graphite feature surfaces (Hero Scoreboard & Streak card in BOTH themes) */
+  --kb-hero-bg: #171918;
+  --kb-hero-bg-end: #1f271e;
+  --kb-hero-border: rgba(255, 255, 255, 0.09);
   --kb-hero-divider: rgba(255, 255, 255, 0.14);
   --kb-hero-text: #ffffff;
-  --kb-hero-muted: #b2b6b5;
-  --kb-hero-chip: #323538;
+  --kb-hero-muted: #b8bcb9;
+  --kb-hero-chip: #2f3331;
 
-  /* Brand & Live Actions (Vibrant Emerald Green) */
-  --kb-accent: #008450;
-  --kb-accent-hover: #03683f;
+  /* Brand & Live Actions (Rich Emerald Green) */
+  --kb-accent: #00875a;
+  --kb-accent-hover: #006b47;
   --kb-accent-ink: #ffffff;
-  --kb-accent-soft: #e4f8ed;
-  --kb-accent-text: #00683f;
-  --kb-accent-ring: rgba(0, 132, 80, 0.25);
+  --kb-accent-soft: #e3f7ee;
+  --kb-accent-text: #006644;
+  --kb-accent-ring: rgba(0, 135, 90, 0.28);
 
-  /* Signature Lime & Histogram Orange */
-  --kb-lime: #baff6d;
-  --kb-lime-ink: #192711;
-  --kb-lime-soft: #e2ffcd;
-  --kb-orange: #ff901f;
-  --kb-orange-soft: #fff1e0;
+  /* Energetic Lime & Analytics Orange */
+  --kb-lime: #b9f56a;
+  --kb-lime-ink: #17260f;
+  --kb-lime-soft: #e6fcd0;
+  --kb-orange: #ff971f;
+  --kb-orange-soft: #fff2e2;
 
   /* Blue (Info / Focus / AI) */
-  --kb-blue: #2d6de0;
-  --kb-blue-soft: #e6f0ff;
-  --kb-focus: #5790f8;
+  --kb-blue: #2563eb;
+  --kb-blue-soft: #e8f0ff;
+  --kb-focus: #2563eb;
 
-  /* Cricket Event Semantics (Distinct shape, text & color) */
-  --kb-four: #90ceff;
-  --kb-four-ink: #082949;
-  --kb-four-soft: #e7f4ff;
-  --kb-four-text: #0c4d87;
+  /* Cricket Event Semantics (Distinct shape, text & color — WCAG AA pairs) */
+  --kb-four: #419bff;
+  --kb-four-ink: #072645;
+  --kb-four-soft: #e6f2ff;
+  --kb-four-text: #0b4f94;
 
-  --kb-six: #baff6d;
-  --kb-six-ink: #192711;
-  --kb-six-soft: #eefde0;
-  --kb-six-text: #2a5b11;
+  --kb-six: #b9f56a;
+  --kb-six-ink: #17260f;
+  --kb-six-soft: #ecfcda;
+  --kb-six-text: #275810;
 
-  --kb-wicket: #ff8c75;
-  --kb-wicket-ink: #34140e;
-  --kb-wicket-soft: #fff0ec;
-  --kb-wicket-text: #9e2d1a;
+  --kb-wicket: #ff655d;
+  --kb-wicket-ink: #3a0d0b;
+  --kb-wicket-soft: #ffecea;
+  --kb-wicket-text: #a1231b;
 
-  --kb-danger: #c43624;
-  --kb-danger-soft: #fff0ec;
-  --kb-warning: #a35700;
+  --kb-danger: #c02d21;
+  --kb-danger-soft: #ffecea;
+  --kb-warning: #9a5200;
   --kb-warning-soft: #fff3e0;
-  --kb-freehit: #565ce8;
-  --kb-freehit-soft: #eef0ff;
+  --kb-freehit: #4f46e5;
+  --kb-freehit-soft: #edefff;
 
-  /* Ticket punch notch matches page paper color */
-  --kb-ticket-notch: #f2efe9;
+  /* Ticket punch notch matches page warm ivory */
+  --kb-ticket-notch: #f5f3ee;
+
+  /* Responsive Layout & 4px/8px Spacing System */
+  --kb-container-max: 1480px;
+  --kb-nav-h: 64px;
+  --kb-gap-col: clamp(12px, 1.4vw, 20px);
+  --kb-gap-section: clamp(16px, 1.8vw, 24px);
+  --kb-card-pad: clamp(14px, 1.5vw, 20px);
 
   /* Elevation & Radii */
-  --kb-shadow-sm: 0 2px 6px rgba(40, 28, 8, 0.04);
-  --kb-shadow-md: 0 8px 24px -10px rgba(40, 28, 8, 0.08);
-  --kb-shadow-lg: 0 18px 40px -16px rgba(40, 28, 8, 0.16);
-  --kb-radius-card: 24px;
+  --kb-shadow-sm: 0 2px 8px rgba(23, 25, 24, 0.045), 0 0 0 1px rgba(23, 25, 24, 0.03);
+  --kb-shadow-md: 0 10px 28px -12px rgba(23, 25, 24, 0.12);
+  --kb-shadow-lg: 0 20px 44px -16px rgba(23, 25, 24, 0.18);
+  --kb-radius-card: 22px;
   --kb-radius-sm: 14px;
 
-  /* Showcase-motion Choreography Curves & Timing */
-  --kb-ease-out: cubic-bezier(0.2, 0.75, 0.3, 1);
-  --kb-ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  /* Emil + Showcase-motion Choreography Curves & Timing */
+  --kb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --kb-ease-spring: cubic-bezier(0.34, 1.28, 0.64, 1);
   --kb-ease-camera: cubic-bezier(0.65, 0, 0.35, 1);
-  --kb-dur-press: 120ms;
-  --kb-dur-hover: 200ms;
-  --kb-dur-move: 320ms;
-  --kb-dur-section: 420ms;
-  --kb-dur-scene: 480ms;
+  --kb-dur-press: 110ms;
+  --kb-dur-hover: 180ms;
+  --kb-dur-move: 280ms;
+  --kb-dur-section: 320ms;
+  --kb-dur-scene: 420ms;
+
+  --kb-font-sans:
+    'DM Sans', 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    sans-serif;
+  --kb-font-display:
+    'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    sans-serif;
 
   --kb-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -178,18 +210,26 @@ html,
 body {
   background-color: var(--kb-bg);
   color: var(--kb-text);
-  font-family:
-    'Inter',
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
-  letter-spacing: -0.02em;
+  font-family: var(--kb-font-sans);
+  letter-spacing: -0.015em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--kb-font-display);
+  text-wrap: balance;
+}
+
+button,
+a,
+[role='tab'],
+[role='switch'] {
+  touch-action: manipulation;
 }
 
 /* Tabular numerals for zero layout shift on live scores */
@@ -210,38 +250,74 @@ body {
   box-shadow: var(--kb-shadow-sm);
 }
 
+.dark .kb-card {
+  border: 1px solid var(--kb-border);
+}
+
 /* Charcoal hero scoreboard surface with subtle lime ambient glow */
 .kb-hero-surface {
   background: linear-gradient(118deg, var(--kb-hero-bg) 47%, var(--kb-hero-bg-end) 100%);
   color: var(--kb-hero-text);
   border-radius: var(--kb-radius-card);
+  border: 1px solid var(--kb-hero-border);
   box-shadow: var(--kb-shadow-md);
 }
 
 /* Graphite streak card surface */
 .kb-streak-surface {
-  background: linear-gradient(145deg, #181a1b 0%, #242624 100%);
+  background: linear-gradient(145deg, #171918 0%, #232821 100%);
   color: #ffffff;
+  border-radius: var(--kb-radius-card);
+  border: 1px solid rgba(185, 245, 106, 0.14);
+  box-shadow: var(--kb-shadow-sm);
+}
+
+/* Perforated prediction ticket — notches align directly with .kb-ticket-tear */
+.kb-ticket-surface {
+  background-color: var(--kb-surface);
   border-radius: var(--kb-radius-card);
   box-shadow: var(--kb-shadow-sm);
 }
 
-/* Perforated prediction ticket with side paper notches */
-.kb-ticket-surface {
-  background:
-    radial-gradient(
-      circle at left calc(100% - 88px),
-      var(--kb-ticket-notch) 9px,
-      transparent 9.5px
-    ),
-    radial-gradient(
-      circle at right calc(100% - 88px),
-      var(--kb-ticket-notch) 9px,
-      transparent 9.5px
-    ),
-    var(--kb-surface);
-  border-radius: var(--kb-radius-card);
-  box-shadow: var(--kb-shadow-sm);
+.dark .kb-ticket-surface {
+  border: 1px solid var(--kb-border);
+}
+
+.kb-ticket-tear {
+  position: relative;
+  height: 0;
+  margin-inline: calc(var(--kb-card-pad) * -1);
+  border-top: 2px dashed var(--kb-border-strong);
+}
+
+.kb-card-pad {
+  padding: var(--kb-card-pad);
+}
+
+@media (min-width: 640px) {
+  :root {
+    --kb-nav-h: 68px;
+  }
+}
+
+.kb-ticket-tear::before,
+.kb-ticket-tear::after {
+  content: '';
+  position: absolute;
+  top: -11px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background-color: var(--kb-ticket-notch);
+  pointer-events: none;
+}
+
+.kb-ticket-tear::before {
+  left: -10px;
+}
+
+.kb-ticket-tear::after {
+  right: -10px;
 }
 
 /* Subtle custom scrollbars for chat & commentary feeds */
@@ -494,8 +570,65 @@ body {
 }
 
 /* Motion utility classes */
+@keyframes kb-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes kb-select-pop {
+  0% {
+    transform: scale(0.97);
+  }
+  55% {
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes kb-nav-indicator {
+  from {
+    transform: scaleX(0.4);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
 .kb-animate-enter {
-  animation: kb-fade-up 380ms var(--kb-ease-out) both;
+  animation: kb-fade-up 240ms var(--kb-ease-out) both;
+}
+
+.kb-animate-popover {
+  animation: kb-popover-in 170ms var(--kb-ease-out) both;
+}
+
+.kb-animate-select {
+  animation: kb-select-pop 190ms var(--kb-ease-spring) both;
+}
+
+.kb-animate-nav-indicator {
+  animation: kb-nav-indicator 200ms var(--kb-ease-out) both;
+}
+
+/* Gentle, scoped theme transition applied briefly only on user toggle */
+html.kb-theme-transition body,
+html.kb-theme-transition .kb-card,
+html.kb-theme-transition .kb-ticket-surface,
+html.kb-theme-transition header {
+  transition:
+    background-color 220ms var(--kb-ease-out),
+    color 220ms var(--kb-ease-out),
+    border-color 220ms var(--kb-ease-out);
 }
 
 .kb-animate-chip {

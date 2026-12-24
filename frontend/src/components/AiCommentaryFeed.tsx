@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bot, RefreshCw } from 'lucide-react';
 import type {
   CommentaryItem,
@@ -12,6 +12,11 @@ interface AiCommentaryFeedProps {
   lastCommentaryReady: CommentaryReadyWsMessage | null;
   latestSeq?: number;
   currentCycleId?: string | null;
+  compactLimit?: number;
+  fullPage?: boolean;
+  externalFilter?: 'all' | 'wickets' | 'boundaries' | 'sixes' | 'ai';
+  onFilterChange?: (filter: 'all' | 'wickets' | 'boundaries' | 'sixes' | 'ai') => void;
+  headerAction?: ReactNode;
 }
 
 const LIVE_REFETCH_THROTTLE_MS = 1000;
@@ -54,12 +59,24 @@ export function AiCommentaryFeed({
   lastCommentaryReady,
   latestSeq,
   currentCycleId,
+  compactLimit,
+  fullPage = false,
+  externalFilter,
+  onFilterChange,
+  headerAction,
 }: AiCommentaryFeedProps) {
   const [items, setItems] = useState<CommentaryItem[]>([]);
   const [nextBeforeSeq, setNextBeforeSeq] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [localFilter, setLocalFilter] = useState<'all' | 'wickets' | 'boundaries' | 'sixes' | 'ai'>(
+    'all',
+  );
+  const filter = externalFilter ?? localFilter;
+  const setFilter = onFilterChange ?? setLocalFilter;
+  const [expandedSeq, setExpandedSeq] = useState<number | null>(null);
+  const [collapsedOvers, setCollapsedOvers] = useState<Set<string>>(() => new Set());
   const [animatedKeys, setAnimatedKeys] = useState<Set<string>>(() => new Set());
 
   const cycleIdRef = useRef<string | null>(null);
@@ -318,33 +335,90 @@ export function AiCommentaryFeed({
     }
   };
 
+  const filteredAll = items.filter((item) => {
+    if (filter === 'wickets') return item.isWicket;
+    if (filter === 'sixes') return item.boundaryType === 'six' || item.totalRuns === 6;
+    if (filter === 'boundaries') {
+      return (
+        item.boundaryType === 'four' ||
+        item.boundaryType === 'six' ||
+        item.totalRuns === 4 ||
+        item.totalRuns === 6
+      );
+    }
+    if (filter === 'ai') return item.source === 'ai';
+    return true;
+  });
+  const filteredItems = compactLimit ? filteredAll.slice(0, compactLimit) : filteredAll;
+
+  const toggleOverCollapse = (overKey: string) => {
+    setCollapsedOvers((prev) => {
+      const next = new Set(prev);
+      if (next.has(overKey)) next.delete(overKey);
+      else next.add(overKey);
+      return next;
+    });
+  };
+
   return (
-    <article
-      aria-labelledby="commentary-heading"
-      className="kb-card kb-animate-enter flex flex-col p-6"
-      style={{ animationDelay: '185ms' }}
-    >
+    <article aria-labelledby="commentary-heading" className="kb-card kb-card-pad flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <h2
             id="commentary-heading"
-            className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+            className="text-[18px] font-bold tracking-[-0.035em] text-[var(--kb-text)]"
           >
             Ball by ball
           </h2>
-          <span className="rounded-full bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text-secondary)]">
-            Live commentary
-          </span>
+          {!compactLimit && (
+            <span className="rounded-full bg-[var(--kb-surface-elevated)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-text-secondary)]">
+              Live commentary
+            </span>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={() => void loadLatest()}
-          aria-label="Refresh commentary"
-          title="Refresh commentary"
-          className="kb-press inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--kb-surface-elevated)] text-[var(--kb-text-muted)] hover:bg-[var(--kb-lime-soft)] hover:text-[var(--kb-lime-ink)]"
-        >
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!compactLimit && (
+            <div
+              role="group"
+              aria-label="Filter commentary"
+              className="inline-flex flex-wrap items-center gap-0.5 rounded-full bg-[var(--kb-surface-elevated)] p-0.5"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'wickets', label: 'Wickets' },
+                  { id: 'boundaries', label: '4s / 6s' },
+                  { id: 'sixes', label: 'Sixes' },
+                  { id: 'ai', label: 'AI' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={filter === opt.id}
+                  onClick={() => setFilter(opt.id)}
+                  className={`kb-press rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    filter === opt.id
+                      ? 'bg-[var(--kb-surface)] text-[var(--kb-text)] shadow-[0_1px_3px_rgba(0,0,0,0.1)]'
+                      : 'text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadLatest()}
+            aria-label="Refresh commentary"
+            title="Refresh commentary"
+            className="kb-press inline-flex size-8 items-center justify-center rounded-full bg-[var(--kb-surface-elevated)] text-[var(--kb-text-muted)] hover:bg-[var(--kb-lime-soft)] hover:text-[var(--kb-lime-ink)] dark:hover:text-[var(--kb-lime)]"
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+          </button>
+          {headerAction}
+        </div>
       </div>
 
       {error && (
@@ -354,76 +428,130 @@ export function AiCommentaryFeed({
       )}
 
       <div
-        className="kb-scroll mt-2 flex max-h-[420px] flex-col divide-y divide-[var(--kb-border)] overflow-y-auto pr-1"
+        className={`kb-scroll mt-2 flex flex-col divide-y divide-[var(--kb-border)] pr-1 ${
+          fullPage ? '' : 'max-h-[420px] overflow-y-auto'
+        }`}
         aria-live="polite"
       >
         {loading && items.length === 0 ? (
           <div className="flex flex-col gap-2 py-2">
-            {Array.from({ length: 4 }).map((_, i) => (
+            {Array.from({ length: compactLimit ?? 4 }).map((_, i) => (
               <div key={i} className="kb-skeleton h-14 rounded-[14px]" />
             ))}
           </div>
-        ) : items.length === 0 ? (
+        ) : filteredItems.length === 0 ? (
           <p className="py-8 text-center text-[13px] text-[var(--kb-text-muted)]">
-            No deliveries recorded yet in this innings.
+            {items.length === 0
+              ? 'No deliveries recorded yet in this innings.'
+              : `No ${filter === 'ai' ? 'AI' : filter} deliveries in the loaded commentary window.`}
           </p>
         ) : (
-          items.map((item, idx) => {
+          filteredItems.map((item, idx) => {
             const key = `${item.cycleId}:${item.seq}`;
-            const prevItem = items[idx - 1];
+            const overKey = `${item.cycleId}:I${item.inningsNumber}:O${item.overNumber}`;
+            const prevItem = filteredItems[idx - 1];
             const showOverHeader =
-              prevItem &&
-              (prevItem.overNumber !== item.overNumber ||
+              !compactLimit &&
+              (!prevItem ||
+                prevItem.overNumber !== item.overNumber ||
                 prevItem.inningsNumber !== item.inningsNumber);
+            const isOverCollapsed = fullPage && collapsedOvers.has(overKey);
+            const isExpanded = expandedSeq === item.seq;
             const outcome = getOutcomeBadge(item);
             const shouldAnimate = animatedKeys.has(key);
             return (
               <Fragment key={key}>
                 {showOverHeader && (
-                  <div className="flex items-center gap-3 py-2 text-[11px] font-bold text-[var(--kb-text-muted)]">
+                  <button
+                    type="button"
+                    aria-expanded={!isOverCollapsed}
+                    onClick={() => toggleOverCollapse(overKey)}
+                    className="flex w-full items-center gap-3 py-2 text-[11px] font-bold text-[var(--kb-text-muted)] hover:text-[var(--kb-text)]"
+                  >
                     <span className="h-px flex-1 bg-[var(--kb-border)]" aria-hidden="true" />
                     <span>
                       Innings {item.inningsNumber} · Over {item.overNumber + 1}
+                      {fullPage && (isOverCollapsed ? ' (Show)' : ' (Hide)')}
                     </span>
                     <span className="h-px flex-1 bg-[var(--kb-border)]" aria-hidden="true" />
+                  </button>
+                )}
+                {!isOverCollapsed && (
+                  <div className={`py-3 text-[14px] ${shouldAnimate ? 'kb-animate-enter' : ''}`}>
+                    <button
+                      type="button"
+                      disabled={!fullPage}
+                      aria-expanded={fullPage ? isExpanded : undefined}
+                      onClick={() =>
+                        fullPage && setExpandedSeq((curr) => (curr === item.seq ? null : item.seq))
+                      }
+                      className={`grid w-full grid-cols-[44px_34px_1fr] items-center gap-2.5 text-left ${
+                        fullPage
+                          ? 'cursor-pointer rounded-xl px-1.5 py-1 hover:bg-[var(--kb-surface-elevated)]/60'
+                          : 'cursor-default'
+                      }`}
+                    >
+                      <b className="kb-num text-[13px] font-bold text-[var(--kb-text)]">
+                        {item.overNumber}.{item.legalBallCount}
+                      </b>
+                      <span
+                        className={`kb-num inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center text-[13px] ${outcome.className}`}
+                      >
+                        {outcome.text}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="leading-[1.4] text-[var(--kb-text)]">{item.text}</p>
+                        <small className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[var(--kb-text-muted)]">
+                          <Bot className="h-3 w-3" aria-hidden="true" />
+                          <span
+                            className={
+                              item.source === 'ai'
+                                ? 'font-bold text-[var(--kb-blue)]'
+                                : 'text-[var(--kb-text-muted)]'
+                            }
+                          >
+                            {item.source === 'ai' ? 'AI' : 'Fallback'}
+                          </span>
+                          <span>· I{item.inningsNumber}</span>
+                        </small>
+                      </div>
+                    </button>
+                    {fullPage && isExpanded && (
+                      <dl className="kb-animate-popover mt-2 ml-[88px] grid grid-cols-2 gap-2 rounded-xl bg-[var(--kb-surface-elevated)] p-3 text-[11px] sm:grid-cols-4">
+                        <div>
+                          <dt className="text-[var(--kb-text-muted)]">Over.Ball</dt>
+                          <dd className="kb-num font-bold text-[var(--kb-text)]">
+                            {item.overNumber}.{item.legalBallCount}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[var(--kb-text-muted)]">Runs</dt>
+                          <dd className="kb-num font-bold text-[var(--kb-text)]">
+                            {item.totalRuns}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[var(--kb-text-muted)]">Wicket</dt>
+                          <dd className="font-bold text-[var(--kb-text)]">
+                            {item.isWicket ? 'Yes' : 'No'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[var(--kb-text-muted)]">Source</dt>
+                          <dd className="font-bold uppercase text-[var(--kb-text)]">
+                            {item.source}
+                          </dd>
+                        </div>
+                      </dl>
+                    )}
                   </div>
                 )}
-                <div
-                  className={`grid grid-cols-[44px_34px_1fr] items-center gap-2.5 py-3.5 text-[14px] ${
-                    shouldAnimate ? 'kb-animate-enter' : ''
-                  }`}
-                >
-                  <b className="kb-num text-[13px] font-bold text-[var(--kb-text)]">
-                    {item.overNumber}.{item.legalBallCount}
-                  </b>
-                  <span
-                    className={`kb-num inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center text-[13px] ${outcome.className}`}
-                  >
-                    {outcome.text}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="leading-[1.4] text-[var(--kb-text)]">{item.text}</p>
-                    <small className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[var(--kb-text-muted)]">
-                      <Bot className="h-3 w-3" aria-hidden="true" />
-                      <span
-                        className={
-                          item.source === 'ai'
-                            ? 'font-bold text-[var(--kb-blue)]'
-                            : 'text-[var(--kb-text-muted)]'
-                        }
-                      >
-                        {item.source === 'ai' ? 'AI' : 'Fallback'}
-                      </span>
-                      <span>· I{item.inningsNumber}</span>
-                    </small>
-                  </div>
-                </div>
               </Fragment>
             );
           })
         )}
 
-        {nextBeforeSeq && (
+        {!compactLimit && nextBeforeSeq && (
           <div className="pt-3 text-center">
             <button
               type="button"

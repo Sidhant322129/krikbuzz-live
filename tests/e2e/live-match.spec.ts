@@ -67,17 +67,16 @@ test('renders live match preview from scorecard snapshot and captures responsive
   await page.goto('/');
   await expect(page.getByLabel('48/2')).toBeVisible();
   await page.screenshot({
-    path: path.join(SCREENSHOT_DIR, 'live-dark-1440.png'),
-    fullPage: true,
-  });
-
-  await page.getByRole('button', { name: /switch to light theme/i }).click();
-  await page.screenshot({
     path: path.join(SCREENSHOT_DIR, 'live-light-1440.png'),
     fullPage: true,
   });
 
   await page.getByRole('button', { name: /switch to dark theme/i }).click();
+  await page.screenshot({
+    path: path.join(SCREENSHOT_DIR, 'live-dark-1440.png'),
+    fullPage: true,
+  });
+
   await page.setViewportSize({ width: 375, height: 667 });
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, 'live-dark-375.png'),
@@ -294,9 +293,9 @@ test('renders full batting and bowling scorecard with innings switch and mobile 
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto('/matches/demo/scorecard');
 
-  await expect(page.getByRole('heading', { name: 'Full Scorecard' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /full scorecard/i })).toBeVisible();
   await expect(
     page.locator('#section-scorecard table').first().getByText('V. Kohli'),
   ).toBeVisible();
@@ -316,9 +315,8 @@ test('renders full batting and bowling scorecard with innings switch and mobile 
   ).toBeVisible();
   await expect(page.getByText('c (fielder not recorded) b J. Yadav')).toBeVisible();
 
-  // Verify no horizontal overflow at 375px mobile width (open Scorecard tab on mobile)
+  // Verify no horizontal overflow at 375px mobile width on Scorecard route
   await page.setViewportSize({ width: 375, height: 667 });
-  await page.getByRole('button', { name: 'Scorecard', exact: true }).click();
   const hasOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 1,
   );

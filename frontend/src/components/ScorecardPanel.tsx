@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { CheckCircle2, ClipboardList, Trophy } from 'lucide-react';
-import type { ScorecardInnings, ScorecardMatchResult, ScorecardTeamInfo } from '@krikbuzz/shared';
+import type {
+  ScorecardBatterRow,
+  ScorecardBowlerRow,
+  ScorecardInnings,
+  ScorecardMatchResult,
+  ScorecardTeamInfo,
+} from '@krikbuzz/shared';
 
 interface ScorecardPanelProps {
   innings: ScorecardInnings[];
@@ -10,6 +16,11 @@ interface ScorecardPanelProps {
   requiredRunRate?: number | null;
   result?: ScorecardMatchResult | null;
   currentInningsNumber: number;
+  selectedInningsNumber?: number | null;
+  onSelectInningsNumber?: (num: number) => void;
+  onSelectBatter?: (batter: ScorecardBatterRow, inn: ScorecardInnings) => void;
+  onSelectBowler?: (bowler: ScorecardBowlerRow, inn: ScorecardInnings) => void;
+  heading?: string;
 }
 
 export function ScorecardPanel({
@@ -18,12 +29,19 @@ export function ScorecardPanel({
   requiredRunRate,
   result,
   currentInningsNumber,
+  selectedInningsNumber: externalSelected,
+  onSelectInningsNumber,
+  onSelectBatter,
+  onSelectBowler,
+  heading = 'Full scorecard',
 }: ScorecardPanelProps) {
   const defaultIdx = Math.max(
     0,
     innings.findIndex((i) => i.inningsNumber === currentInningsNumber),
   );
-  const [selectedInningsNumber, setSelectedInningsNumber] = useState<number | null>(null);
+  const [localSelected, setLocalSelected] = useState<number | null>(null);
+  const selectedInningsNumber = externalSelected !== undefined ? externalSelected : localSelected;
+  const setSelectedInningsNumber = onSelectInningsNumber ?? setLocalSelected;
 
   if (innings.length === 0) {
     return (
@@ -61,7 +79,7 @@ export function ScorecardPanel({
     <section
       id="section-scorecard"
       aria-labelledby="scorecard-heading"
-      className="kb-card scroll-mt-24 p-6"
+      className="kb-card kb-card-pad scroll-mt-24"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--kb-border)] pb-4">
         <div className="flex items-center gap-2.5">
@@ -73,7 +91,7 @@ export function ScorecardPanel({
               id="scorecard-heading"
               className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
             >
-              Full scorecard
+              {heading}
             </h2>
             <p className="text-[12px] text-[var(--kb-text-muted)]">
               Reconciled batting, bowling &amp; partnerships
@@ -110,7 +128,10 @@ export function ScorecardPanel({
 
       {/* Match result banner */}
       {result && (
-        <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[var(--kb-six)]/40 bg-[var(--kb-six-soft)] px-3.5 py-2.5 text-sm font-bold text-[var(--kb-six)]">
+        <div
+          aria-live="polite"
+          className="kb-animate-settle mt-4 flex items-center gap-2.5 rounded-2xl border border-[var(--kb-six-text)]/25 bg-[var(--kb-six-soft)] px-3.5 py-2.5 text-sm font-bold text-[var(--kb-six-text)]"
+        >
           <Trophy className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{result.summary}</span>
         </div>
@@ -187,6 +208,9 @@ export function ScorecardPanel({
 
         <div className="overflow-x-auto rounded-[16px] bg-[var(--kb-surface-elevated)]/40">
           <table className="w-full max-w-full border-collapse text-left text-xs">
+            <caption className="sr-only">
+              Batting scorecard for {activeInnings.battingTeam.name}
+            </caption>
             <thead>
               <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-xs font-semibold text-[var(--kb-text-muted)]">
                 <th
@@ -230,18 +254,41 @@ export function ScorecardPanel({
                       b.status === 'batting' ? 'bg-[var(--kb-surface)]' : 'bg-[var(--kb-surface)]'
                     }`}
                   >
-                    <div className="font-semibold text-[var(--kb-text)]">
-                      {b.name}
-                      {b.status === 'batting' && (
-                        <span
-                          className="ml-1 font-bold text-[var(--kb-accent)]"
-                          aria-label="currently batting"
-                        >
-                          *
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-[var(--kb-text-muted)]">{b.dismissalText}</div>
+                    {onSelectBatter ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectBatter(b, activeInnings)}
+                        className="group text-left"
+                      >
+                        <div className="font-semibold text-[var(--kb-text)] group-hover:text-[var(--kb-accent-text)] group-hover:underline">
+                          {b.name}
+                          {b.status === 'batting' && (
+                            <span
+                              className="ml-1 font-bold text-[var(--kb-accent-text)]"
+                              aria-label="currently batting"
+                            >
+                              *
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[var(--kb-text-muted)]">{b.dismissalText}</div>
+                      </button>
+                    ) : (
+                      <>
+                        <div className="font-semibold text-[var(--kb-text)]">
+                          {b.name}
+                          {b.status === 'batting' && (
+                            <span
+                              className="ml-1 font-bold text-[var(--kb-accent-text)]"
+                              aria-label="currently batting"
+                            >
+                              *
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[var(--kb-text-muted)]">{b.dismissalText}</div>
+                      </>
+                    )}
                   </td>
                   <td className="kb-num px-2.5 py-2.5 text-right font-mono text-sm font-extrabold text-[var(--kb-text)]">
                     {b.runs}
@@ -296,6 +343,9 @@ export function ScorecardPanel({
         </h3>
         <div className="overflow-x-auto rounded-[16px] bg-[var(--kb-surface-elevated)]/40">
           <table className="w-full max-w-full border-collapse text-left text-xs">
+            <caption className="sr-only">
+              Bowling scorecard for {activeInnings.bowlingTeam.name}
+            </caption>
             <thead>
               <tr className="border-b border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] text-xs font-semibold text-[var(--kb-text-muted)]">
                 <th
@@ -337,7 +387,17 @@ export function ScorecardPanel({
                   className="border-b border-[var(--kb-border)]/70 transition-colors last:border-b-0 hover:bg-[var(--kb-surface-muted)]/50"
                 >
                   <td className="sticky left-0 z-10 min-w-[140px] bg-[var(--kb-surface)] px-3.5 py-2.5 font-semibold text-[var(--kb-text)]">
-                    {bw.name}
+                    {onSelectBowler ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectBowler(bw, activeInnings)}
+                        className="text-left hover:text-[var(--kb-accent-text)] hover:underline"
+                      >
+                        {bw.name}
+                      </button>
+                    ) : (
+                      bw.name
+                    )}
                     <span className="block text-xs font-normal text-[var(--kb-text-muted)] sm:hidden">
                       wd {bw.wides} · nb {bw.noBalls}
                     </span>
@@ -385,7 +445,7 @@ export function ScorecardPanel({
                   key={fow.seq}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--kb-wicket)]/30 bg-[var(--kb-wicket-soft)] px-2.5 py-1 text-[11px] text-[var(--kb-text)]"
                 >
-                  <strong className="kb-num font-mono font-bold text-[var(--kb-wicket)]">
+                  <strong className="kb-num font-mono font-bold text-[var(--kb-wicket-text)]">
                     {fow.wicketNumber}-{fow.score}
                   </strong>
                   <span className="text-[var(--kb-text-secondary)]">
@@ -416,7 +476,7 @@ export function ScorecardPanel({
                       <span className="truncate font-medium text-[var(--kb-text)]">
                         {p.wicketNumber}. {p.batter1Name} &amp; {p.batter2Name}
                         {p.isCurrent && (
-                          <span className="ml-1.5 rounded bg-[var(--kb-accent-soft)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--kb-accent)] uppercase">
+                          <span className="ml-1.5 rounded bg-[var(--kb-accent-soft)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--kb-accent-text)] uppercase">
                             Current
                           </span>
                         )}
