@@ -46,6 +46,11 @@ export interface CommentaryCoverageStats {
   aiCoveragePct: number;
 }
 
+export interface PendingBacklogState {
+  pendingCount: number;
+  oldestPendingAgeMs: number;
+}
+
 export interface CommentaryRepository {
   saveCommentaryBySeq(params: {
     matchId: string;
@@ -64,6 +69,7 @@ export interface CommentaryRepository {
     beforeSeq?: number;
   }): Promise<CommentaryListResponse>;
   listPendingCommentary(matchId: string, limit?: number): Promise<CommentaryRow[]>;
+  getPendingBacklogState?(matchId: string): Promise<PendingBacklogState>;
   claimPendingCommentary(
     matchId: string,
     limit?: number,
@@ -156,6 +162,28 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
         [matchId, safeLimit],
       );
       return res.rows;
+    },
+
+    async getPendingBacklogState(matchId: string): Promise<PendingBacklogState> {
+      const res = await pool.query<{ cnt: string; oldest_ms: string | null }>(
+        `SELECT
+           COUNT(*)::text AS cnt,
+           COALESCE((EXTRACT(EPOCH FROM (NOW() - MIN(b.bowled_at))) * 1000)::bigint, 0)::text AS oldest_ms
+         FROM ball_commentary bc
+         INNER JOIN balls b ON b.id = bc.ball_id
+         WHERE b.match_id = $1
+           AND bc.status = 'pending'
+           AND (
+             bc.error_code IS NULL
+             OR bc.error_code NOT LIKE 'claimed%'
+             OR bc.updated_at < NOW() - INTERVAL '30 seconds'
+           )`,
+        [matchId],
+      );
+      return {
+        pendingCount: Number(res.rows[0]?.cnt ?? 0),
+        oldestPendingAgeMs: Math.max(0, Number(res.rows[0]?.oldest_ms ?? 0)),
+      };
     },
 
     /**

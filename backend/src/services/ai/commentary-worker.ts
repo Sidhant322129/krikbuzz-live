@@ -15,18 +15,35 @@ export interface CommentaryWorkerOptions {
   onCommentaryReady?: (msg: CommentaryReadyWsMessage) => void;
   /** Number of pending balls claimed per model request (1 = reversible single-delivery mode). */
   batchSize?: number;
-  /** Max time to wait for a partial batch before flushing immediately. */
+  /**
+   * Maximum time to wait for a partial batch before flushing immediately.
+   * Defaults to 16,000ms so 6 deliveries at 2,500ms cadence (12.5s span) form one full batch.
+   */
   maxWaitMs?: number;
-  /** Poll interval for background recovery of backlogs >20 rows. */
+  /** Poll interval for checking backlog readiness without forcing premature partial flushes. */
   pollIntervalMs?: number;
+}
+
+export interface CommentaryWorkerMetrics {
+  batchesProcessed: number;
+  batchSizes: number[];
+  providerAttempts: number;
+  totalClaimed: number;
+  totalPersisted: number;
+  totalGenerated: number;
+  totalFallback: number;
+  avgDeliveryToCommentaryDelayMs: number;
+  maxDeliveryToCommentaryDelayMs: number;
+  maxBacklogAgeMs: number;
 }
 
 export interface CommentaryWorker {
   start(): void;
   /** Signals that a new committed ball row is pending in PostgreSQL. */
   notifyNewBall(): void;
-  /** Executes one bounded drain cycle (exported cleanly for deterministic tests). */
+  /** Executes one bounded drain cycle. When forceFlush=false, respects batchSize & maxWaitMs. */
   drainOnce(forceFlush?: boolean): Promise<number>;
+  getMetrics(): CommentaryWorkerMetrics;
   stop(): Promise<void>;
 }
 
@@ -54,16 +71,16 @@ function rowToContext(row: CommentaryRow): CommentaryContext {
 
 /**
  * Single bounded asynchronous commentary worker over durable PostgreSQL rows.
- * - Replaces competing live + startup generation paths.
+ * - Separates live batching (respects batchSize + maxWaitMs) from backlog recovery
+ *   (drains full batches rapidly whenever pendingCount >= batchSize or oldest age >= maxWaitMs).
  * - NEVER holds a DB lock across an LLM request.
  * - Uses FOR UPDATE SKIP LOCKED with expiring lease tokens to prevent stale overwrites.
  * - Partitions batches strictly by (match_id, match_cycle_id).
- * - Flushes partial batches once maxWaitMs elapses so low-traffic matches stay snappy.
- * - Recovers arbitrarily large pending backlogs (>20 rows) across bounded ticks.
+ * - Keeps immediate WebSocket score delivery and provisional commentary completely unblocked.
  */
 export function createCommentaryWorker(options: CommentaryWorkerOptions): CommentaryWorker {
   const batchSize = Math.min(Math.max(1, Math.floor(options.batchSize ?? 6)), 12);
-  const maxWaitMs = Math.max(200, Math.floor(options.maxWaitMs ?? 3000));
+  const maxWaitMs = Math.max(200, Math.floor(options.maxWaitMs ?? 16_000));
   const pollIntervalMs = Math.max(250, Math.floor(options.pollIntervalMs ?? 1000));
 
   let running = false;
@@ -75,17 +92,36 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   let firstSignalAt = 0;
   let consecutiveErrors = 0;
 
+  let batchesProcessed = 0;
+  const batchSizes: number[] = [];
+  let providerAttempts = 0;
+  let totalClaimed = 0;
+  let totalPersisted = 0;
+  let totalGenerated = 0;
+  let totalFallback = 0;
+  let delaySumMs = 0;
+  let delaySamples = 0;
+  let maxDelayMs = 0;
+  let maxBacklogAgeMs = 0;
+
   async function processGroup(rows: CommentaryRow[], leaseToken: string): Promise<number> {
     if (rows.length === 0) return 0;
     const contexts = rows.map(rowToContext);
+    providerAttempts += 1;
+    batchesProcessed += 1;
+    batchSizes.push(rows.length);
+    if (batchSizes.length > 200) batchSizes.shift();
 
     const results =
       batchSize === 1 || contexts.length === 1
         ? new Map([[contexts[0]!.seq, await options.service.generateForDelivery(contexts[0]!)]])
         : await options.service.generateForBatch(contexts);
 
+    const nowMs = Date.now();
     let persistedCount = 0;
-    for (const ctx of contexts) {
+    for (let i = 0; i < contexts.length; i++) {
+      const ctx = contexts[i]!;
+      const row = rows[i]!;
       const generated = results.get(ctx.seq);
       if (!generated) continue;
       const saved = await options.repository.saveCommentaryBySeq({
@@ -100,6 +136,19 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       });
       if (saved) {
         persistedCount += 1;
+        totalPersisted += 1;
+        if (generated.source === 'ai') totalGenerated += 1;
+        else totalFallback += 1;
+        const bowledMs =
+          row.bowled_at instanceof Date
+            ? row.bowled_at.getTime()
+            : Date.parse(String(row.bowled_at));
+        if (Number.isFinite(bowledMs)) {
+          const delay = Math.max(0, nowMs - bowledMs);
+          delaySumMs += delay;
+          delaySamples += 1;
+          if (delay > maxDelayMs) maxDelayMs = delay;
+        }
         options.onCommentaryReady?.({
           type: 'commentary_ready',
           matchId: ctx.matchId,
@@ -113,17 +162,40 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     return persistedCount;
   }
 
+  async function isReadyToDrain(forceFlush: boolean): Promise<boolean> {
+    if (forceFlush || batchSize === 1) return true;
+
+    const now = Date.now();
+    // Fast path: enough live signals accumulated to fill a full batch.
+    if (pendingSignals >= batchSize) return true;
+
+    // Fast path: local partial-batch wait timer expired.
+    if (pendingSignals > 0 && now - firstSignalAt >= maxWaitMs) return true;
+
+    // Durable DB backlog check (handles startup recovery & missed signals across restarts
+    // WITHOUT forcing premature partial drains on active live matches!).
+    if (options.repository.getPendingBacklogState) {
+      const backlog = await options.repository.getPendingBacklogState(options.matchId);
+      if (backlog.oldestPendingAgeMs > maxBacklogAgeMs) {
+        maxBacklogAgeMs = backlog.oldestPendingAgeMs;
+      }
+      if (backlog.pendingCount >= batchSize) return true;
+      if (backlog.pendingCount > 0 && backlog.oldestPendingAgeMs >= maxWaitMs) return true;
+      return false;
+    }
+
+    // Fallback when a minimal repository stub omits getPendingBacklogState:
+    // never flush a partial live batch before maxWaitMs elapses.
+    return false;
+  }
+
   async function drainOnce(forceFlush = false): Promise<number> {
     if (stopped) return 0;
     if (activeDrain) return activeDrain;
 
     const work = (async () => {
-      if (
-        !forceFlush &&
-        pendingSignals > 0 &&
-        pendingSignals < batchSize &&
-        Date.now() - firstSignalAt < maxWaitMs
-      ) {
+      const ready = await isReadyToDrain(forceFlush);
+      if (!ready) {
         return 0;
       }
 
@@ -144,6 +216,8 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         consecutiveErrors = 0;
         return 0;
       }
+
+      totalClaimed += claimed.length;
 
       // Partition strictly by (match_id, match_cycle_id) so rollover cycles never mix in one batch.
       const groups = new Map<string, CommentaryRow[]>();
@@ -185,12 +259,13 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     pollTimer = setTimeout(() => {
       pollTimer = null;
       void (async () => {
-        const processed = await drainOnce(true);
+        // NEVER pass forceFlush=true from the background poll loop — that bypasses batching!
+        const processed = await drainOnce(false);
         const backoff =
           consecutiveErrors > 0
             ? Math.min(15_000, pollIntervalMs * 2 ** Math.min(consecutiveErrors, 4))
-            : processed > 0
-              ? Math.min(300, pollIntervalMs) // Keep draining pending backlogs >20 quickly.
+            : processed >= batchSize
+              ? Math.min(300, pollIntervalMs) // Keep draining full recovery batches (>20 rows) quickly.
               : pollIntervalMs;
         schedulePoll(backoff);
       })();
@@ -202,7 +277,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     start(): void {
       if (running || stopped) return;
       running = true;
-      // Immediately start recovering any unfinished pending backlog left from prior run.
+      // Check immediately for any durable backlog >= batchSize or older than maxWaitMs.
       schedulePoll(150);
     },
 
@@ -211,21 +286,37 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       if (pendingSignals === 0) firstSignalAt = Date.now();
       pendingSignals += 1;
 
-      if (pendingSignals >= batchSize) {
-        void drainOnce(true);
+      if (batchSize === 1 || pendingSignals >= batchSize) {
+        void drainOnce(false);
         return;
       }
 
       if (!flushTimer) {
         flushTimer = setTimeout(() => {
           flushTimer = null;
-          void drainOnce(true);
+          void drainOnce(false);
         }, maxWaitMs);
         flushTimer.unref?.();
       }
     },
 
     drainOnce,
+
+    getMetrics(): CommentaryWorkerMetrics {
+      return {
+        batchesProcessed,
+        batchSizes: [...batchSizes],
+        providerAttempts,
+        totalClaimed,
+        totalPersisted,
+        totalGenerated,
+        totalFallback,
+        avgDeliveryToCommentaryDelayMs:
+          delaySamples > 0 ? Math.round(delaySumMs / delaySamples) : 0,
+        maxDeliveryToCommentaryDelayMs: Math.round(maxDelayMs),
+        maxBacklogAgeMs: Math.round(maxBacklogAgeMs),
+      };
+    },
 
     async stop(): Promise<void> {
       stopped = true;

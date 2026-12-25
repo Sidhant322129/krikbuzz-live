@@ -86,6 +86,18 @@ export function createMatchRouter(
     }
 
     try {
+      // Single REPEATABLE READ READ ONLY snapshot so header score, innings aggregates,
+      // batting/bowling tables, recent deliveries, turning points and lastSeq agree exactly.
+      if (scorecardRepository?.getConsistentScorecard) {
+        const consistent = await scorecardRepository.getConsistentScorecard(matchId);
+        if (!consistent) {
+          res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });
+          return;
+        }
+        res.status(200).json(consistent);
+        return;
+      }
+
       const match = await matchRepository.getMatchById(matchId);
       if (!match) {
         res.status(404).json({ error: `Match not found: ${matchId}`, requestId: req.requestId });

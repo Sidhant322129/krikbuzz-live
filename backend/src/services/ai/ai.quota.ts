@@ -108,6 +108,8 @@ export class AiQuotaManager {
     summary: { aiAccepted: 0, quotaRejected: 0, fallbackUsed: 0 },
   };
 
+  tryConsumeAsync?: (workload: AiWorkload, now?: number) => Promise<boolean>;
+
   constructor(private readonly config: AiQuotaConfig = loadAiQuotaConfigFromEnv()) {}
 
   private getBudget(workload: AiWorkload): WorkloadBudget {
@@ -151,6 +153,28 @@ export class AiQuotaManager {
     this.counters[workload].fallbackUsed += 1;
   }
 
+  recordDistributedDecision(
+    workload: AiWorkload,
+    allowed: boolean,
+    now: number = Date.now(),
+  ): void {
+    const minCut = now - MINUTE_MS;
+    const dayCut = now - DAY_MS;
+    this.minuteHits[workload] = this.minuteHits[workload].filter((t) => t > minCut);
+    this.dayHits[workload] = this.dayHits[workload].filter((t) => t > dayCut);
+    this.globalMinuteHits = this.globalMinuteHits.filter((t) => t > minCut);
+    this.globalDayHits = this.globalDayHits.filter((t) => t > dayCut);
+    if (allowed) {
+      this.minuteHits[workload].push(now);
+      this.dayHits[workload].push(now);
+      this.globalMinuteHits.push(now);
+      this.globalDayHits.push(now);
+      this.counters[workload].aiAccepted += 1;
+    } else {
+      this.counters[workload].quotaRejected += 1;
+    }
+  }
+
   getStats(workload: AiWorkload, now: number = Date.now()): AiQuotaStats {
     const budget = this.getBudget(workload);
     const minuteUsed = this.minuteHits[workload].filter((t) => t > now - MINUTE_MS).length;
@@ -173,4 +197,14 @@ export class AiQuotaManager {
       maxPerDay: providerCap.maxPerDay,
     };
   }
+}
+
+export async function consumeAiQuota(
+  quotaManager: AiQuotaManager,
+  workload: AiWorkload,
+  now?: number,
+): Promise<boolean> {
+  return quotaManager.tryConsumeAsync
+    ? quotaManager.tryConsumeAsync(workload, now)
+    : quotaManager.tryConsume(workload, now);
 }

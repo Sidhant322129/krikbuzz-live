@@ -27,7 +27,7 @@ describe('loadEnv Zod v4 validation', () => {
       AI_REQUEST_TIMEOUT_MS: 5000,
       AI_MAX_RETRIES: 2,
       AI_COMMENTARY_BATCH_SIZE: 6,
-      AI_COMMENTARY_BATCH_WAIT_MS: 3000,
+      AI_COMMENTARY_BATCH_WAIT_MS: 16_000,
       AI_COMMENTARY_POLL_MS: 1000,
     });
   });

@@ -76,7 +76,7 @@ const envSchema = z.object({
   AI_SUMMARY_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
   AI_SUMMARY_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
   AI_COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(12).default(6),
-  AI_COMMENTARY_BATCH_WAIT_MS: z.coerce.number().int().min(200).max(30_000).default(3000),
+  AI_COMMENTARY_BATCH_WAIT_MS: z.coerce.number().int().min(200).max(60_000).default(16_000),
   AI_COMMENTARY_POLL_MS: z.coerce.number().int().min(250).max(30_000).default(1000),
 });
 

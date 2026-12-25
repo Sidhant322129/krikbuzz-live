@@ -12,6 +12,7 @@ import { createPushService } from './services/push.service.js';
 import { createOptionalWebPushSender } from './services/web-push-sender.js';
 import { createRedisSimulatorLease } from './services/simulator-lease.js';
 import { AiQuotaManager } from './services/ai/ai.quota.js';
+import { createRedisAiQuotaCoordinator } from './services/ai/ai.quota.redis.js';
 import { createCommentaryService } from './services/ai/commentary.service.js';
 import { createCommentaryWorker } from './services/ai/commentary-worker.js';
 import { createSummaryService } from './services/ai/summary.service.js';
@@ -47,7 +48,14 @@ let broadcastMatchEvent:
     ) => void)
   | null = null;
 
-const quotaManager = new AiQuotaManager();
+const redisPrefix = process.env.REDIS_KEY_PREFIX || 'krikbuzz:';
+
+const aiQuotaCoordinator = await createRedisAiQuotaCoordinator({
+  redisUrl: env.REDIS_URL,
+  keyPrefix: `${redisPrefix}aiquota:`,
+  logger,
+});
+const quotaManager: AiQuotaManager = aiQuotaCoordinator.local;
 const geminiProvider = createGeminiProvider({
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_MODEL,
@@ -109,6 +117,7 @@ const commentaryWorker = commentaryRepository
 // Optional Redis-backed shared chat sliding-window limiter (falls back to in-memory when REDIS_URL unset).
 const chatRateLimiter = await createRedisSlidingWindowRateLimiter({
   redisUrl: env.REDIS_URL,
+  keyPrefix: `${redisPrefix}ratelimit:chat:`,
   logger,
 });
 
@@ -119,6 +128,7 @@ const simulatorLease =
     ? await createRedisSimulatorLease({
         redisUrl: env.REDIS_URL,
         matchId: env.DEMO_MATCH_ID,
+        keyPrefix: redisPrefix,
         logger,
       })
     : null;
@@ -267,6 +277,7 @@ const realtimeHub = attachWebSocketServer({
 // Never blocks startup or crashes if Redis is unset/unavailable.
 const redisBridge = await createRedisRealtimeBridge({
   redisUrl: env.REDIS_URL,
+  channel: `${redisPrefix}realtime:events`,
   logger,
   onRemoteBall: (msg) => realtimeHub.broadcaster.broadcastBall(msg),
   onRemoteMatchEvent: (msg) => realtimeHub.broadcaster.broadcastMatchEvent(msg),
@@ -300,6 +311,7 @@ function shutdown(signal: NodeJS.Signals): void {
     commentaryWorker ? commentaryWorker.stop() : Promise.resolve(),
     simulatorLease ? simulatorLease.close() : Promise.resolve(),
     chatRateLimiter.close ? chatRateLimiter.close() : Promise.resolve(),
+    aiQuotaCoordinator.close(),
     redisBridge.close(),
     realtimeHub.close(),
   ]);
@@ -342,6 +354,8 @@ server.listen(env.PORT, env.HOST, () => {
     port: env.PORT,
     simulatorEnabled: Boolean(simulator),
     commentaryBatchSize: env.AI_COMMENTARY_BATCH_SIZE,
+    commentaryBatchWaitMs: env.AI_COMMENTARY_BATCH_WAIT_MS,
+    distributedAiQuota: aiQuotaCoordinator.isDistributed,
     pushEnabled: pushService.enabled,
     redisConnected: redisBridge.isConnected,
   });

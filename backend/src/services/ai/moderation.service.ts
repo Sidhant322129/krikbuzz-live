@@ -141,7 +141,12 @@ export function createModerationService(options: ModerationServiceOptions): Mode
       let lastErr: unknown = null;
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         // Enforce moderation quota before EVERY actual provider attempt, including retries.
-        if (options.quotaManager && !options.quotaManager.tryConsume('moderation')) {
+        if (
+          options.quotaManager &&
+          !(await (options.quotaManager.tryConsumeAsync
+            ? options.quotaManager.tryConsumeAsync('moderation')
+            : options.quotaManager.tryConsume('moderation')))
+        ) {
           return {
             decision: {
               allowed: false,

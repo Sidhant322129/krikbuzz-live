@@ -75,7 +75,199 @@ Return ONLY JSON: {"items":[{"seq":<seq>,"text":"..."}]}. Include every input se
 NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.`;
 
 const FORBIDDEN_HALLUCINATIONS =
-  /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain|crowd\s+roars|pitch\s+is\s+turning)\b/i;
+  /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain(?:ing|y)?|drizzle|overcast|humid(?:ity)?|wind(?:y)?|dew|crowd\s+(?:roars?|cheers?|erupts?|goes\s+wild)|pitch\s+is\s+(?:turning|crumbling|flat|green))\b/i;
+
+const FORBIDDEN_MILESTONES =
+  /\b(century|half[- ]century|fifty|hundred|ton|hat[- ]?trick|maiden(?:\s+over)?|record|milestone|career|season|tournament|streak|five[- ]?for|five[- ]wicket|50th|100th)\b/i;
+
+const FORBIDDEN_SHOT_DIRECTIONS =
+  /\b(mid[- ]?wicket|mid[- ]?on|mid[- ]?off|long[- ]?on|long[- ]?off|extra\s+cover|covers?|fine\s+leg|square\s+leg|third\s+man|cow\s+corner|sweeper|silly\s+point|short\s+leg|gully|slips?|point\s+boundary|deep\s+(?:mid|extra|square|fine|cover|point|backward)|backward\s+point|backward\s+square|off[- ]stump|leg[- ]stump|middle[- ]stump|off[- ]side|leg[- ]side|on[- ]side|outside\s+off|down\s+(?:the\s+)?leg|bouncer|yorker|googly|doosra|slower\s+ball|inswinger|outswinger|helicopter|reverse\s+sweep|upper\s+cut|ramp\s+shot|scoop)\b/i;
+
+const ALLOWED_NON_NAME_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'but',
+  'for',
+  'from',
+  'off',
+  'on',
+  'in',
+  'into',
+  'to',
+  'by',
+  'of',
+  'at',
+  'as',
+  'with',
+  'over',
+  'under',
+  'after',
+  'before',
+  'across',
+  'around',
+  'against',
+  'through',
+  'dot',
+  'dots',
+  'ball',
+  'balls',
+  'delivery',
+  'deliveries',
+  'run',
+  'runs',
+  'extra',
+  'extras',
+  'single',
+  'double',
+  'triple',
+  'couple',
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'boundary',
+  'boundaries',
+  'maximum',
+  'wide',
+  'wides',
+  'no',
+  'noball',
+  'bye',
+  'byes',
+  'leg',
+  'legbye',
+  'free',
+  'hit',
+  'hits',
+  'wicket',
+  'wickets',
+  'out',
+  'dismissed',
+  'dismisses',
+  'bowled',
+  'caught',
+  'lbw',
+  'stumped',
+  'innings',
+  'batter',
+  'batters',
+  'bowler',
+  'bowlers',
+  'crease',
+  'rope',
+  'ropes',
+  'good',
+  'solid',
+  'tidy',
+  'tight',
+  'nice',
+  'clean',
+  'cleanly',
+  'calm',
+  'sharp',
+  'smart',
+  'big',
+  'huge',
+  'massive',
+  'great',
+  'brilliant',
+  'lovely',
+  'superb',
+  'strong',
+  'crisp',
+  'simple',
+  'quiet',
+  'quick',
+  'full',
+  'short',
+  'hard',
+  'well',
+  'what',
+  'that',
+  'this',
+  'another',
+  'just',
+  'only',
+  'still',
+  'back',
+  'down',
+  'up',
+  'safe',
+  'easy',
+  'early',
+  'late',
+  'final',
+  'first',
+  'last',
+  'next',
+  'keep',
+  'keeps',
+  'keeping',
+  'defends',
+  'defended',
+  'plays',
+  'played',
+  'pushes',
+  'leaves',
+  'blocks',
+  'blocked',
+  'drives',
+  'driven',
+  'punches',
+  'smashes',
+  'slams',
+  'clears',
+  'finds',
+  'takes',
+  'taken',
+  'scores',
+  'scored',
+  'gets',
+  'adds',
+  'added',
+  'picks',
+  'stays',
+  'oh',
+  'yes',
+  'not',
+  'yet',
+  'no-ball',
+  'leg-bye',
+  'free-hit',
+  'run-out',
+  'all',
+  'both',
+  'here',
+  'there',
+  'straight',
+  'right',
+  'left',
+]);
+
+function hasInventedPlayerName(ctx: CommentaryContext, text: string): boolean {
+  const allowedTokens = new Set<string>();
+  for (const name of [ctx.batterName, ctx.bowlerName, ctx.dismissedPlayerName ?? '']) {
+    for (const part of name.split(/[^A-Za-z]+/)) {
+      if (part.length > 0) allowedTokens.add(part.toLowerCase());
+    }
+  }
+
+  // Scan every capitalized Latin word (including sentence-initial words so "Vijay defends..." is caught!).
+  for (const match of text.matchAll(/\b([A-Z][a-z]+)\b/g)) {
+    const word = match[1]!;
+    const lower = word.toLowerCase();
+    if (allowedTokens.has(lower)) continue;
+    if (ALLOWED_NON_NAME_WORDS.has(lower)) continue;
+    return true;
+  }
+  return false;
+}
 
 const NUMBER_WORD_VALUES: Record<string, number> = {
   zero: 0,
@@ -106,12 +298,12 @@ function extractClaimedRuns(text: string): number[] {
   // Strip over.ball labels (e.g. "2.4:") so delivery labels aren't misread as run counts.
   const cleaned = lower.replace(/\b\d+\.\d+\b/g, ' ');
 
-  // Pattern 1: "<N> run(s)" or "takes/scores/gets/adds/hits <N>"
+  // Pattern 1: "<N> run(s)" or "for <N>" / "takes/scores/gets/adds/hits/smashes <N>"
   for (const m of cleaned.matchAll(/\b(\d+)\s*(?:runs?|extras?)\b/g)) {
     claimed.push(Number(m[1]));
   }
   for (const m of cleaned.matchAll(
-    /\b(?:takes?|scores?|gets?|adds?|picks?\s+up|pushes?\s+for|runs?\s+for|hits?\s+(?:a|for))\s+(\d+)\b/g,
+    /\b(?:takes?|scores?|gets?|adds?|picks?\s+up|pushes?\s+for|runs?\s+for|for|hits?|smashes?|slams?|launches?|belts?)\s+(?:a\s+)?(\d+)\b/g,
   )) {
     claimed.push(Number(m[1]));
   }
@@ -146,13 +338,20 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   if (FORBIDDEN_HALLUCINATIONS.test(text)) {
     return 'hallucinated_fact';
   }
+  if (FORBIDDEN_MILESTONES.test(text)) {
+    return 'invented_milestone';
+  }
+  if (FORBIDDEN_SHOT_DIRECTIONS.test(text)) {
+    return 'unsupported_shot_direction';
+  }
   const lower = text.toLowerCase();
 
   // Wicket checks (check attribution before generic missing-wicket keyword so run-out errors report accurately)
-  if (
-    !ctx.isWicket &&
-    /\b(wicket|dismissed|bowled\s+out|caught\s+out|run\s+out|lbw|stumped)\b/i.test(text)
-  ) {
+  const claimsWicket =
+    /\b(wicket|dismiss(?:ed|es|al)?|bowled\s+out|clean\s+bowled|caught\s+out|run\s+out|lbw|stumped|hat[- ]?trick|pavilion|depart(?:s|ed)?|gone\s*!|(?:\b(?:is|was|gets?|got|given|sent|headed|walks?)\s+out\b))\b/i.test(
+      text,
+    );
+  if (!ctx.isWicket && claimsWicket) {
     return 'contradicted_wicket';
   }
   if (
@@ -174,11 +373,20 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     return 'missing_wicket_fact';
   }
 
-  // Boundary checks (including "maximum" for six)
-  if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && /\b(six|maximum)\b/i.test(text)) {
+  // Reject invented/unrecognized player names (must match batter/bowler/dismissedPlayer tokens)
+  if (hasInventedPlayerName(ctx, text)) {
+    return 'invented_player';
+  }
+
+  // Boundary checks (both word and numeric forms: "six", "maximum", "for 6", "a 6", "four", "for 4")
+  const claimsSix =
+    /\b(six|maximum)\b/i.test(text) || /\b(?:for|a|hits?|smashes?)\s+6\b|\b6\s*!/i.test(text);
+  const claimsFour =
+    /\bfour\b/i.test(text) || /\b(?:for|a|hits?|smashes?)\s+4\b|\b4\s*!/i.test(text);
+  if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && claimsSix) {
     return 'contradicted_boundary';
   }
-  if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && /\bfour\b/i.test(text)) {
+  if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && claimsFour) {
     return 'contradicted_boundary';
   }
 
@@ -324,7 +532,11 @@ export function createCommentaryService(options: {
       if (!options.provider.isConfigured) {
         return fallback('provider_disabled');
       }
-      if (!options.quotaManager.tryConsume('commentary')) {
+      if (
+        !(await (options.quotaManager.tryConsumeAsync
+          ? options.quotaManager.tryConsumeAsync('commentary')
+          : options.quotaManager.tryConsume('commentary')))
+      ) {
         return fallback('quota_exhausted');
       }
       if (!breaker.canRequest()) {
@@ -415,7 +627,11 @@ export function createCommentaryService(options: {
       if (!options.provider.isConfigured) {
         return fillAllFallback('provider_disabled');
       }
-      if (!options.quotaManager.tryConsume('commentary')) {
+      if (
+        !(await (options.quotaManager.tryConsumeAsync
+          ? options.quotaManager.tryConsumeAsync('commentary')
+          : options.quotaManager.tryConsume('commentary')))
+      ) {
         return fillAllFallback('quota_exhausted');
       }
       if (!breaker.canRequest()) {

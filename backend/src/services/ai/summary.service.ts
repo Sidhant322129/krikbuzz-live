@@ -157,7 +157,10 @@ export async function selectInningsHighlightsWithValidation(
   const maxAttempts = 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (deps?.quotaManager) {
-      if (!deps.quotaManager.tryConsume('summary')) {
+      const allowed = deps.quotaManager.tryConsumeAsync
+        ? await deps.quotaManager.tryConsumeAsync('summary')
+        : deps.quotaManager.tryConsume('summary');
+      if (!allowed) {
         deps.quotaManager.recordFallback('summary');
         return deterministicFallback();
       }

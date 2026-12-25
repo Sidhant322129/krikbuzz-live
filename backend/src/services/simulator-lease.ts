@@ -35,11 +35,13 @@ export async function createRedisSimulatorLease(options: {
   matchId: string;
   ownerId?: string;
   ttlMs?: number;
+  keyPrefix?: string;
   logger: Logger;
 }): Promise<SimulatorLeaderLease> {
   const ownerId = options.ownerId ?? crypto.randomUUID();
   const ttlMs = Math.max(2000, Math.floor(options.ttlMs ?? 8000));
-  const key = `krikbuzz:simulator:leader:${options.matchId}`;
+  const prefix = options.keyPrefix ?? 'krikbuzz:';
+  const key = `${prefix}simulator:leader:${options.matchId}`;
 
   if (!options.redisUrl) {
     // Single-instance mode: always holds leadership locally; DB lock guards writes.

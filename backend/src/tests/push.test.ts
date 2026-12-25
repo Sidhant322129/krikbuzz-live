@@ -6,6 +6,9 @@ import {
   createPushService,
   type WicketPushEventInput,
 } from '../services/push.service.js';
+import { createOptionalWebPushSender } from '../services/web-push-sender.js';
+import { createPushRepository } from '../repositories/push.repository.js';
+import type { PgPool } from '../db/pool.js';
 import { createLogger } from '../utils/logger.js';
 
 const sampleWicket: WicketPushEventInput = {
@@ -165,5 +168,39 @@ describe('Background wicket push notifications (B2)', () => {
       skipped: 0,
       failed: 0,
     });
+  });
+
+  it('loads installed web-push v4 sender with ephemeral VAPID keys and omits sender when unconfigured', async () => {
+    const logger = createLogger('silent');
+    expect(await createOptionalWebPushSender({ logger })).toBeNull();
+
+    const wp = (await import('web-push')) as {
+      generateVAPIDKeys: () => { publicKey: string; privateKey: string };
+    };
+    const keys = wp.generateVAPIDKeys();
+    const sender = await createOptionalWebPushSender({
+      vapidPublicKey: keys.publicKey,
+      vapidPrivateKey: keys.privateKey,
+      vapidSubject: 'mailto:test@krikbuzz.example',
+      logger,
+    });
+    expect(sender).not.toBeNull();
+    expect(typeof sender?.send).toBe('function');
+  });
+
+  it('scopes unsubscribe DELETE queries to authenticated userId ownership', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const fakePool = {
+      query: vi.fn(async (sql: string, params: unknown[]) => {
+        calls.push({ sql, params });
+        return { rowCount: 1, rows: [] };
+      }),
+    } as unknown as PgPool;
+
+    const repo = createPushRepository(fakePool);
+    const removed = await repo.removeSubscription('user-a', 'https://fcm.googleapis.com/sub-1');
+    expect(removed).toBe(1);
+    expect(calls[0]?.sql).toContain('WHERE user_id = $1 AND endpoint = $2');
+    expect(calls[0]?.params).toEqual(['user-a', 'https://fcm.googleapis.com/sub-1']);
   });
 });

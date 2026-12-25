@@ -534,13 +534,16 @@ export function createDemoSimulatorRunner(pool: PgPool) {
          SET last_seq = $1,
              current_cycle_id = $2,
              current_state = $3::jsonb,
-             next_delivery_at = GREATEST(
-               NOW() + INTERVAL '50 milliseconds',
-               next_delivery_at + make_interval(secs => $4)
-             ),
+             next_delivery_at = CASE
+               WHEN $6 THEN NOW() + make_interval(secs => $4)
+               ELSE GREATEST(
+                 NOW() + INTERVAL '50 milliseconds',
+                 next_delivery_at + make_interval(secs => $4)
+               )
+             END,
              updated_at = NOW()
          WHERE id = $5`,
-        [nextSeq, nextCycleId, JSON.stringify(persistedState), intervalSec, match.id],
+        [nextSeq, nextCycleId, JSON.stringify(persistedState), intervalSec, match.id, opts.force],
       );
 
       const notification: CommittedBallNotification = {
