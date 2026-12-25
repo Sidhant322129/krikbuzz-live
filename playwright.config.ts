@@ -23,6 +23,7 @@ export default defineConfig({
       HOST: '127.0.0.1',
       DATABASE_URL: process.env.DATABASE_URL ?? '',
       SUPABASE_CA_CERT_PATH: process.env.SUPABASE_CA_CERT_PATH ?? '',
+      REDIS_URL: process.env.REDIS_URL ?? '',
       JWT_SECRET: process.env.JWT_SECRET ?? 'playwright-isolated-jwt-secret-32-chars-min',
       SIMULATOR_ENABLED: process.env.SIMULATOR_ENABLED ?? 'false',
     },

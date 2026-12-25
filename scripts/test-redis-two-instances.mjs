@@ -34,7 +34,7 @@ async function waitForHealth(port, timeoutMs = 15_000) {
   throw new Error(`Server on port ${port} did not become healthy in time`);
 }
 
-function spawnBackend(port, simulatorEnabled) {
+function spawnBackend(port, simulatorEnabled, keyPrefix) {
   return spawn(process.execPath, ['backend/dist/server.js'], {
     env: {
       ...process.env,
@@ -44,6 +44,7 @@ function spawnBackend(port, simulatorEnabled) {
       DATABASE_URL: DB_URL,
       SUPABASE_CA_CERT_PATH: '',
       REDIS_URL,
+      REDIS_KEY_PREFIX: keyPrefix,
       JWT_SECRET: 'local-redis-two-instance-test-secret-0123456789',
       AI_ENABLED: 'false',
       SIMULATOR_ENABLED: simulatorEnabled ? 'true' : 'false',
@@ -58,6 +59,8 @@ async function verifySharedRedisRateLimitAndLease() {
   const { createRedisSlidingWindowRateLimiter } =
     await import('../backend/dist/middleware/chat-rate-limit.js');
   const { createRedisSimulatorLease } = await import('../backend/dist/services/simulator-lease.js');
+  const { createRedisAiQuotaCoordinator } =
+    await import('../backend/dist/services/ai/ai.quota.redis.js');
   const { createLogger } = await import('../backend/dist/utils/logger.js');
   const logger = createLogger('silent');
 
@@ -116,6 +119,48 @@ async function verifySharedRedisRateLimitAndLease() {
   await leaseA.release();
   assert.equal(await leaseB.tryAcquire(), true, 'Owner B takes over after A releases');
 
+  // 3. Distributed Redis AI quota coordinator sharing provider cap across 2 instances
+  const aiPrefix = `krikbuzz:test:aiq:${Date.now()}:`;
+  const aiCfg = {
+    budgets: {
+      moderation: { maxPerMinute: 2, maxPerDay: 10 },
+      ask: { maxPerMinute: 2, maxPerDay: 10 },
+      commentary: { maxPerMinute: 2, maxPerDay: 10 },
+      summary: { maxPerMinute: 2, maxPerDay: 10 },
+    },
+    providerCap: { maxPerMinute: 3, maxPerDay: 3 },
+  };
+  const aiA = await createRedisAiQuotaCoordinator({
+    redisUrl: REDIS_URL,
+    keyPrefix: aiPrefix,
+    config: aiCfg,
+    logger,
+  });
+  const aiB = await createRedisAiQuotaCoordinator({
+    redisUrl: REDIS_URL,
+    keyPrefix: aiPrefix,
+    config: aiCfg,
+    logger,
+  });
+  const qNow = Date.now();
+  assert.equal(await aiA.tryConsumeDistributed('commentary', qNow), true);
+  assert.equal(await aiB.tryConsumeDistributed('ask', qNow + 10), true);
+  assert.equal(await aiA.tryConsumeDistributed('moderation', qNow + 20), true);
+  assert.equal(await aiB.tryConsumeDistributed('summary', qNow + 30), false);
+  for (const k of [
+    'commentary:min',
+    'commentary:day',
+    'ask:min',
+    'ask:day',
+    'moderation:min',
+    'moderation:day',
+    'global:min',
+    'global:day',
+  ]) {
+    await cleanup.del(`${aiPrefix}${k}`);
+  }
+  await Promise.all([aiA.close(), aiB.close()]);
+
   await leaseB.release();
   await cleanup.del(`krikbuzz:simulator:leader:${matchId}`);
   await Promise.all([
@@ -126,7 +171,11 @@ async function verifySharedRedisRateLimitAndLease() {
     cleanup.quit(),
   ]);
 
-  return { sharedRateLimitPassed: true, leaderLeaseTakeoverPassed: true };
+  return {
+    sharedRateLimitPassed: true,
+    leaderLeaseTakeoverPassed: true,
+    distributedAiQuotaPassed: true,
+  };
 }
 
 async function main() {
@@ -135,8 +184,11 @@ async function main() {
   const sharedChecks = await verifySharedRedisRateLimitAndLease();
 
   // Server A runs the simulator; Server B receives committed balls ONLY via Redis Pub/Sub!
-  const procA = spawnBackend(PORT_A, true);
-  const procB = spawnBackend(PORT_B, false);
+  const testPrefix = `krikbuzz:test:${Date.now()}:`;
+  const procA = spawnBackend(PORT_A, true, testPrefix);
+  const procB = spawnBackend(PORT_B, false, testPrefix);
+  procA.stderr.on('data', (d) => process.stderr.write(`[procA] ${d}`));
+  procB.stderr.on('data', (d) => process.stderr.write(`[procB] ${d}`));
 
   try {
     await Promise.all([waitForHealth(PORT_A), waitForHealth(PORT_B)]);
@@ -241,7 +293,8 @@ async function main() {
       outOfOrder === 0 &&
       crossInstanceReconnectOk &&
       sharedChecks.sharedRateLimitPassed &&
-      sharedChecks.leaderLeaseTakeoverPassed;
+      sharedChecks.leaderLeaseTakeoverPassed &&
+      sharedChecks.distributedAiQuotaPassed;
 
     console.log(
       JSON.stringify(

@@ -26,6 +26,7 @@ export default defineConfig({
       HOST: '127.0.0.1',
       DATABASE_URL: dbUrl,
       SUPABASE_CA_CERT_PATH: '',
+      REDIS_URL: '',
       JWT_SECRET: process.env.JWT_SECRET ?? 'playwright-live-isolated-jwt-secret-32-chars',
       AI_ENABLED: 'false',
       SIMULATOR_ENABLED: 'true',
