@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { CommentaryItem, CommentaryListResponse } from '@krikbuzz/shared';
 import { AiCommentaryFeed } from './AiCommentaryFeed';
 
@@ -207,5 +208,124 @@ describe('AiCommentaryFeed live updates & cycle isolation (Part A #1)', () => {
     });
     expect(screen.queryByText('Fallback commentary.')).not.toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AiCommentaryFeed targeted sequence lookup (Phase 1)', () => {
+  it('expands a collapsed over, bypasses active filter, highlights, and focuses the requested seq', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      makeResponse('cycle-1', [
+        makeItem({
+          seq: 101,
+          overNumber: 4,
+          legalBallCount: 3,
+          totalRuns: 6,
+          boundaryType: 'six',
+          text: 'Launched over long-on!',
+        }),
+        makeItem({
+          seq: 100,
+          overNumber: 4,
+          legalBallCount: 2,
+          totalRuns: 1,
+          isWicket: false,
+          boundaryType: 'none',
+          text: 'Quiet single to mid-on.',
+        }),
+      ]),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <AiCommentaryFeed
+        matchId="demo"
+        reconnectCount={0}
+        lastCommentaryReady={null}
+        latestSeq={101}
+        currentCycleId="cycle-1"
+        fullPage
+        externalFilter="wickets"
+        targetSeq={100}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Quiet single to mid-on.')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/delivery #100 · shown outside active filter/i)).toBeInTheDocument();
+    const row = document.getElementById('delivery-seq-100');
+    expect(row).toHaveAttribute('data-delivery-seq', '100');
+
+    // Collapse Over 5 header: targeted delivery #100 remains visible/expanded.
+    const overHeader = screen.getByRole('button', { name: /innings 1 · over 5/i });
+    await user.click(overHeader);
+    expect(screen.getByText('Quiet single to mid-on.')).toBeInTheDocument();
+    expect(screen.queryByText('Launched over long-on!')).not.toBeInTheDocument();
+  });
+
+  it('performs one bounded lookup for an older in-cycle delivery not in initial page', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        makeResponse('cycle-1', [makeItem({ seq: 100, text: 'Latest delivery 100.' })]),
+      )
+      .mockResolvedValueOnce(
+        makeResponse('cycle-1', [
+          makeItem({ seq: 42, overNumber: 1, legalBallCount: 6, text: 'Earlier delivery 42.' }),
+        ]),
+      );
+
+    render(
+      <AiCommentaryFeed
+        matchId="demo"
+        reconnectCount={0}
+        lastCommentaryReady={null}
+        latestSeq={100}
+        currentCycleId="cycle-1"
+        fullPage
+        targetSeq={42}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Earlier delivery 42.')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/selected delivery #42/i)).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[1]?.[0])).toContain('commentary?limit=1&beforeSeq=43');
+  });
+
+  it('shows an honest unavailable notice and never displays another delivery when seq belongs to an earlier cycle', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        makeResponse('cycle-2', [makeItem({ seq: 50, cycleId: 'cycle-2', text: 'Current ball.' })]),
+      )
+      .mockResolvedValueOnce(
+        // Server returns a different seq (41) because 42 is not in cycle-2.
+        makeResponse('cycle-2', [
+          makeItem({ seq: 41, cycleId: 'cycle-2', text: 'Wrong delivery 41.' }),
+        ]),
+      );
+
+    const onClear = vi.fn();
+    render(
+      <AiCommentaryFeed
+        matchId="demo"
+        reconnectCount={0}
+        lastCommentaryReady={null}
+        latestSeq={50}
+        currentCycleId="cycle-2"
+        fullPage
+        targetSeq={42}
+        onClearTargetSeq={onClear}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(
+        /delivery #42 is unavailable in the current match cycle/i,
+      );
+    });
+    expect(screen.queryByText('Wrong delivery 41.')).not.toBeInTheDocument();
   });
 });

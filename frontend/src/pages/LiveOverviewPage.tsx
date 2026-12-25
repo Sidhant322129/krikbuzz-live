@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, MessageSquare, Sparkles } from 'lucide-react';
 import { useMatchSession } from '../context/MatchSessionContext';
 import { MatchHeroScoreboard } from '../components/MatchHeroScoreboard';
@@ -22,11 +22,51 @@ import { getDeliveryChipMeta } from '../lib/delivery';
  */
 export function LiveOverviewPage() {
   const ctx = useMatchSession();
+  const location = useLocation();
+  const navigate = useNavigate();
   const scoreboardRef = useRef<HTMLElement | null>(null);
   const [showCompactTicker, setShowCompactTicker] = useState(false);
   const [tvFocusOpen, setTvFocusOpen] = useState(false);
 
   const base = `/matches/${encodeURIComponent(ctx.matchId)}`;
+  const shouldFocusLive =
+    (location.state as { focusTarget?: string } | null)?.focusTarget === 'live';
+  const hasSnapshot = Boolean(ctx.snapshot);
+
+  // Move focus to the live hero after navigating back from another match route via Return to live.
+  useEffect(() => {
+    if (!shouldFocusLive || !hasSnapshot) return;
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const heroEl = document.getElementById('section-live');
+      const headingEl = document.getElementById('live-match-heading');
+      const prefersReduced =
+        ctx.prefs.motionReduced ||
+        (typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (heroEl && typeof heroEl.scrollIntoView === 'function') {
+        heroEl.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' });
+      }
+      headingEl?.focus({ preventScroll: true });
+      navigate(`${location.pathname}${location.search}${location.hash}`, {
+        replace: true,
+        state: null,
+      });
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    shouldFocusLive,
+    hasSnapshot,
+    ctx.prefs.motionReduced,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
 
   // Show compact sticky score strip strictly after the main hero scrolls out of view.
   useEffect(() => {
@@ -45,12 +85,24 @@ export function LiveOverviewPage() {
     return () => observer.disconnect();
   }, [ctx.snapshot]);
 
-  // Keyboard shortcut F opens TV Focus Mode; never hijack input typing.
+  // Keyboard shortcut F opens TV Focus Mode; never hijack input typing or open menus/dialogs.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('[contenteditable="true"]'))
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], [role="menu"]')) {
+        return;
+      }
       if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         setTvFocusOpen((v) => !v);
@@ -142,6 +194,11 @@ export function LiveOverviewPage() {
               latestBallReplayed={Boolean(ctx.stream.latestBall?.replayed)}
               backLive={ctx.backLive}
               cycleId={ctx.currentCycleId}
+              recoveredCount={ctx.stream.recoveredCount}
+              reconnectCount={ctx.stream.reconnectCount}
+              lastSyncAt={ctx.stream.lastSyncAt}
+              cacheSyncedAt={ctx.offlineSyncedAt}
+              aiProvenance={ctx.stream.lastAiProvenance}
             />
 
             {/* Compact Horizontal At the Crease Strip with integrated Full Scorecard action */}
@@ -162,6 +219,7 @@ export function LiveOverviewPage() {
               latestSeq={ctx.currentSeq}
               currentCycleId={ctx.currentCycleId}
               compactLimit={4}
+              lowDataMode={ctx.prefs.lowDataMode}
               headerAction={<CardHeaderAction to={`${base}/commentary`} label="All commentary" />}
             />
 

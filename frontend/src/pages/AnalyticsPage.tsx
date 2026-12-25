@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Clock } from 'lucide-react';
 import { useMatchSession } from '../context/MatchSessionContext';
 import { ContextualMatchStrip } from '../components/ContextualMatchStrip';
 import { MatchAnalyticsPanel } from '../components/MatchAnalyticsPanel';
@@ -53,6 +55,49 @@ export function AnalyticsPage() {
               innings={ctx.snapshot.innings ?? []}
               currentInningsNumber={ctx.inningsNumber}
             />
+
+            {ctx.snapshot.turningPoints && ctx.snapshot.turningPoints.length > 0 && (
+              <section aria-labelledby="turning-points-heading" className="kb-card kb-card-pad">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2
+                    id="turning-points-heading"
+                    className="text-[18px] font-bold tracking-[-0.03em] text-[var(--kb-text)]"
+                  >
+                    Verified turning points
+                  </h2>
+                  <span className="text-[11px] font-semibold text-[var(--kb-text-muted)]">
+                    Click to open in Match Time Machine
+                  </span>
+                </div>
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {ctx.snapshot.turningPoints.map((tp) => (
+                    <li
+                      key={tp.id}
+                      className="rounded-2xl border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)]/65 p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="rounded-md bg-[var(--kb-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-accent-text)] uppercase">
+                          I{tp.inningsNumber} · {tp.overLabel}
+                        </span>
+                        <Link
+                          to={`/matches/${encodeURIComponent(ctx.matchId)}/commentary?seq=${tp.primarySeq}`}
+                          className="kb-num inline-flex items-center gap-1 rounded-full bg-[var(--kb-surface)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-blue)] hover:underline"
+                        >
+                          <Clock className="size-3" aria-hidden="true" />#{tp.primarySeq}
+                        </Link>
+                      </div>
+                      <p className="mt-2 text-sm font-bold text-[var(--kb-text)]">{tp.title}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--kb-text-secondary)]">
+                        {tp.summary}
+                      </p>
+                      <p className="mt-1.5 text-[10.5px] text-[var(--kb-text-muted)]">
+                        Rule: {tp.ruleExplanation}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             {activeInn && activeInn.partnerships.length > 0 && (
               <section className="kb-card kb-card-pad">

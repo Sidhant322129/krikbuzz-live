@@ -174,13 +174,13 @@ export function PreferencesPopover({
                 <kbd className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1 font-mono text-[10px] text-[var(--kb-text)]">
                   1–5
                 </kbd>{' '}
-                Jump sections
+                Switch pages
               </span>
               <span>
                 <kbd className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1 font-mono text-[10px] text-[var(--kb-text)]">
                   F
                 </kbd>{' '}
-                Focus mode
+                Focus (Live)
               </span>
             </div>
           </div>

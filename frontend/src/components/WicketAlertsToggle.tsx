@@ -14,7 +14,7 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return out;
 }
 
-export function WicketAlertsToggle() {
+export function WicketAlertsToggle({ matchId = 'demo' }: { matchId?: string }) {
   const { user, token } = useAuth();
   const [config, setConfig] = useState<PushConfigResponse>({ enabled: false, publicKey: null });
   const [subscribed, setSubscribed] = useState(false);
@@ -89,6 +89,7 @@ export function WicketAlertsToggle() {
         },
         body: JSON.stringify({
           endpoint: json.endpoint,
+          matchId,
           keys: json.keys,
         }),
       });

@@ -18,9 +18,11 @@ import type {
   ScorecardMatchResult,
   ScorecardPartnership,
   ScorecardTeamInfo,
+  TurningPoint,
   WsConnectionState,
 } from '@krikbuzz/shared';
 import { useMatchStream, type MatchStreamSnapshot } from '../hooks/useMatchStream';
+import { useAuth } from './AuthContext';
 import { usePreferences, type UserPreferences } from '../hooks/usePreferences';
 import {
   useCricketEventController,
@@ -48,6 +50,7 @@ export interface ScorecardSnapshot {
   awayTeam?: ScorecardTeamInfo | null;
   result?: ScorecardMatchResult | null;
   innings?: ScorecardInnings[];
+  turningPoints?: TurningPoint[];
   lastSeq: number;
   recentBalls: Array<{
     seq: number;
@@ -105,6 +108,7 @@ export const STATUS_STYLE: Record<
 };
 
 const SCORECARD_RECONCILE_THROTTLE_MS = 1000;
+const SCORECARD_RECONCILE_LOW_DATA_MS = 6000;
 
 export interface MatchSessionContextValue {
   matchId: string;
@@ -186,6 +190,22 @@ export function MatchSessionProvider({
   const [userPredictionStats, setUserPredictionStats] = useState<
     MyPredictionsResponse['stats'] | null
   >(null);
+  const { user } = useAuth();
+  const prevAuthUserIdRef = useRef<string | null>(user?.id ?? null);
+
+  // Clear user-specific state on logout or account switch even while Ask/Chat are unmounted.
+  // Never wipes guest history across null -> null remounts.
+  useEffect(() => {
+    const prevId = prevAuthUserIdRef.current;
+    const nextId = user?.id ?? null;
+    prevAuthUserIdRef.current = nextId;
+    if (prevId !== null && prevId !== nextId) {
+      setAskHistory([]);
+      setAskDraft('');
+      setChatDraft('');
+      setUserPredictionStats(null);
+    }
+  }, [user?.id]);
 
   // Persistent drafts & UI selections preserved across internal route switches
   const [chatDraft, setChatDraft] = useState('');
@@ -373,6 +393,10 @@ export function MatchSessionProvider({
   }, [snapshot, matchId, initialStreamSince, triggerCustomEvent]);
 
   // Preserved throttled, non-aborting scorecard reconciler with trailing catch-up & cycle guard.
+  const reconcileThrottleMs = prefs.lowDataMode
+    ? SCORECARD_RECONCILE_LOW_DATA_MS
+    : SCORECARD_RECONCILE_THROTTLE_MS;
+
   const runScorecardReconcile = useCallback(async () => {
     if (reconcileInFlightRef.current || !mountedRef.current) return;
 
@@ -412,7 +436,7 @@ export function MatchSessionProvider({
       reconcileInFlightRef.current = false;
       if (mountedRef.current && reconcilePendingSeqRef.current > 0) {
         const elapsed = Date.now() - reconcileLastAtRef.current;
-        const delay = Math.max(0, SCORECARD_RECONCILE_THROTTLE_MS - elapsed);
+        const delay = Math.max(0, reconcileThrottleMs - elapsed);
         if (reconcileTimerRef.current !== null) {
           window.clearTimeout(reconcileTimerRef.current);
         }
@@ -422,7 +446,7 @@ export function MatchSessionProvider({
         }, delay);
       }
     }
-  }, [matchId, applyScorecardData]);
+  }, [matchId, applyScorecardData, reconcileThrottleMs]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -440,7 +464,7 @@ export function MatchSessionProvider({
     if (reconcileInFlightRef.current) return;
 
     const elapsed = Date.now() - reconcileLastAtRef.current;
-    if (elapsed >= SCORECARD_RECONCILE_THROTTLE_MS) {
+    if (elapsed >= reconcileThrottleMs) {
       void runScorecardReconcile();
       return;
     }
@@ -449,8 +473,15 @@ export function MatchSessionProvider({
     reconcileTimerRef.current = window.setTimeout(() => {
       reconcileTimerRef.current = null;
       if (mountedRef.current) void runScorecardReconcile();
-    }, SCORECARD_RECONCILE_THROTTLE_MS - elapsed);
-  }, [matchId, snapshot, stream.lastSeq, stream.latestBall?.cycleId, runScorecardReconcile]);
+    }, reconcileThrottleMs - elapsed);
+  }, [
+    matchId,
+    snapshot,
+    stream.lastSeq,
+    stream.latestBall?.cycleId,
+    runScorecardReconcile,
+    reconcileThrottleMs,
+  ]);
 
   // Derived authoritative match state
   const latestScore =

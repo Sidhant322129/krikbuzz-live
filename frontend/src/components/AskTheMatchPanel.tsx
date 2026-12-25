@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Check,
   ChevronDown,
@@ -123,8 +124,13 @@ export function AskTheMatchPanel({
   const speechSupported = getSpeechRecognitionCtor() !== null;
   const ttsSupported = isSpeechSynthesisSupported();
 
+  const prevUserIdRef = useRef<string | null>(user?.id ?? null);
+
   useEffect(() => {
-    if (!user) {
+    const prevUserId = prevUserIdRef.current;
+    prevUserIdRef.current = user?.id ?? null;
+    // Clear history only when transitioning from signed-in to signed-out (not on guest remount).
+    if (prevUserId && !user) {
       setHistory([]);
       setShowEvidence(false);
       if (isSpeechSynthesisSupported()) {
@@ -574,17 +580,27 @@ export function AskTheMatchPanel({
             <div className="kb-animate-popover mt-2.5 origin-top border-t border-[var(--kb-border)] pt-2.5 font-mono text-[11px] text-[var(--kb-text-muted)]">
               <p>Tool: {result.response.evidence.toolName}</p>
               <p className="kb-num">Innings: {result.response.evidence.inningsNumber}</p>
+              <p className="kb-num">Snapshot seq: #{result.response.evidence.verifiedThroughSeq}</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {result.response.evidence.refs.map((ref) => (
-                  <a
+                  <Link
                     key={ref}
-                    href="#section-scorecard"
+                    to={`/matches/${encodeURIComponent(matchId)}/scorecard#section-scorecard`}
+                    state={{
+                      focusTarget: 'scorecard',
+                      evidenceRef: ref,
+                      verifiedThroughSeq: result.response.evidence.verifiedThroughSeq,
+                    }}
                     className="rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 text-[10px] text-[var(--kb-blue)] hover:underline"
                   >
                     {ref}
-                  </a>
+                  </Link>
                 ))}
               </div>
+              <p className="mt-1.5 font-sans text-[10.5px] text-[var(--kb-text-muted)]">
+                Opens live scorecard (may include deliveries after #
+                {result.response.evidence.verifiedThroughSeq}).
+              </p>
             </div>
           )}
         </div>

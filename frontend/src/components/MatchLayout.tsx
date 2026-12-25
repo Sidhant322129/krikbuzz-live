@@ -1,11 +1,19 @@
-import { useEffect } from 'react';
-import { Outlet, useLocation, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, Loader2, RefreshCw, WifiOff } from 'lucide-react';
-import { useCallback, useState } from 'react';
 import { fetchApiHealth } from '../lib/health';
+import { loadOfflineScorecard } from '../lib/offline-scorecard';
 import { MatchSessionProvider, useMatchSession } from '../context/MatchSessionContext';
 import { WhatDidIMissBanner } from './WhatDidIMissBanner';
 import { ScoreboardSkeleton } from './Skeletons';
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"]'));
+}
 
 const ROUTE_TITLES: Record<string, string> = {
   scorecard: 'Full Scorecard',
@@ -17,7 +25,13 @@ const ROUTE_TITLES: Record<string, string> = {
   ask: 'Ask the Match AI',
 };
 
-function MatchOutletContent() {
+function MatchOutletContent({
+  healthError,
+  onRetryHealth,
+}: {
+  healthError: string | null;
+  onRetryHealth: () => void;
+}) {
   const {
     matchId,
     snapshot,
@@ -28,8 +42,10 @@ function MatchOutletContent() {
     cleanTitle,
     totalRuns,
     wickets,
+    prefs,
   } = useMatchSession();
   const location = useLocation();
+  const navigate = useNavigate();
 
   // Dynamic page titles & scroll restoration on page switch
   useEffect(() => {
@@ -47,8 +63,40 @@ function MatchOutletContent() {
   }, [location.pathname, snapshot, totalRuns, wickets, cleanTitle]);
 
   useEffect(() => {
+    const navState = location.state as { focusTarget?: string } | null;
+    const hasSeqParam = new URLSearchParams(location.search).has('seq');
+    if (navState?.focusTarget || location.hash === '#section-scorecard' || hasSeqParam) {
+      return;
+    }
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [location.pathname]);
+  }, [location.pathname, location.search, location.hash, location.state]);
+
+  // Route-aware 1–5 keyboard shortcuts across all match routes (single persistent listener).
+  useEffect(() => {
+    const encodedMatchId = encodeURIComponent(matchId);
+    const shortcutMap: Record<string, string> = {
+      '1': matchId === 'demo' ? '/' : `/matches/${encodedMatchId}`,
+      '2': `/matches/${encodedMatchId}/scorecard`,
+      '3': `/matches/${encodedMatchId}/analytics`,
+      '4': `/matches/${encodedMatchId}/predictions`,
+      '5': `/matches/${encodedMatchId}/chat`,
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat) return;
+      if (isEditableElement(e.target)) return;
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], [role="menu"]')) return;
+      const targetPath = shortcutMap[e.key];
+      if (!targetPath) return;
+      e.preventDefault();
+      if (location.pathname !== targetPath) {
+        navigate(targetPath);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [matchId, location.pathname, navigate]);
 
   if (loadError) {
     return (
@@ -74,9 +122,10 @@ function MatchOutletContent() {
         matchId={matchId}
         episode={stream.reconnectEpisode}
         liveLastSeq={currentSeq}
+        motionReduced={prefs.motionReduced}
       />
 
-      {offlineSyncedAt && (
+      {(offlineSyncedAt || healthError) && (
         <div
           role="status"
           aria-live="polite"
@@ -84,11 +133,27 @@ function MatchOutletContent() {
         >
           <span className="flex items-center gap-2">
             <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Offline — showing cached scorecard snapshot
+            {offlineSyncedAt
+              ? 'Offline — showing cached public scorecard snapshot (read-only)'
+              : 'Live backend unreachable — attempting to reconnect'}
           </span>
-          <span className="kb-num font-mono text-xs">
-            Synced {new Date(offlineSyncedAt).toLocaleTimeString()}
-          </span>
+          <div className="flex items-center gap-2">
+            {offlineSyncedAt && (
+              <span className="kb-num font-mono text-xs">
+                Synced {new Date(offlineSyncedAt).toLocaleTimeString()}
+              </span>
+            )}
+            {healthError && (
+              <button
+                type="button"
+                onClick={onRetryHealth}
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--kb-surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text)] hover:opacity-90"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                Retry
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -104,29 +169,43 @@ function MatchOutletContent() {
  * Checks API health once and keeps a SINGLE MatchSessionProvider (and single
  * WebSocket connection!) alive across Live, Scorecard, Commentary, Analytics,
  * Predictions, Leaderboard, Chat, and Ask AI navigation.
+ *
+ * B1 offline cold-start: if /api/health fails, probes IndexedDB for a previously
+ * synced public scorecard and mounts read-only offline view instead of dead-ending.
  */
 export function MatchLayout() {
   const params = useParams<{ matchId?: string }>();
   const matchId = params.matchId ?? 'demo';
   const [health, setHealth] = useState<
-    { status: 'loading' } | { status: 'connected' } | { status: 'error'; message: string }
+    | { status: 'loading' }
+    | { status: 'connected' }
+    | { status: 'offline-cached'; message: string }
+    | { status: 'error'; message: string }
   >({ status: 'loading' });
 
-  const checkHealth = useCallback(async (signal?: AbortSignal) => {
-    setHealth({ status: 'loading' });
-    try {
-      await fetchApiHealth(signal);
-      if (signal?.aborted) return;
-      setHealth({ status: 'connected' });
-    } catch (err) {
-      if (signal?.aborted) return;
-      setHealth({
-        status: 'error',
-        message:
-          err instanceof Error ? err.message : 'Unable to reach the backend health endpoint.',
-      });
-    }
-  }, []);
+  const checkHealth = useCallback(
+    async (signal?: AbortSignal) => {
+      setHealth({ status: 'loading' });
+      try {
+        await fetchApiHealth(signal);
+        if (signal?.aborted) return;
+        setHealth({ status: 'connected' });
+      } catch (err) {
+        if (signal?.aborted) return;
+        const message =
+          err instanceof Error ? err.message : 'Unable to reach the backend health endpoint.';
+        // Cold-start offline recovery: allow cached public scorecard to mount immediately.
+        const cached = await loadOfflineScorecard(matchId);
+        if (signal?.aborted) return;
+        if (cached) {
+          setHealth({ status: 'offline-cached', message });
+          return;
+        }
+        setHealth({ status: 'error', message });
+      }
+    },
+    [matchId],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -134,7 +213,7 @@ export function MatchLayout() {
     return () => controller.abort();
   }, [checkHealth]);
 
-  if (health.status !== 'connected') {
+  if (health.status !== 'connected' && health.status !== 'offline-cached') {
     return (
       <section
         aria-live="polite"
@@ -167,6 +246,9 @@ export function MatchLayout() {
                 <p className="mt-0.5 break-words text-[12px] text-[var(--kb-text-muted)]">
                   {health.message}
                 </p>
+                <p className="mt-1 text-[11px] text-[var(--kb-text-muted)]">
+                  No cached offline scorecard found for this match yet.
+                </p>
               </div>
             </>
           )}
@@ -186,7 +268,10 @@ export function MatchLayout() {
 
   return (
     <MatchSessionProvider matchId={matchId}>
-      <MatchOutletContent />
+      <MatchOutletContent
+        healthError={health.status === 'offline-cached' ? health.message : null}
+        onRetryHealth={() => void checkHealth()}
+      />
     </MatchSessionProvider>
   );
 }

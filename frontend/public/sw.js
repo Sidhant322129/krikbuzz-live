@@ -1,9 +1,10 @@
 /* global self, caches, fetch, URL */
-/* Krikbuzz Live — Versioned Service Worker (Phase 8.1 / B1)
- * Caches ONLY the public application shell and static assets.
+/* Krikbuzz Live — Versioned Service Worker (B1 offline PWA + B2 push click deep-link)
+ * Caches ONLY the public application shell, self-hosted fonts, and versioned static
+ * JS/CSS/Scorecard chunks listed in /sw-assets.json.
  * Strictly NEVER caches /api/*, /ws, non-GET requests, or authenticated responses.
  */
-const CACHE_VERSION = 'krikbuzz-shell-v3';
+const CACHE_VERSION = 'krikbuzz-shell-v4';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -22,14 +23,34 @@ function shouldIgnoreRequest(request) {
   if (url.pathname.startsWith('/api/')) return true;
   if (url.pathname === '/api') return true;
   if (url.pathname.startsWith('/ws')) return true;
+  if (url.pathname === '/sw-assets.json') return true;
   return false;
+}
+
+async function precacheBuildAssets(cache) {
+  await cache.addAll(APP_SHELL);
+  try {
+    const manifestRes = await fetch('/sw-assets.json', { cache: 'no-store' });
+    if (!manifestRes.ok) return;
+    const manifest = await manifestRes.json();
+    const assets = Array.isArray(manifest.assets)
+      ? manifest.assets.filter(
+          (u) => typeof u === 'string' && u.startsWith('/assets/') && !u.includes('..'),
+        )
+      : [];
+    if (assets.length > 0) {
+      await Promise.allSettled(assets.map((assetUrl) => cache.add(assetUrl)));
+    }
+  } catch {
+    // Dev mode without sw-assets.json still installs cleanly.
+  }
 }
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_VERSION)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => precacheBuildAssets(cache))
       .then(() => self.skipWaiting()),
   );
 });
@@ -80,7 +101,7 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// Reserved hook for background Web Push wicket alerts (Phase 8.2 / B2).
+// Background Web Push wicket alerts (B2).
 self.addEventListener('push', (event) => {
   if (!event.data) return;
   let data = {
@@ -95,7 +116,12 @@ self.addEventListener('push', (event) => {
       data = {
         title: parsed.title,
         body: parsed.body,
-        url: typeof parsed.url === 'string' && parsed.url.startsWith('/') ? parsed.url : '/',
+        url:
+          typeof parsed.url === 'string' &&
+          parsed.url.startsWith('/') &&
+          !parsed.url.startsWith('//')
+            ? parsed.url
+            : '/',
         tag: typeof parsed.tag === 'string' ? parsed.tag : 'krikbuzz-match-update',
       };
     }
@@ -115,9 +141,10 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl =
+  const raw =
     event.notification.data && typeof event.notification.data.url === 'string'
       ? event.notification.data.url
       : '/';
+  const targetUrl = raw.startsWith('/') && !raw.startsWith('//') ? raw : '/';
   event.waitUntil(self.clients.openWindow(targetUrl));
 });

@@ -54,7 +54,8 @@ export function ScorecardPanel({
           <ClipboardList className="h-4 w-4 text-[var(--kb-accent-text)]" aria-hidden="true" />
           <h2
             id="scorecard-heading"
-            className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+            tabIndex={-1}
+            className="scroll-mt-24 rounded-md text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)] focus-visible:outline-2"
           >
             Full scorecard
           </h2>
@@ -89,7 +90,8 @@ export function ScorecardPanel({
           <div>
             <h2
               id="scorecard-heading"
-              className="text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)]"
+              tabIndex={-1}
+              className="scroll-mt-24 rounded-md text-[19px] font-bold tracking-[-0.04em] text-[var(--kb-text)] focus-visible:outline-2"
             >
               {heading}
             </h2>

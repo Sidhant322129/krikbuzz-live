@@ -24,6 +24,9 @@ export interface MatchStreamSnapshot {
   status: WsConnectionState;
   lastSeq: number;
   reconnectCount: number;
+  recoveredCount: number;
+  lastSyncAt: string | null;
+  lastAiProvenance: 'ai' | 'fallback' | null;
   reconnectEpisode: ReconnectEpisode | null;
   balls: BallWsMessage[];
   latestBall: BallWsMessage | null;
@@ -91,6 +94,9 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
   const [status, setStatus] = useState<WsConnectionState>('CONNECTING');
   const [lastSeq, setLastSeq] = useState<number>(initialSince ?? 0);
   const [reconnectCount, setReconnectCount] = useState<number>(0);
+  const [recoveredCount, setRecoveredCount] = useState<number>(0);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [lastAiProvenance, setLastAiProvenance] = useState<'ai' | 'fallback' | null>(null);
   const [reconnectEpisode, setReconnectEpisode] = useState<ReconnectEpisode | null>(null);
   const [balls, setBalls] = useState<BallWsMessage[]>([]);
   const [lastPredictionLocked, setLastPredictionLocked] =
@@ -135,6 +141,8 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     outageFromSeqRef.current = null;
     lastEpisodeKeyRef.current = null;
     setLastSeq(initialSince);
+    setRecoveredCount(0);
+    setLastSyncAt(null);
     setReconnectEpisode(null);
     setBalls([]);
     setError(null);
@@ -247,6 +255,8 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
         const drained = drainContiguousBuffer();
         if (drained.length > 0) {
           setLastSeq(lastSeqRef.current);
+          setRecoveredCount((c) => c + drained.length);
+          setLastSyncAt(new Date().toISOString());
           mergeSortedBalls(drained);
         }
 
@@ -352,6 +362,8 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
                 const parsedComm = commentaryReadyWsMessageSchema.safeParse(raw);
                 if (parsedComm.success) {
                   setLastCommentaryReady(parsedComm.data);
+                  setLastAiProvenance(parsedComm.data.source);
+                  setLastSyncAt(new Date().toISOString());
                 }
                 return;
               }
@@ -384,6 +396,10 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
           lastSeqRef.current = ball.seq;
           const extraDrained = drainContiguousBuffer();
           setLastSeq(lastSeqRef.current);
+          setLastSyncAt(new Date().toISOString());
+          if (ball.replayed || extraDrained.length > 0) {
+            setRecoveredCount((c) => c + (ball.replayed ? 1 : 0) + extraDrained.length);
+          }
           const isCatchingUp = pendingBufferRef.current.size > 0 || Boolean(ball.replayed);
           setStatus(isCatchingUp ? 'CATCHING_UP' : 'LIVE');
           mergeSortedBalls([ball, ...extraDrained]);
@@ -468,6 +484,9 @@ export function useMatchStream(matchId: string, initialSince: number | null): Ma
     status,
     lastSeq,
     reconnectCount,
+    recoveredCount,
+    lastSyncAt,
+    lastAiProvenance,
     reconnectEpisode,
     balls,
     latestBall: balls[0] ?? null,

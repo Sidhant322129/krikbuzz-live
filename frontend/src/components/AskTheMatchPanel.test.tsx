@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../context/AuthContext';
 import { AskTheMatchPanel } from './AskTheMatchPanel';
 
-function renderPanel() {
+function renderPanel(matchId = 'demo') {
   return render(
-    <AuthProvider>
-      <AskTheMatchPanel matchId="demo" />
-    </AuthProvider>,
+    <MemoryRouter>
+      <AuthProvider>
+        <AskTheMatchPanel matchId={matchId} />
+      </AuthProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -77,5 +80,46 @@ describe('AskTheMatchPanel voice input (B3)', () => {
       );
     });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('links Ask evidence refs to the encoded scorecard route and displays verifiedThroughSeq honestly', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          answer: 'R. Sharma leads with 42 runs.',
+          intent: 'top_scorer',
+          source: 'direct_db',
+          evidence: {
+            matchId: 'demo match',
+            cycleId: 'cycle-1',
+            inningsNumber: 1,
+            verifiedThroughSeq: 77,
+            toolName: 'get_top_scorer',
+            refs: ['batting:r-sharma'],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPanel('demo match');
+
+    await user.type(
+      screen.getByLabelText('Ask a factual question about the match'),
+      'Who is top scorer?',
+    );
+    await user.click(screen.getByRole('button', { name: 'Ask question' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('R. Sharma leads with 42 runs.')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /view evidence/i }));
+    expect(screen.getByText('Snapshot seq: #77')).toBeInTheDocument();
+    expect(screen.getByText(/opens live scorecard/i)).toBeInTheDocument();
+
+    const refLink = screen.getByRole('link', { name: 'batting:r-sharma' });
+    expect(refLink).toHaveAttribute('href', '/matches/demo%20match/scorecard#section-scorecard');
   });
 });

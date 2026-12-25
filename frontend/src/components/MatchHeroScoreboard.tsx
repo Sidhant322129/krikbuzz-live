@@ -53,6 +53,11 @@ interface MatchHeroScoreboardProps {
   latestBallReplayed?: boolean;
   backLive?: boolean;
   cycleId?: string | null;
+  recoveredCount?: number;
+  reconnectCount?: number;
+  lastSyncAt?: string | null;
+  cacheSyncedAt?: string | null;
+  aiProvenance?: 'ai' | 'fallback' | null;
 }
 
 function splitCurrentOver(
@@ -211,7 +216,12 @@ export function MatchHeroScoreboard({
   baselineSeq = null,
   latestBallReplayed = false,
   backLive = false,
-  cycleId,
+  cycleId: _cycleId,
+  recoveredCount = 0,
+  reconnectCount = 0,
+  lastSyncAt = null,
+  cacheSyncedAt = null,
+  aiProvenance = null,
 }: MatchHeroScoreboardProps) {
   const [showDiag, setShowDiag] = useState(false);
   const { currentOver, earlierBalls, currentOverLabel } = splitCurrentOver(recentBalls, overs);
@@ -351,11 +361,32 @@ export function MatchHeroScoreboard({
               Seq: <strong className="kb-num text-[var(--kb-lime)]">{latestSeq}</strong>
             </span>
           )}
-          {cycleId && (
-            <span className="truncate">
-              Cycle: <strong className="text-white">{cycleId.slice(0, 8)}</strong>
+          <span>
+            Recovered: <strong className="kb-num text-white">{recoveredCount}</strong>
+          </span>
+          <span>
+            Reconnects: <strong className="kb-num text-white">{reconnectCount}</strong>
+          </span>
+          <span>
+            Last sync:{' '}
+            <strong className="text-white">
+              {lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : '—'}
+            </strong>
+          </span>
+          {cacheSyncedAt && (
+            <span>
+              Cache age:{' '}
+              <strong className="kb-num text-white">
+                {Math.max(0, Math.round((Date.now() - Date.parse(cacheSyncedAt)) / 1000))}s
+              </strong>
             </span>
           )}
+          <span>
+            AI source: <strong className="text-white">{aiProvenance ?? '—'}</strong>
+          </span>
+          <span>
+            RTT: <strong className="text-white">unmeasured</strong>
+          </span>
         </div>
       )}
 
@@ -380,7 +411,8 @@ export function MatchHeroScoreboard({
         </div>
         <h1
           id="live-match-heading"
-          className="text-[20px] leading-[1.15] font-bold tracking-[-0.035em] text-white sm:text-[26px] lg:text-[29px]"
+          tabIndex={-1}
+          className="scroll-mt-24 rounded-md text-[20px] leading-[1.15] font-bold tracking-[-0.035em] text-white focus-visible:outline-2 sm:text-[26px] lg:text-[29px]"
         >
           {teamParts.length >= 2 ? (
             <>

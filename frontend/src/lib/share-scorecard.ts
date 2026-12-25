@@ -11,6 +11,7 @@ export interface ShareableScorecardData {
   requiredRunRate?: number | null;
   resultSummary?: string | null;
   lastSeq: number;
+  badgeLabel?: string;
 }
 
 /**
@@ -56,7 +57,11 @@ export async function shareOrDownloadScorecard(
 
   ctx.fillStyle = '#B8BCB9';
   ctx.font = '600 18px "DM Sans", system-ui, sans-serif';
-  ctx.fillText(`INNINGS ${data.inningsNumber}  ·  VERIFIED SEQ #${data.lastSeq}`, 104, 160);
+  ctx.fillText(
+    data.badgeLabel ?? `INNINGS ${data.inningsNumber}  ·  VERIFIED SEQ #${data.lastSeq}`,
+    104,
+    160,
+  );
 
   // Match title
   ctx.fillStyle = '#FFFFFF';

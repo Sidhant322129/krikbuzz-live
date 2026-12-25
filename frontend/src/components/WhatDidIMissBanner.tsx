@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronUp, History, Radio, Trophy, X } from 'lucide-react';
 import type { CatchUpSummaryResponse } from '@krikbuzz/shared';
 import type { ReconnectEpisode } from '../hooks/useMatchStream';
@@ -8,10 +9,18 @@ interface WhatDidIMissBannerProps {
   matchId: string;
   episode: ReconnectEpisode | null;
   liveLastSeq: number;
+  motionReduced?: boolean;
 }
 
-export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMissBannerProps) {
+export function WhatDidIMissBanner({
+  matchId,
+  episode,
+  liveLastSeq,
+  motionReduced = false,
+}: WhatDidIMissBannerProps) {
   const { token, user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [summary, setSummary] = useState<CatchUpSummaryResponse | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [showSeqs, setShowSeqs] = useState(false);
@@ -72,7 +81,28 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
   const handleReturnToLive = () => {
     setDismissedId(episode.id);
     setShowSeqs(false);
-    document.getElementById('section-live')?.scrollIntoView({ behavior: 'smooth' });
+
+    const encodedMatchId = encodeURIComponent(matchId);
+    const livePath = matchId === 'demo' ? '/' : `/matches/${encodedMatchId}`;
+    const isOnOverview =
+      location.pathname === '/' ||
+      location.pathname === `/matches/${encodedMatchId}` ||
+      location.pathname === `/matches/${matchId}`;
+
+    const heroEl = document.getElementById('section-live');
+    if (isOnOverview && heroEl) {
+      const prefersReduced =
+        motionReduced ||
+        (typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (typeof heroEl.scrollIntoView === 'function') {
+        heroEl.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' });
+      }
+      document.getElementById('live-match-heading')?.focus({ preventScroll: true });
+      return;
+    }
+
+    navigate(livePath, { state: { focusTarget: 'live' } });
   };
 
   return (
@@ -213,13 +243,14 @@ export function WhatDidIMissBanner({ matchId, episode, liveLastSeq }: WhatDidIMi
       {showSeqs && summary.missedDeliverySeqs.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5 border-t border-[var(--kb-border)] pt-2">
           {summary.missedDeliverySeqs.map((seq) => (
-            <a
+            <Link
               key={seq}
-              href="#section-scorecard"
-              className="kb-num rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--kb-text)] hover:border-[var(--kb-accent)]"
+              to={`/matches/${encodeURIComponent(matchId)}/commentary?seq=${seq}`}
+              aria-label={`View delivery #${seq} in commentary`}
+              className="kb-num rounded border border-[var(--kb-border)] bg-[var(--kb-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--kb-text)] hover:border-[var(--kb-accent)] hover:text-[var(--kb-accent-text)]"
             >
               #{seq}
-            </a>
+            </Link>
           ))}
         </div>
       )}
