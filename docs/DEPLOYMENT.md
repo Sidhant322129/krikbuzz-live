@@ -69,26 +69,26 @@ npm run db:seed -w @krikbuzz/backend
 - **Rollback:** Pin Render to the prior green commit SHA (`git log --oneline`), keep `AI_COMMENTARY_BATCH_SIZE=1` or `AI_ENABLED=false` kill-switches ready, and re-run `scripts/smoke-public.mjs` after rollback.
 
 ## 6. Post-Deploy Verification Commands (Run After Public URL Exists)
+Run the unified PowerShell workflow (read-only by default; `-AllowMutations` is strictly opt-in):
 ```powershell
-# 1. Exact health & readiness
+powershell -File scripts/post-deploy-verify.ps1 `
+  -BaseUrl "https://<domain>" `
+  -AllowedHosts "<domain>" `
+  -RunBenchmark
+```
+It sequentially executes `scripts/deploy-preflight.mjs`, `scripts/smoke-public.mjs`, `scripts/verify-deployed-browser.mjs` (guest nav, `320`/`390`/`768`/`1440px`, Match Time Machine, offline PWA scorecard with zero `/api` cached), and optionally `scripts/benchmark-ws-remote.mjs` (`50×30` + `12s` reconnect). See [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md) for the full preflight checklist and AI capacity analysis.
+
+Or run individual checks directly:
+```powershell
+npm run ai:preflight
+npm run deploy:preflight
 curl.exe -sS https://<domain>/api/health
 curl.exe -sS https://<domain>/api/health/ready
 curl.exe -sS https://<domain>/api/matches/demo/scorecard
 
-# 2. Allowlisted read-only evaluator smoke suite
-$env:SMOKE_BASE_URL="https://<domain>"
-$env:SMOKE_ALLOWED_HOSTS="<domain>"
-node scripts/smoke-public.mjs
-
-# 3. Synchronized 50-client × 30-delivery wss:// benchmark
-$env:WS_URL="wss://<domain>/ws?matchId=demo"
-$env:HTTP_ORIGIN="https://<domain>"
-$env:TEST_LOCATION="public-render"
-node scripts/benchmark-ws-remote.mjs
-
-# 4. Manual incognito checks (desktop + mobile HTTPS):
-#    - Confirm score advances over WSS with zero console errors
-#    - Confirm deep-link refresh (/matches/demo/scorecard, /matches/demo/commentary?seq=<N>)
-#    - Confirm offline PWA reload after online visit
-#    - Confirm Voice Ask (en-IN, hi-IN) on consenting HTTPS phone
+# Manual incognito checks (desktop + mobile HTTPS):
+# - Confirm score advances over WSS with zero console errors
+# - Confirm deep-link refresh (/matches/demo/scorecard, /matches/demo/commentary?seq=<N>)
+# - Confirm offline PWA reload after online visit
+# - Confirm Voice Ask (en-IN, hi-IN) and Web Push (once VAPID_SUBJECT is set) on consenting HTTPS phone
 ```
