@@ -57,14 +57,15 @@ npm run db:seed -w @krikbuzz/backend
 | `AI_COMMENTARY_RPM` / `AI_COMMENTARY_RPD` | Default `3` / `120` |
 | `AI_SUMMARY_RPM` / `AI_SUMMARY_RPD` | Default `2` / `40` |
 | `AI_COMMENTARY_BATCH_SIZE` | `6` (set `1` for reversible single-delivery mode) |
-| `AI_COMMENTARY_BATCH_WAIT_MS` | `3000` |
+| `AI_COMMENTARY_BATCH_WAIT_MS` | `16000` (aligned with `6 × 2500ms` cadence) |
 | `AI_COMMENTARY_POLL_MS` | `1000` |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional (B2). Requires `npm install -w @krikbuzz/backend web-push` over HTTPS |
+| `REDIS_KEY_PREFIX` | Optional namespace prefix (default `krikbuzz:`) isolating Pub/Sub, chat rate limiter, leader lease, and distributed AI quota keys |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional (B2). `web-push@4.0.0` is installed in `@krikbuzz/backend`; live notifications require setting these over HTTPS |
 
 ## 5. Monitoring & Operations Through 31 January 2027
 - **Uptime & stalled-seq check:** Probe `/api/health` (must return exact `{"status":"ok"}`), `/api/health/ready`, and verify `lastSeq` in `/api/matches/demo/scorecard` advances across two requests 6 seconds apart.
 - **Storage growth check:** At `2.5s`/ball (`34,560` balls/day), estimate `~35 MB/week` for `balls` + `ball_commentary` rows plus indexes. Monitor Supabase disk quota weekly; archive old completed cycles only after explicit approval.
-- **AI quota check:** Track `generated` vs `fallback` vs `pending` vs `missing` counts and oldest pending age via DB audit query (`scripts/audit-db-local.mjs` pattern). On quota exhaustion, commentary degrades honestly to labeled deterministic fallbacks while chat moderation fails closed (`503`).
+- **AI quota check:** At `2500ms`/ball (`34,560` balls/day), 6-ball batching needs `>= 4 RPM / 5,760 RPD` before retries or partial flushes. Default free-tier budgets (`AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500`, `AI_COMMENTARY_RPM=3`, `AI_COMMENTARY_RPD=120`) reserve capacity for moderation (`7/220`), Ask (`5/160`), and summaries (`2/40`), capping commentary at max `~2.08%` batched (`~0.35%` unbatched). Track `generated` vs `fallback` vs `pending` vs `missing` counts and oldest pending age via DB audit query (`scripts/audit-db-local.mjs` pattern). On quota exhaustion, commentary degrades honestly to labeled deterministic fallbacks while chat moderation fails closed (`503`).
 - **Rollback:** Pin Render to the prior green commit SHA (`git log --oneline`), keep `AI_COMMENTARY_BATCH_SIZE=1` or `AI_ENABLED=false` kill-switches ready, and re-run `scripts/smoke-public.mjs` after rollback.
 
 ## 6. Post-Deploy Verification Commands (Run After Public URL Exists)
