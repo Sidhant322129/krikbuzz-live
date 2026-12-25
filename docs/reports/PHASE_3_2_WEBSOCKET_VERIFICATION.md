@@ -24,7 +24,7 @@ Scope: `local-single-process-monotonic-harness` (common `performance.now()` cloc
 | Last broadcast duration (50 sockets) | `3.593 ms` | — |
 
 ## 2. Automated Integration & Regression Results
-- **WebSocket integration suite ([websocket.test.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/tests/websocket.test.ts)):** **4/4 passed** — 1,000-ball keyset replay (no 200/500 cap), live delivery arriving during async replay (zero gaps/dups, strict ascending order), duplicate suppression, match isolation, invalid upgrade rejections, read-only stream enforcement.
+- **WebSocket integration suite ([websocket.test.ts](../../backend/src/tests/websocket.test.ts)):** **4/4 passed** — 1,000-ball keyset replay (no 200/500 cap), live delivery arriving during async replay (zero gaps/dups, strict ascending order), duplicate suppression, match isolation, invalid upgrade rejections, read-only stream enforcement.
 - **Full unit & contract tests:** **65/65 passed** (`shared`: 17, `backend`: 43, `frontend`: 5).
 - **`typecheck` / `lint` / `format:check` / `build`:** All exited **`0`**.
 - **`npm audit` & `npm audit --omit=dev`:** **`found 0 vulnerabilities`**.

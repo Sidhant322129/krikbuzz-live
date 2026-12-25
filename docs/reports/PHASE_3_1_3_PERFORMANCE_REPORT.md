@@ -30,11 +30,11 @@ Environment: Local Windows dev machine → remote Supabase Mumbai (`db.rnratxstb
 - **Local `<3000ms` timing target:** **NOT MET on local home Wi-Fi → remote Supabase** because network RTT (`394–8088 ms`) adds directly onto PostgreSQL's `NOW()` clock evaluated at transaction update. Re-measure once deployed in the same region on Render where RTT is typically `<10 ms`.
 
 ## 2. Optimizations Applied
-- Cached immutable team rosters (`rosterCache`), active cycle numbers (`cycleCache`), and innings IDs (`inningsCache`) inside [demo-simulator-runner.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/services/demo-simulator-runner.ts), eliminating 2–3 redundant remote Supabase round-trips per steady-state tick.
+- Cached immutable team rosters (`rosterCache`), active cycle numbers (`cycleCache`), and innings IDs (`inningsCache`) inside [demo-simulator-runner.ts](../../backend/src/services/demo-simulator-runner.ts), eliminating 2–3 redundant remote Supabase round-trips per steady-state tick.
 
 ## 3. Duplicate Index Audit (`pg_indexes` + `pg_constraint`)
 Confirmed **two exact duplicate B-tree indexes** on `public.balls`:
 - `idx_balls_match_seq` duplicates **`balls_match_id_seq_key`** (`UNIQUE (match_id, seq)`)
 - `idx_balls_innings_order` duplicates **`balls_innings_id_over_number_delivery_index_key`** (`UNIQUE (innings_id, over_number, delivery_index)`)
 
-Proposed (unapplied!) cleanup migration: [003_drop_duplicate_ball_indexes.sql.proposed](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/db/migrations/003_drop_duplicate_ball_indexes.sql.proposed) (~33% reduction in `balls` index storage & write overhead).
+Proposed (unapplied!) cleanup migration: [003_drop_duplicate_ball_indexes.sql.proposed](../../backend/src/db/migrations/003_drop_duplicate_ball_indexes.sql.proposed) (~33% reduction in `balls` index storage & write overhead).

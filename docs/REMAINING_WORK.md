@@ -1,52 +1,44 @@
-# Krikbuzz Live — Definitive Remaining Work Matrix
+# Krikbuzz Live — Verified Evidence & Remaining Work Matrix
 
-Last updated: **23 December 2026** (Release candidate SHA: `5c1f8b39ed809207d06ba9a762da7253178254bb`).
+Last updated: **24 December 2026** (Base Git HEAD: `86c630e` + uncommitted Phase 1 & master-run local changes).
 
 Status legend:
-- `IMPLEMENTED_AND_VERIFIED` — Built, tested with automated checks, verified against real behavior.
-- `IMPLEMENTED_PENDING_VERIFICATION` — Code exists, needs staging/live/extended E2E verification.
-- `PARTIALLY_IMPLEMENTED` — Core path works; specific enhancements remain.
-- `NOT_IMPLEMENTED` — Scheduled for a future phase.
-- `BLOCKED_BY_EXTERNAL_DEPENDENCY` — Waiting on external quota, account, or hosting action.
+- `LOCAL PASS` — Implemented and verified locally with automated checks/probes.
+- `PUBLIC PASS` — Verified against the approved deployed HTTPS/WSS origin.
+- `FAILED` — Reproduced failure requiring remediation.
+- `UNVERIFIED` — Cannot be verified in this environment (missing deployment, credentials, quota, npm registry access, or hardware).
 
-## Traceability Matrix
+## Complete Traceability Matrix (M1–M7, G1–G2, B1–B3, D1–D9)
 
-| Phase | Req | Feature | Priority | Status | Source Evidence | Remaining Work |
-| --- | --- | --- | --- | --- | --- | --- |
-| **1–2** | M1 | Auth, JWT, bcrypt, RBAC, `/login` & `/signup` | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `backend/src/routes/auth.routes.ts`, `auth.service.ts`, `frontend/src/context/AuthContext.tsx` | Production smoke check in Phase 9 |
-| **2.3** | M2 | Pure deterministic cricket scoring engine | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `shared/src/cricket/*` | Optional extended fuzz testing |
-| **3.1** | M2 | Always-live 2.5s simulator, `SELECT ... FOR UPDATE`, cycle rollover | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `backend/src/services/demo-simulator-runner.ts`, `simulator.service.ts` | Review optional migration `003` |
-| **3.2–3.3** | M3 | Native `/ws?matchId&since`, keyset replay, heartbeat, 50-client test | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `backend/src/realtime/*`, `frontend/src/hooks/useMatchStream.ts`, `scripts/benchmark-ws.mjs` | Public `wss://` 50-client test (Phase 9) |
-| **3.4** | M3 | Two-browser simulator-enabled offline/reconnect E2E | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `playwright.live.config.ts`, `tests/e2e-live/dual-browser-reconnect.spec.ts` | Verified live (`6.3s` test, `10.1s` total) against `krikbuzz_test` after expanding `Stream diagnostics` to read `Seq: <N>` |
-| **4** | M4 | Over predictions, `FOR UPDATE` locking, set-based settlement, leaderboard | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `backend/src/repositories/prediction.repository.ts`, `PredictionPanel.tsx`, `LeaderboardCard.tsx` | Dual-browser live settlement E2E |
-| **5.1** | M5 | Fan chat, `5/10s` sliding-window limiter, Gemini moderation, WS `chat_message` | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `backend/src/services/ai/moderation.service.ts`, `chat.repository.ts`, `FanChatPanel.tsx` | Redis distributed limiter (Phase 7) |
-| **5.2.2** | M6 | Durable commentary (`SKIP LOCKED`), `AbortController`, `AiQuotaManager`, grounded Ask + evidence | Mandatory | `PARTIALLY_IMPLEMENTED` | `commentary.service.ts`, `commentary.repository.ts`, `ask.service.ts`, `ai.quota.ts`, `AiCommentaryFeed.tsx`, `AskTheMatchPanel.tsx` | All engineering & grounding verified; real free-tier AI commentary coverage is `~0.35%` (requires higher quota or over batching) |
-| **5.2.2** | M6 | 100% live AI commentary coverage (`34,560` balls/day) | Mandatory | `BLOCKED_BY_EXTERNAL_DEPENDENCY` | `commentary.service.ts` (`generateForBatch`), `commentary-batch.test.ts`, `docs/AI_EVALUATION.md` | Free-tier Gemini (`~15 RPM / 500 RPD`, commentary budget `120 RPD`) yields `~0.35%` unbatched (`120/day`), **`~2.08%` at 6-ball over batching (`720/day`, 6× gain)**, or **`~4.17%` at 12-ball batching (`1,440/day`, 12× gain)**. 100% coverage (`5,760` req/day even batched by 6) is physically blocked on a higher-quota provider or paid tier |
-| **5.3** | G2 / D3 | AI innings summary (3 grounded highlights) & "What Did I Miss?" | Good-to-Have / Demo | `IMPLEMENTED_AND_VERIFIED` | `summary.service.ts` (`buildInningsHighlightCandidates`, `selectInningsHighlightsWithValidation`, `ensureMissingSummaries`, `buildCatchUpFromBalls`), `innings_summary_ready` WS event, `ai.quota.ts` (`summary` budget), `InningsSummaryCard.tsx`, `WhatDidIMissBanner.tsx` | Real PostgreSQL idempotency + `108/108` unit/API + dual-browser live offline E2E verified locally; genuine LLM calls remain disabled in automated tests (fallback labeled honestly) |
-| **6** | M7 / D1 / D2 / D6 / D9 | Full scorecard, Worm/Manhattan/Momentum charts, replay scrubber, timeline filters, bottom nav | Mandatory / UX | `IMPLEMENTED_AND_VERIFIED` | `shared/src/scorecard.ts` (`overSummaries` + rolling 12-legal-ball `momentumRuns`, `boundaries`, `extras`), `scorecard.repository.ts`, `ScorecardPanel.tsx`, `MatchAnalyticsPanel.tsx` (Worm/Manhattan/Momentum/Table + keyboard scrubber + `REPLAY MODE` + `Jump to live`), `LiveMatchPreview.tsx` | Optional manual screen-reader walkthrough (NVDA/VoiceOver) |
-| **7** | G1 | Redis Pub/Sub cross-instance WS fan-out + v1 envelope validation | Good-to-Have | `IMPLEMENTED_AND_VERIFIED` | `redis-bridge.ts` (`version: 1`), `server.ts`, `env.ts` (`REDIS_URL`), `redis-bridge.test.ts`, `scripts/test-redis-two-instances.mjs` | **Verified live:** 2 Node processes (`3021`/`3022`), 25 clients/server (50 total), 30 deliveries (`4744–4773`): `missing: 0`, `duplicates: 0`, `outOfOrder: 0`, `passed: true` |
-| **8** | B1–B3 | Offline PWA (versioned SW + IndexedDB), Web Push wicket alerts, Voice Ask | Bonus | `IMPLEMENTED_AND_VERIFIED` | `sw.js`, `offline-scorecard.ts`, `manifest.webmanifest`, `AskTheMatchPanel.tsx` (EN/HI Voice Ask + TTS), `push.repository.ts`, `push.service.ts`, `push.routes.ts`, `WicketAlertsToggle.tsx` | Live browser Web Push delivery (`B2`) requires `web-push` transport + `VAPID_*` keys over HTTPS (Phase 9) |
-| **9** | Ops | Single-origin Render deployment, public `wss://` 50-client benchmark | Mandatory | `BLOCKED_BY_EXTERNAL_DEPENDENCY` | `docs/DEPLOYMENT.md`, `docs/OPERATIONS_RUNBOOK.md`, `scripts/smoke-public.mjs`, `scripts/benchmark-ws-remote.mjs` | Local single-origin prod probe passed (`/` 200, `/login` 200, `/api/health` 200, `/api/health/ready` 200, unknown API 404 JSON, missing asset 404, native `/ws` ball frame). Public deploy & `wss://` evaluator checks remain **UNVERIFIED** pending approved Render URL |
-| **10** | Docs | Final submission README, diagrams, 3-line summary, walkthrough prep | Mandatory | `IMPLEMENTED_AND_VERIFIED` | `README.md`, `docs/INTERVIEW_WALKTHROUGH.md`, `ARCHITECTURE.md`, `docs/OPERATIONS_RUNBOOK.md`, `docs/*` | Repo creation date (`22 Dec 2026, 00:40 IST`), `50` commits, `28/28` green CI & 3-line summary (`<=600` chars) verified. Refresh live URL & public `wss://` numbers after Phase 9 |
+| Req | Feature | Local Status | Public Status | Source & Verification Evidence | Notes / Remaining Work |
+| --- | --- | --- | --- | --- | --- |
+| **M1** | Auth, JWT, bcrypt, RBAC, `/api/health` exact JSON | `LOCAL PASS` | `UNVERIFIED` | `auth.routes.ts`, `auth.service.ts`, `health.routes.ts`, `auth.test.ts` (9/9), `test:integration` (`401` guest, `403` fan on `/simulate`) | Admin `201` simulation exercised in unit/mocked route; live Render check pending |
+| **M2** | Deterministic pure cricket engine, autonomous 2.5s simulator, cycle rollover | `LOCAL PASS` | `UNVERIFIED` | `shared/src/cricket/*` (13/13), `demo-simulator-runner.ts`, `simulator.test.ts` (4/4), live `3029` cadence (`seq 162→163` in `3.2s`) | Long-duration production cadence & rollover monitoring pending deploy |
+| **M3** | Native `/ws?matchId&since`, replay-to-live, heartbeats, 50 clients | `LOCAL PASS` | `UNVERIFIED` | `backend/src/realtime/*`, `useMatchStream.ts`, `websocket.test.ts` (5/5), `benchmark:ws` (**1,500/1,500**, max `5.91ms`, `0` gaps/dups), `dual-browser-reconnect.spec.ts` (`13.1s`) | Public `wss://` synchronized 50×30 run pending Render URL (`scripts/benchmark-ws-remote.mjs` hardened with `/api/time` clock bounds & `committedAt`) |
+| **M4** | Over predictions, locking, DB uniqueness, 10/3/0 scoring, leaderboard | `LOCAL PASS` | `UNVERIFIED` | `prediction.repository.ts`, `predictions.test.ts` (7/7), `test:integration` (`20×` dup race: `1×201`/`19×409`; `50` fans P99 `261.25ms`; wide/nb lock; 9 combos; `5×` idempotent settle `12.25ms`; cycle isolation) | Live 2nd-browser leaderboard check on public origin pending deploy |
+| **M5** | Fan chat, `5/10s` sliding window, moderation (`422` / `503`), persistence | `LOCAL PASS` | `UNVERIFIED` | `chat-rate-limit.ts` (in-memory + atomic Redis Lua), `moderation.service.ts`, `chat.test.ts` (8/8), `test:integration` (`5×201` + `6th 429`, `422` abuse, pagination) | Live Gemini moderation test requires `GEMINI_API_KEY` + `AI_ENABLED=true` |
+| **M6 (Ask)** | Grounded Ask, over/innings/time scoping, Hinglish offline, pinned `asOfSeq` | `LOCAL PASS` | `UNVERIFIED` | `ask.service.ts`, `ask-and-commentary-hardening.test.ts` (10/10), `snapshot.test.ts` (1/1), live `3165` probe (`Kitne chhakke lage?` → `direct_db`, `yesterday` → `unsupported`, `asOfSeq=171` immutable across `172→173`) | Genuine LLM intent classification pending authorized key/quota |
+| **M6 (Commentary)** | Single bounded batched worker, `SKIP LOCKED` leases, strict factual validator, provider-wide cap | `LOCAL PASS` | `UNVERIFIED` | `commentary-worker.ts`, `commentary.service.ts`, `commentary.repository.ts`, `ai.quota.ts`, `commentary-worker.test.ts` (2/2), `test-commentary-recovery.mjs` (`0` dup claims, `lateFallbackBlocked: true`, `missing: 0`) | **Free-tier live coverage ceiling:** at `2.5s`/ball (`34,560`/day), 6-ball batching needs `>=4 RPM / 5,760 RPD` before retries. Default `3 RPM / 120 RPD` yields max `~2.08%` genuine AI coverage; remainder honestly labeled `fallback` |
+| **M7** | Responsive warm ivory/graphite UI, a11y, focus, keyboard `1–5`/`F`, account-switch clear | `LOCAL PASS` | `UNVERIFIED` | `MatchLayout.tsx`, `MatchSessionContext.tsx`, `NavigationCorrectness.test.tsx` (3/3), Playwright `11/11` (`--workers=1`) | Manual screen-reader walkthrough (NVDA/VoiceOver) recommended before final demo |
+| **G1** | Redis Pub/Sub fan-out, cross-instance reconnect, shared `5/10s` chat limit, owner-bound simulator lease | `LOCAL PASS` | `UNVERIFIED` | `redis-bridge.ts`, `chat-rate-limit.ts`, `simulator-lease.ts`, `test-redis-two-instances.mjs` (`3021`/`3022`, `50` clients, `missing: 0`, `duplicates: 0`, `outOfOrder: 0`, `crossInstanceReconnectOk: true`, `sharedRateLimitPassed: true`, `leaderLeaseTakeoverPassed: true`) | Single Render instance runs safely with `REDIS_URL` unset; automatic failover untested without 2 live Render instances |
+| **G2** | 3 distinct evidence-backed innings highlights | `LOCAL PASS` | `UNVERIFIED` | `summary.service.ts`, `summary.test.ts` (4/4), `InningsSummaryCard.tsx` | Real LLM ID selection pending authorized Gemini key/quota |
+| **B1** | Offline PWA cold-start, versioned `sw-assets.json`, IndexedDB public scorecard | `LOCAL PASS` | `UNVERIFIED` | `MatchLayout.tsx` (offline cold-start fix), `vite.config.ts` (`sw-assets.json`), `sw.js` (`krikbuzz-shell-v4`), `TimeMachineAndOffline.test.tsx` (2/2), `tests/e2e/offline-pwa.spec.ts` (PASS, `0` `/api` in Cache Storage) | Real HTTPS mobile device install & offline reopen check pending deploy |
+| **B2** | Web Push wicket alerts (`web-push` adapter, allowlist, match scope, dedupe, 404/410 prune, retry) | `LOCAL PASS` (infra/fake transport) | `UNVERIFIED` | `shared/src/push.ts`, `push.service.ts`, `web-push-sender.ts`, `push.test.ts` (5/5), `WicketAlertsToggle.tsx` | Requires `npm install -w @krikbuzz/backend web-push`, `VAPID_*` keys, and consenting HTTPS device receipt |
+| **B3** | Voice Ask (`en-IN` / `hi-IN`, editable transcript, cancel, TTS, Hinglish intents) | `LOCAL PASS` (stub/unit) | `UNVERIFIED` | `AskTheMatchPanel.tsx`, `AskTheMatchPanel.test.tsx` (3/3), `ask.service.ts` | Requires real consenting HTTPS mobile device mic check |
+| **D1** | Match momentum graph | `LOCAL PASS` | `UNVERIFIED` | `shared/src/scorecard.ts`, `MatchAnalyticsPanel.tsx` | — |
+| **D2** | Interactive over-by-over timeline & turning points | `LOCAL PASS` | `UNVERIFIED` | `shared/src/scorecard.ts` (`computeTurningPoints`), `AnalyticsPage.tsx`, `turning-points.test.ts` | Live `3165` computed `7` verified turning points |
+| **D3** | "What Did I Miss?" catch-up summary with fixed watermark & cycle splits | `LOCAL PASS` | `UNVERIFIED` | `summary.service.ts`, `WhatDidIMissBanner.tsx`, `catchup.test.ts` (2/2), `navigation.spec.ts` | — |
+| **D4** | Prediction accuracy & active streaks | `LOCAL PASS` | `UNVERIFIED` | `PredictionPanel.tsx`, `StreakCard.tsx` | — |
+| **D5** | Evidence chips linking to exact snapshot/scorecard | `LOCAL PASS` | `UNVERIFIED` | `AskTheMatchPanel.tsx`, `MatchMomentPanel.tsx`, `NavigationCorrectness.test.tsx` | — |
+| **D6** | Historical replay scrubber & **Match Time Machine** (`?seq=N`, `asOfSeq`, share card) | `LOCAL PASS` | `UNVERIFIED` | `snapshot.repository.ts`, `MatchMomentPanel.tsx`, `CommentaryPage.tsx`, `snapshot.test.ts`, live `3165` immutability probe (`#171` unchanged across `172→173`) | — |
+| **D7** | Compact optional connection diagnostics | `LOCAL PASS` | `UNVERIFIED` | `MatchHeroScoreboard.tsx`, `useMatchStream.ts` (`recoveredCount`, `reconnects`, `lastSync`, `cacheAge`, `aiProvenance`, `RTT: unmeasured`; internal `cycleId` removed) | — |
+| **D8** | Meaningful low-data mode | `LOCAL PASS` | `UNVERIFIED` | `MatchSessionContext.tsx` (`6000ms` reconcile throttle), `AiCommentaryFeed.tsx` (`6000ms` refetch throttle), `6` recent balls | Byte-saving delta benchmark over seeded sessions optional |
+| **D9** | Full batting/bowling scorecard | `LOCAL PASS` | `UNVERIFIED` | `scorecard.repository.ts`, `ScorecardPanel.tsx`, `ScorecardPage.tsx`, `live-match.spec.ts` | — |
 
-## Release Candidate Evaluator Matrix (`5c1f8b3`)
+## Hardened Verification Harness & Tooling Status
 
-| Check | Local / Isolated Result | Public Deployment Result |
-| --- | --- | --- |
-| `GET /api/health` exact `{"status":"ok"}` | PASS (prod single-origin & unit tests) | UNVERIFIED (awaiting Render URL) |
-| `GET /api/health/ready` | PASS (`200 {"status":"ready"}`) | UNVERIFIED (awaiting Render URL) |
-| `POST /api/auth/signup` & `/login` | PASS (unit + real DB `test:integration`) | UNVERIFIED (awaiting Render URL) |
-| `GET /api/matches` includes `demo` | PASS | UNVERIFIED (awaiting Render URL) |
-| `GET /api/matches/demo/balls?since=<seq>` | PASS (strictly increasing integer `seq`) | UNVERIFIED (awaiting Render URL) |
-| `/ws?matchId=demo&since=<seq>` (`type: "ball"`, increasing `seq`) | PASS (1,500/1,500, 50×30) | UNVERIFIED (awaiting Render URL) |
-| `POST /api/matches/demo/predictions` (`0-5`, `6-10`, `11+`) | PASS (unit + real DB concurrency) | UNVERIFIED (awaiting Render URL) |
-| `GET /api/matches/demo/leaderboard` | PASS | UNVERIFIED (awaiting Render URL) |
-| `POST /api/matches/demo/chat` (normal / `422` / `429`) | PASS (unit + real DB burst) | UNVERIFIED (awaiting Render URL) |
-| `POST /api/matches/demo/ask` (grounded `{answer}`) | PASS | UNVERIFIED (awaiting Render URL) |
-| `POST /api/matches/demo/simulate` (guest `401`, fan `403`) | PASS | UNVERIFIED (awaiting Render URL) |
-| 3-second simulator cadence | PASS locally (`SIMULATOR_INTERVAL_MS=2500`) | UNVERIFIED (public RTT/tier) |
-| 50-client 1-second delivery latency | PASS locally (`1,500/1,500`, 0 gaps/dups) | UNVERIFIED (`wss://` clock-bounded test pending) |
-| 2-instance Redis Pub/Sub (`G1`) | PASS locally (`3021`/`3022`, 50 clients, `4744–4773`) | Optional on Render |
-| Dual-browser offline reconnect (`M3`/`D3`) | PASS locally (`tests/e2e-live`) | UNVERIFIED (staging/public) |
-| Offline PWA (`B1`) / Voice Ask (`B3`) / Web Push (`B2`) | B1/B3 verified locally; B2 infra built | HTTPS mic + `VAPID_*` keys pending Phase 9 |
-| Free-tier Gemini 100% live commentary (`M6`) | `BLOCKED_BY_EXTERNAL_DEPENDENCY` (`~2.08%` at 6-ball batch) | Requires higher quota / paid key |
+- `scripts/krikbuzz-links.mjs` (relocated from root with browser globals declared): `LOCAL PASS` (`--self-test`); root `eslint .` now `0` errors / `0` warnings.
+- `scripts/smoke-public.mjs`: `LOCAL PASS` (`--self-test` rejects all 11 negative fixtures). Live read-only run against isolated `3165` confirmed `9 PASS`, `1 UNVERIFIED` (mutations skipped in read-only mode), and caught the expected dual-uncoordinated-writer race when `3165` ran alongside existing `3029` without Redis.
+- `scripts/benchmark-ws-remote.mjs`: `LOCAL PASS` (`--self-test` fails synthetic 2s delay and marks uncertain clock bounds `UNVERIFIED`).
+- `npm audit --omit=dev`: `UNVERIFIED` in this sandbox (`403 Forbidden` to npmjs advisory endpoint); zero new dependencies were added during this run.
+- **Public Render Deployment & `wss://` Checks:** `UNVERIFIED` (pending external Render Web Service creation — see [DEPLOYMENT.md](./DEPLOYMENT.md)).

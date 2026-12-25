@@ -183,3 +183,14 @@ Last updated: **24 December 2026**
 - **`npx playwright test --workers=2` (`krikbuzz_test`, port `3119`)**: PASS (**7/7**, `12.4s`)
 - **`npm run test:e2e:live` (`krikbuzz_test`, port `3129`)**: PASS (**1/1**, `9.9s` test / `13.7s` total)
 - **13-Viewport Live Browser Audit (`http://127.0.0.1:3029`)**: PASS (`320x568` through `2560x1440`, `0` overflow, `0` clipped, `0` console/page errors, `wsDelta: 0`, `heroShift: 0px`)
+
+---
+
+## Phase 1 Addendum — Navigation & Interaction Correctness (24 December 2026)
+
+- **Ask AI Evidence Navigation**: Replaced dead `#section-scorecard` links in `AskTheMatchPanel.tsx` with encoded React Router links (`/matches/:matchId/scorecard#section-scorecard`) passing `evidence.verifiedThroughSeq`, honest live-scorecard delta notice on `ScorecardPage.tsx`, and post-lazy-load focus on `#scorecard-heading` (`tabIndex={-1}`).
+- **Guest Q&A History Preservation**: Updated `AskTheMatchPanel.tsx` so history clears only on a signed-in → signed-out transition rather than every guest remount.
+- **What Did I Miss & Targeted Commentary Lookup**: Wired missed delivery chips to `/matches/:matchId/commentary?seq=N` using one bounded lookup (`limit=1&beforeSeq=N+1`), collapsed-over override, temporary filter bypass, row highlight/focus, and an honest unavailable notice for earlier-cycle or missing deliveries (never substituting another delivery).
+- **Route-Aware Return to Live**: Navigates to the match overview when invoked off-home, scrolls and focuses `#live-match-heading` (`tabIndex={-1}`) respecting reduced motion, and preserves the single WebSocket stream and drafts.
+- **Keyboard Shortcuts (`1–5` & `F`)**: Added one persistent `1–5` listener in `MatchLayout.tsx` (1 Live, 2 Scorecard, 3 Analytics, 4 Predictions, 5 Chat), ignoring editable fields, modifiers, repeats, and open dialogs/menus; hardened `F` in `LiveOverviewPage.tsx`; updated `PreferencesPopover.tsx` hints (`1–5 Switch pages`, `F Focus (Live)`).
+- **Verified**: `136/136` unit/API tests, `10/10` Playwright E2E (`7/7` existing + `3/3` `navigation.spec.ts`), `1/1` live dual-browser reconnect (`9.0s`), and `krikbuzz-links.mjs` (`Unique issues: 0` on `index-8DCUCgNg.js`).

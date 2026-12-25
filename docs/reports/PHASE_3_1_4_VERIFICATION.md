@@ -7,12 +7,12 @@
 
 ## 1. Fixes Implemented in Phase 3.1.4
 
-1. **Deadline-aware simulator scheduling** ([simulator.service.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/services/simulator.service.ts), [demo-simulator-runner.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/services/demo-simulator-runner.ts)):
+1. **Deadline-aware simulator scheduling** ([simulator.service.ts](../../backend/src/services/simulator.service.ts), [demo-simulator-runner.ts](../../backend/src/services/demo-simulator-runner.ts)):
    - In-memory scheduler tracks monotonic `nextDeadlineMs` (`performance.now()`) and advances from the previous deadline (clamped `>= now + 50ms` so catch-up bursts never happen).
    - PostgreSQL advances `next_delivery_at` with `GREATEST(NOW() + INTERVAL '50 milliseconds', next_delivery_at + make_interval(secs => $4))`.
-2. **Complete historical replay without 200-row cap** ([match.repository.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/repositories/match.repository.ts)):
+2. **Complete historical replay without 200-row cap** ([match.repository.ts](../../backend/src/repositories/match.repository.ts)):
    - `getBallsSince(matchId, sinceSeq)` now returns **every** delivery strictly after `sinceSeq` in ascending `seq` order when `limit` is omitted. Explicit `limit` (e.g. scorecard `recentBalls = 12`) is still honored.
-3. **Deterministic recovery from invalid snapshots** ([demo-simulator-runner.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/services/demo-simulator-runner.ts)):
+3. **Deterministic recovery from invalid snapshots** ([demo-simulator-runner.ts](../../backend/src/services/demo-simulator-runner.ts)):
    - Added `recoverCycleStateFromBalls()`: when `matches.current_state` is missing or invalid, deterministically replays the current cycle's `balls` rows via `replayDeliveries(..., { requireContiguousSeq: true })` instead of resetting state.
 
 ---

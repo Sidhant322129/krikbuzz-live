@@ -9,13 +9,13 @@
 
 1. **Hardcoded `inningsNumber: 1` on replay:**
    - **Root cause:** `serializeBallToWsMessage()` in `backend/src/realtime/replay-coordinator.ts` hardcoded `inningsNumber: 1` and omitted `secondaryExtraType`, `secondaryExtraRuns`, `boundaryType`, and `freeHitDelivery`.
-   - **Fix:** Joined `innings` in `getBallsRange()` / `getBallsSince()` inside [match.repository.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/repositories/match.repository.ts) and emitted all real fields in [replay-coordinator.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/realtime/replay-coordinator.ts). Covered by new 2nd-innings replay test in [websocket.test.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/tests/websocket.test.ts).
+   - **Fix:** Joined `innings` in `getBallsRange()` / `getBallsSince()` inside [match.repository.ts](../../backend/src/repositories/match.repository.ts) and emitted all real fields in [replay-coordinator.ts](../../backend/src/realtime/replay-coordinator.ts). Covered by new 2nd-innings replay test in [websocket.test.ts](../../backend/src/tests/websocket.test.ts).
 2. **Initial `since=0` race & gap recovery:**
    - **Root cause:** `useMatchStream` opened `/ws?matchId=demo&since=0` before the scorecard snapshot loaded and did not backfill forward gaps (`seq > lastSeq + 1`).
-   - **Fix:** `useMatchStream(matchId, initialSince: number | null)` in [useMatchStream.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/frontend/src/hooks/useMatchStream.ts) waits until `snapshot.lastSeq` loads, guards stale socket callbacks via `socketGenRef`, enforces a single active reconnect timer, ignores duplicates/out-of-order deliveries, and backfills forward gaps via `GET /api/matches/:id/balls?since=` before advancing the cursor.
+   - **Fix:** `useMatchStream(matchId, initialSince: number | null)` in [useMatchStream.ts](../../frontend/src/hooks/useMatchStream.ts) waits until `snapshot.lastSeq` loads, guards stale socket callbacks via `socketGenRef`, enforces a single active reconnect timer, ignores duplicates/out-of-order deliveries, and backfills forward gaps via `GET /api/matches/:id/balls?since=` before advancing the cursor.
 3. **Outdated homepage placeholders:**
-   - Promoted [LiveMatchPreview.tsx](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/frontend/src/components/LiveMatchPreview.tsx) to the primary hero view in [HomePage.tsx](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/frontend/src/pages/HomePage.tsx) and removed `"Foundation Ready"`, `"Phase 1.2"`, `"Phase 2.2"`, and `"Planned Modules"` cards.
-4. **Deployment documentation:** Created [docs/DEPLOYMENT.md](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/docs/DEPLOYMENT.md) covering Render build/start commands, single-origin routing, strict TLS CA setup, and required env vars (no real credentials).
+   - Promoted [LiveMatchPreview.tsx](../../frontend/src/components/LiveMatchPreview.tsx) to the primary hero view in [HomePage.tsx](../../frontend/src/pages/HomePage.tsx) and removed `"Foundation Ready"`, `"Phase 1.2"`, `"Phase 2.2"`, and `"Planned Modules"` cards.
+4. **Deployment documentation:** Created [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md) covering Render build/start commands, single-origin routing, strict TLS CA setup, and required env vars (no real credentials).
 
 ## 2. Verification Results
 

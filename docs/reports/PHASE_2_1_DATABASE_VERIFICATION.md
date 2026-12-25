@@ -27,7 +27,7 @@
 
 ## 2. Database Architecture & Schema Summary
 
-Implemented in [001_initial_schema.sql](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/db/migrations/001_initial_schema.sql) with **13 normalized tables**:
+Implemented in [001_initial_schema.sql](../../backend/src/db/migrations/001_initial_schema.sql) with **13 normalized tables**:
 
 1. `schema_migrations` — tracks applied SQL filename, SHA-256 checksum, `applied_at`
 2. `users` — UUID PK, case-insensitive unique `LOWER(email)` index, `role CHECK ('fan','admin')` default `'fan'`

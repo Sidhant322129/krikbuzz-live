@@ -7,7 +7,7 @@
 
 | Step | Requirement | Status | Evidence |
 | --- | --- | --- | --- |
-| 1 | DB schema compatibility & proposed migration | **PASSED** | `extra_type` and `wicket_type` enums match `001_initial_schema.sql`; identified missing replay metadata columns and proposed unapplied [002_balls_engine_fields.sql.proposed](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/db/migrations/002_balls_engine_fields.sql.proposed) (scheduled for Phase 3.1) |
+| 1 | DB schema compatibility & proposed migration | **PASSED** | `extra_type` and `wicket_type` enums match `001_initial_schema.sql`; identified missing replay metadata columns and proposed unapplied [002_balls_engine_fields.sql.proposed](../../backend/src/db/migrations/002_balls_engine_fields.sql.proposed) (scheduled for Phase 3.1) |
 | 2 | Pure engine in `shared/src/cricket/` (no I/O, no mutation, no `Date.now`/`Math.random`) | **PASSED** | `applyDelivery(previousState, delivery)` returns `{ state, events }`; immutability verified via JSON snapshot check |
 | 3 | Configurable limited-overs rules (T20 default) | **PASSED** | `createMatchState` defaults: 20 overs, 6 balls/over, 10 wickets, max 4 overs/bowler; short formats supported for tests |
 | 4 | All delivery types & all 6 dismissals | **PASSED** | Dot, 1/2/3/4/6, wide, multiple/consecutive wides, no-ball (+4/+6), bye, leg-bye; `bowled`, `caught`, `lbw`, `run_out` (striker & non-striker, `battersCrossed`), `stumped` (incl. on wide), `hit_wicket` |
@@ -22,7 +22,7 @@
 | 13 | Mandatory regression fixture & invariants | **PASSED** | `1, Wd, Nb+4, 0, 2, 1, 4, 0` → `14` runs, `6` legal balls, `8` events, `1.0` overs, `2` extras, `RR 14`, `11+` |
 | 14 | Explicit performance benchmarks | **PASSED** | See Section 2 below |
 | 15 | Full regression, audits & Playwright | **PASSED** | **52/52** unit tests (final run below), **4/4** Playwright E2E, `npm audit` & `--omit=dev` = **`0 vulnerabilities`** |
-| 16–17 | Documentation & interview prep | **PASSED** | [CRICKET_ENGINE.md](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/docs/CRICKET_ENGINE.md) + Section 3 below |
+| 16–17 | Documentation & interview prep | **PASSED** | [CRICKET_ENGINE.md](../../docs/CRICKET_ENGINE.md) + Section 3 below |
 
 ## 2. Explicit Performance Benchmarks
 

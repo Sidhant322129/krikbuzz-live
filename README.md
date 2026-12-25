@@ -5,8 +5,8 @@ Real-time cricket match centre with AI-powered commentary, live predictions, fan
 
 ## Project Status
 
-- **Build status:** All mandatory (**M1–M7**), good-to-have (**G1–G2**), differentiating (**D1**, **D2**, **D3**, **D6**, **D9**), and bonus (**B1** offline PWA, **B2** Web Push infra, **B3** EN/HI Voice Ask) features implemented on `main` (`7228ec9`).
-- **Verification (local + CI):** `117/117` unit/API tests · `7/7` Playwright E2E · live dual-browser offline reconnect E2E · live 2-instance Docker Redis Pub/Sub (`50` clients across `3021`/`3022`, `30` balls, `0` missing/dup/out-of-order) · local 50×30 WS benchmark (`1,500/1,500`, `7.859ms` max) · **28/28** consecutive green GitHub Actions CI runs.
+- **Build status:** All mandatory (**M1–M7**), good-to-have (**G1–G2**), differentiating (**D1–D9** + flagship **Match Time Machine**), and bonus (**B1** offline PWA cold-start, **B2** Web Push infra, **B3** EN/HI Voice Ask) features implemented locally (base HEAD `86c630e`).
+- **Verification (local):** `153/153` unit/API tests (`shared`: 25, `backend`: 98, `frontend`: 30) · `11/11` sequential Playwright E2E (incl. `navigation.spec.ts` + `offline-pwa.spec.ts`) · live dual-browser offline reconnect E2E (`13.1s`) · live 2-instance Docker Redis test (`50` clients across `3021`/`3022`, `0` missing/dup/out-of-order, cross-instance reconnect, shared `5/10s` rate limit, owner-bound leader lease takeover) · local `50×30` WS benchmark (`1,500/1,500`, `max 5.91ms`) · Match Time Machine immutability probe (`#171` unchanged while live advanced `172→173`).
 - **Repository compliance:** Created `2026-12-21T19:10:37Z` (`22 Dec 2026, 00:40 IST` — after the `21 Dec 2026, 00:00 IST` start rule), `PUBLIC`, `50` commits.
 - **Deployment:** Single public origin ready on Render (pending external Render Web Service creation — see [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) and [docs/OPERATIONS_RUNBOOK.md](./docs/OPERATIONS_RUNBOOK.md)).
 - **Target submission:** 27 December 2026 (internal: 6:00 PM IST; final: 11:59 PM IST) · operational target through 31 January 2027.
@@ -34,21 +34,21 @@ flowchart LR
 - **M6 — Grounded AI Intelligence:** Durable commentary worker (`SKIP LOCKED`), quota-aware `generateForBatch()` (6× free-tier coverage gain; honest ceiling documented at `2.08%` for 6-ball batching on free tier), and Ask the Match with English/Hinglish chips, copy/clear history, and clickable `#section-scorecard` evidence links.
 - **G1 — Redis Pub/Sub Fan-Out:** Optional cross-instance WS bridge with origin echo filtering and graceful single-instance degradation when `REDIS_URL` is unset.
 - **G2 — 3 Grounded Innings Highlights:** Post-commit allowlist-validated generator with `ON CONFLICT (innings_id) DO NOTHING`, dedicated `'summary'` quota budget, and non-ball `innings_summary_ready` WS broadcast.
-- **D3 — "What Did I Miss?" Replay Catch-Up:** Fixed `(fromSeq, throughSeq]` high-water mark, cross-cycle/innings segments, optional-auth private settlements, deduped single banner on real reconnect, and return-to-live controls.
-- **D9 — Full Scorecard & Analytics:** Cycle-isolated batting/bowling tables cached by `{ cycleId, lastSeq }`, MCC reconciliation badge, fall of wickets, partnerships, match results, plus zero-dependency Worm & Manhattan SVG charts.
-- **B1 / B2 / B3 — Bonus:** Offline PWA (`sw.js` + bounded IndexedDB public scorecard, excluding auth/private data), Web Push wicket alert routes/service/toggle (requires `web-push` + `VAPID_*` keys on HTTPS), and EN/HI Voice Ask with editable transcript confirmation & optional TTS playback.
+- **D3 & D6 — Flagship Match Time Machine:** "What Did I Miss?" fixed `(fromSeq, throughSeq]` recap with cycle/innings splits links missed wickets straight to `/matches/:id/commentary?seq=N`, reconstructing the exact historical match state (`GET /api/matches/:id/snapshot?seq=N`), verified turning points, pinned `asOfSeq` Ask AI, public share links/PNG cards, and one-tap Return to live without losing the WebSocket session.
+- **D7 / D8 / D9 — Diagnostics, Low-Data & Full Scorecard:** Optional compact diagnostics (no internal UUIDs), `6s`-throttled low-data mode, cycle-isolated batting/bowling tables cached by `{ cycleId, lastSeq }`, MCC reconciliation badge, fall of wickets, partnerships, match results, and Worm/Manhattan/Momentum SVG charts.
+- **B1 / B2 / B3 — Bonus:** Offline PWA cold-start (`MatchLayout` mounts IndexedDB public scorecard when `/api/health` fails; `sw.js` `krikbuzz-shell-v4` precaches `/sw-assets.json` excluding `/api` & `/ws`), Web Push wicket alerts infra (`web-push` adapter, allowlisted HTTPS services, bounded retry, `404`/`410` prune; requires `web-push` install + `VAPID_*` over HTTPS), and EN/HI Voice Ask with offline Hinglish intents, editable transcript confirmation & optional TTS playback.
 
 ## Safe Evaluator Access & API Contract
 
 Evaluators can sign up as a disposable `fan` account via `/signup` or `POST /api/auth/signup` (server-side RBAC always assigns `fan`; admin privileges cannot be self-granted). Never commit or publish real admin credentials.
 
 Core endpoints verified locally and covered by [scripts/smoke-public.mjs](./scripts/smoke-public.mjs):
-- `GET /api/health` → `{"status":"ok"}`
+- `GET /api/health` → `{"status":"ok"}`, `GET /api/time` → `{ serverTimeMs }`
 - `POST /api/auth/signup`, `POST /api/auth/login` → `{ token, user }`
-- `GET /api/matches`, `GET /api/matches/demo/balls?since=<seq>`
+- `GET /api/matches`, `GET /api/matches/demo/balls?since=<seq>`, `GET /api/matches/demo/snapshot?seq=<seq>`
 - `WS /ws?matchId=demo&since=<seq>` → `{ type: "ball", seq: <increasingInteger>, ... }`
 - `POST /api/matches/demo/predictions` (`"0-5" | "6-10" | "11+"`), `GET /api/matches/demo/leaderboard`
-- `POST /api/matches/demo/chat`, `POST /api/matches/demo/ask`, `POST /api/matches/demo/simulate` (admin only)
+- `POST /api/matches/demo/chat`, `POST /api/matches/demo/ask` (optional `asOfSeq`), `POST /api/matches/demo/simulate` (admin only)
 
 ## Honest Limitations
 

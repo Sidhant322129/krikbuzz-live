@@ -1,42 +1,93 @@
 # Deployment Guide — Single-Origin Render Web Service
 
 ## 1. Architecture
-In production, one Node.js web service serves:
-- Compiled React SPA (`frontend/dist`)
+In production, **one Node.js 22+ web service** serves everything from a single HTTPS/WSS origin:
+- Compiled React SPA (`frontend/dist`) including versioned `/sw-assets.json` for offline PWA (`B1`)
 - Express REST API (`/api/*`)
 - Native WebSocket server (`/ws?matchId=<id>&since=<seq>`)
+- Autonomous always-live cricket simulator (`SIMULATOR_ENABLED=true`, `SIMULATOR_INTERVAL_MS=2500`)
+
+> **Never run `npm run preview:local` in production.** That script targets only the isolated loopback test database (`krikbuzz_test@127.0.0.1:55432`).
 
 ## 2. Build & Start Commands (Render)
-- **Build command:** `npm ci && npm run build`
-- **Start command:** `npm run start`
+- **Runtime:** Node `>=22.0.0`
+- **Build command:** `npm ci --include=dev && npm run build`
+- **Start command:** `npm start`
 - **Health check path:** `/api/health` (returns HTTP `200 { "status": "ok" }`)
+- **Plan requirement:** Non-sleeping service plan through **31 January 2027** so the autonomous simulator advances continuously without visitors and cold starts never interrupt WebSocket streams.
 
-## 3. Required Environment Variables (Set in Render Dashboard — Never Commit)
+## 3. Database Migration & Seed Instructions
+Run once per environment (never against unverified targets, and **do NOT apply** `003_drop_duplicate_ball_indexes.sql.proposed`):
+```bash
+# Applies reviewed checksummed migrations (001_initial_schema.sql, 002_simulator_and_replay.sql)
+npm run db:migrate -w @krikbuzz/backend
+
+# Seeds demo match, teams, and players idempotently (no duplicate rows on re-run)
+npm run db:seed -w @krikbuzz/backend
+```
+- **What `001` creates:** 13 normalized tables (`schema_migrations`, `users`, `teams`, `players`, `matches`, `match_cycles`, `innings`, `balls`, `predictions`, `chat_messages`, `ball_commentary`, `innings_summaries`, `push_subscriptions`), constraints, partial indexes, and least-privilege RLS lock-down.
+- **What `002` creates:** lossless replay fields, combined extras CHECK constraint, `next_delivery_at`, and cycle result metadata.
+- **Rollback:** Migrations are additive. To roll back an app release on Render, redeploy the previous known-good commit SHA without dropping database tables.
+
+## 4. Environment Variables (Set in Render Dashboard — Placeholders Only, Never Commit)
 
 | Variable | Example / Notes |
 | --- | --- |
 | `NODE_ENV` | `production` |
-| `PORT` | Provided automatically by Render |
+| `PORT` | Assigned automatically by Render |
 | `HOST` | `0.0.0.0` |
 | `LOG_LEVEL` | `info` |
 | `DATABASE_URL` | Supabase PostgreSQL Shared Session Pooler URL (`:5432`) |
-| `SUPABASE_CA_CERT_PATH` | Path to mounted Supabase Root CA cert (strict TLS `rejectUnauthorized: true`) |
+| `SUPABASE_CA_CERT_PATH` | Path to mounted Supabase Root CA cert (enforces `rejectUnauthorized: true`) |
+| `PG_POOL_MAX` | `5` (safe default for Shared Session Pooler) |
 | `JWT_SECRET` | Random secret ≥ 32 chars |
+| `JWT_EXPIRES_IN` | `24h` |
 | `SIMULATOR_ENABLED` | `true` |
 | `SIMULATOR_INTERVAL_MS` | `2500` |
 | `DEMO_MATCH_ID` | `demo` |
+| `REDIS_URL` | **Leave unset** on single instance; set for multi-instance G1 Pub/Sub, shared 5/10s chat limiter & simulator leader lease |
 | `GEMINI_API_KEY` | Google Gemini API key (backend-only secret) |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
-| `AI_ENABLED` | `true` (or `false` to operate in fallback-only mode) |
+| `AI_ENABLED` | `true` (or `false` for deterministic fallback-only mode) |
 | `AI_REQUEST_TIMEOUT_MS` | `5000` |
 | `AI_MAX_RETRIES` | `2` |
-| `AI_MODERATION_RPM` / `AI_MODERATION_RPD` | Optional workload overrides (default `7` / `220`) |
-| `AI_ASK_RPM` / `AI_ASK_RPD` | Optional workload overrides (default `5` / `160`) |
-| `AI_COMMENTARY_RPM` / `AI_COMMENTARY_RPD` | Optional workload overrides (default `3` / `120`) |
+| `AI_PROVIDER_RPM` / `AI_PROVIDER_RPD` | Provider-wide cap including retries (`15` / `500` free-tier defaults) |
+| `AI_MODERATION_RPM` / `AI_MODERATION_RPD` | Default `7` / `220` |
+| `AI_ASK_RPM` / `AI_ASK_RPD` | Default `5` / `160` |
+| `AI_COMMENTARY_RPM` / `AI_COMMENTARY_RPD` | Default `3` / `120` |
+| `AI_SUMMARY_RPM` / `AI_SUMMARY_RPD` | Default `2` / `40` |
+| `AI_COMMENTARY_BATCH_SIZE` | `6` (set `1` for reversible single-delivery mode) |
+| `AI_COMMENTARY_BATCH_WAIT_MS` | `3000` |
+| `AI_COMMENTARY_POLL_MS` | `1000` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional (B2). Requires `npm install -w @krikbuzz/backend web-push` over HTTPS |
 
-## 4. Post-Deploy Verification Checklist
-1. `GET https://<domain>/api/health` → `200 { "status": "ok" }`
-2. `GET https://<domain>/api/health/ready` → `200 { "status": "ready" }`
-3. `GET https://<domain>/api/matches/demo/scorecard` → `200` with integer `lastSeq`
-4. Open `https://<domain>` on desktop & mobile — verify live score updates via `wss://`
-5. Run 50-client remote benchmark against `wss://<domain>/ws?matchId=demo&since=<seq>`
+## 5. Monitoring & Operations Through 31 January 2027
+- **Uptime & stalled-seq check:** Probe `/api/health` (must return exact `{"status":"ok"}`), `/api/health/ready`, and verify `lastSeq` in `/api/matches/demo/scorecard` advances across two requests 6 seconds apart.
+- **Storage growth check:** At `2.5s`/ball (`34,560` balls/day), estimate `~35 MB/week` for `balls` + `ball_commentary` rows plus indexes. Monitor Supabase disk quota weekly; archive old completed cycles only after explicit approval.
+- **AI quota check:** Track `generated` vs `fallback` vs `pending` vs `missing` counts and oldest pending age via DB audit query (`scripts/audit-db-local.mjs` pattern). On quota exhaustion, commentary degrades honestly to labeled deterministic fallbacks while chat moderation fails closed (`503`).
+- **Rollback:** Pin Render to the prior green commit SHA (`git log --oneline`), keep `AI_COMMENTARY_BATCH_SIZE=1` or `AI_ENABLED=false` kill-switches ready, and re-run `scripts/smoke-public.mjs` after rollback.
+
+## 6. Post-Deploy Verification Commands (Run After Public URL Exists)
+```powershell
+# 1. Exact health & readiness
+curl.exe -sS https://<domain>/api/health
+curl.exe -sS https://<domain>/api/health/ready
+curl.exe -sS https://<domain>/api/matches/demo/scorecard
+
+# 2. Allowlisted read-only evaluator smoke suite
+$env:SMOKE_BASE_URL="https://<domain>"
+$env:SMOKE_ALLOWED_HOSTS="<domain>"
+node scripts/smoke-public.mjs
+
+# 3. Synchronized 50-client × 30-delivery wss:// benchmark
+$env:WS_URL="wss://<domain>/ws?matchId=demo"
+$env:HTTP_ORIGIN="https://<domain>"
+$env:TEST_LOCATION="public-render"
+node scripts/benchmark-ws-remote.mjs
+
+# 4. Manual incognito checks (desktop + mobile HTTPS):
+#    - Confirm score advances over WSS with zero console errors
+#    - Confirm deep-link refresh (/matches/demo/scorecard, /matches/demo/commentary?seq=<N>)
+#    - Confirm offline PWA reload after online visit
+#    - Confirm Voice Ask (en-IN, hi-IN) on consenting HTTPS phone
+```

@@ -10,8 +10,8 @@
 | Component | Status | Evidence |
 | --- | --- | --- |
 | Scoring engine corrections (combined extras, `nextBatterId` roster/no-skip, `expectedStartSeq`, safe integers) | **PASSED** | `shared/src/cricket/tests/cricket.test.ts` (13/13 passed) |
-| Autonomous `MatchSimulatorService` (no-overlap guard, latency compensation, exponential backoff, graceful `stop()`) | **PASSED** | [simulator.service.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/services/simulator.service.ts) + `simulator.test.ts` (3/3 passed) |
-| `GET /api/matches`, `GET /api/matches/:id/balls?since=`, `GET /api/matches/:id/scorecard`, admin `POST /api/matches/:id/simulate` | **PASSED** | [match.routes.ts](file:///c:/Users/sidha/OneDrive/Desktop/krikbuzz-live/backend/src/routes/match.routes.ts), `toSafeSeq()` integer conversion |
+| Autonomous `MatchSimulatorService` (no-overlap guard, latency compensation, exponential backoff, graceful `stop()`) | **PASSED** | [simulator.service.ts](../../backend/src/services/simulator.service.ts) + `simulator.test.ts` (3/3 passed) |
+| `GET /api/matches`, `GET /api/matches/:id/balls?since=`, `GET /api/matches/:id/scorecard`, admin `POST /api/matches/:id/simulate` | **PASSED** | [match.routes.ts](../../backend/src/routes/match.routes.ts), `toSafeSeq()` integer conversion |
 | Proposed migration `002_simulator_and_replay.sql.proposed` | **PENDING APPROVAL** | Additive, non-destructive; `001_initial_schema.sql` untouched |
 | Full DB-locked tick wiring (`SELECT ... FOR UPDATE` + cycle rollover + `current_state` snapshot) | **PENDING MIGRATION APPROVAL** | Waiting to rename `.sql.proposed` → `.sql` and apply to Supabase |
 | WebSocket `/ws` broadcaster | **NOT IMPLEMENTED** | Reserved for Phase 3.2 (`onCommitted` hook already ready) |
