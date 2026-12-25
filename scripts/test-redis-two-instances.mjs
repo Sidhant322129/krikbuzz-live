@@ -1,17 +1,18 @@
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createClient } from 'redis';
 import WebSocket from 'ws';
 
 const PORT_A = Number(process.env.TEST_PORT_A ?? 3021);
 const PORT_B = Number(process.env.TEST_PORT_B ?? 3022);
 const CLIENTS_PER_SERVER = Number(process.env.CLIENTS_PER_SERVER ?? 25);
 const TARGET_DELIVERIES = Number(process.env.TARGET_DELIVERIES ?? 6);
-const DB_URL = process.env.DATABASE_URL ?? '';
+const DB_URL =
+  process.env.DATABASE_URL ??
+  'postgresql://krikbuzz_test:krikbuzz_local_test_pw_only@127.0.0.1:55432/krikbuzz_test';
 const REDIS_URL = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
 
 function assertSafeLocalDb(urlStr) {
-  if (!urlStr) {
-    throw new Error('DATABASE_URL is required (must point to local loopback krikbuzz_test)');
-  }
   const u = new URL(urlStr);
   const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
   if (!local || u.pathname !== '/krikbuzz_test') {
@@ -53,8 +54,85 @@ function spawnBackend(port, simulatorEnabled) {
   });
 }
 
+async function verifySharedRedisRateLimitAndLease() {
+  const { createRedisSlidingWindowRateLimiter } =
+    await import('../backend/dist/middleware/chat-rate-limit.js');
+  const { createRedisSimulatorLease } = await import('../backend/dist/services/simulator-lease.js');
+  const { createLogger } = await import('../backend/dist/utils/logger.js');
+  const logger = createLogger('silent');
+
+  // 1. Atomic shared 5/10s sliding-window chat rate limit across TWO instances
+  const prefix = `krikbuzz:test:rl:${Date.now()}:`;
+  const limiterA = await createRedisSlidingWindowRateLimiter({
+    redisUrl: REDIS_URL,
+    keyPrefix: prefix,
+    logger,
+  });
+  const limiterB = await createRedisSlidingWindowRateLimiter({
+    redisUrl: REDIS_URL,
+    keyPrefix: prefix,
+    logger,
+  });
+
+  const userKey = 'shared-fan-test';
+  const now = Date.now();
+  const r1 = await limiterA.consumeAsync(userKey, now);
+  const r2 = await limiterB.consumeAsync(userKey, now + 100);
+  const r3 = await limiterA.consumeAsync(userKey, now + 200);
+  const r4 = await limiterB.consumeAsync(userKey, now + 300);
+  const r5 = await limiterA.consumeAsync(userKey, now + 400);
+  const r6 = await limiterB.consumeAsync(userKey, now + 500);
+
+  assert.equal(r1.allowed && r2.allowed && r3.allowed && r4.allowed && r5.allowed, true);
+  assert.equal(r6.allowed, false, '6th request across instance A+B must be rejected');
+  assert.ok(r6.retryAfterSeconds >= 1);
+
+  // Clean up test rate-limit key
+  const cleanup = createClient({ url: REDIS_URL });
+  await cleanup.connect();
+  await cleanup.del(`${prefix}${userKey}`);
+
+  // 2. Owner-bound renewable Redis leader lease + safe release + takeover
+  const matchId = `lease-test-${Date.now()}`;
+  const leaseA = await createRedisSimulatorLease({
+    redisUrl: REDIS_URL,
+    matchId,
+    ownerId: 'owner-a',
+    ttlMs: 3000,
+    logger,
+  });
+  const leaseB = await createRedisSimulatorLease({
+    redisUrl: REDIS_URL,
+    matchId,
+    ownerId: 'owner-b',
+    ttlMs: 3000,
+    logger,
+  });
+
+  assert.equal(await leaseA.tryAcquire(), true, 'Owner A acquires lease');
+  assert.equal(await leaseB.tryAcquire(), false, 'Owner B blocked while A holds lease');
+  assert.equal(await leaseA.renew(), true, 'Owner A renews own lease');
+  assert.equal(await leaseB.renew(), false, 'Owner B cannot renew A lease');
+  await leaseA.release();
+  assert.equal(await leaseB.tryAcquire(), true, 'Owner B takes over after A releases');
+
+  await leaseB.release();
+  await cleanup.del(`krikbuzz:simulator:leader:${matchId}`);
+  await Promise.all([
+    limiterA.close?.(),
+    limiterB.close?.(),
+    leaseA.close(),
+    leaseB.close(),
+    cleanup.quit(),
+  ]);
+
+  return { sharedRateLimitPassed: true, leaderLeaseTakeoverPassed: true };
+}
+
 async function main() {
   assertSafeLocalDb(DB_URL);
+
+  const sharedChecks = await verifySharedRedisRateLimitAndLease();
 
   // Server A runs the simulator; Server B receives committed balls ONLY via Redis Pub/Sub!
   const procA = spawnBackend(PORT_A, true);
@@ -97,7 +175,6 @@ async function main() {
     }
     const opened = await Promise.all(allClients);
 
-    // Wait until every single client on BOTH servers receives at least TARGET_DELIVERIES balls
     const deadline = Date.now() + 25_000;
     while (Date.now() < deadline) {
       const done = opened.every((c) => new Set(c.seqs).size >= TARGET_DELIVERIES);
@@ -131,6 +208,41 @@ async function main() {
       c.ws.close();
     }
 
+    // Cross-instance reconnect check: client last saw startSeq, reconnects to Server B (non-simulator)
+    const reconnectSeqs = await new Promise((resolve, reject) => {
+      const seqs = [];
+      const ws = new WebSocket(`ws://127.0.0.1:${PORT_B}/ws?matchId=demo&since=${startSeq}`);
+      const timer = setTimeout(() => {
+        ws.close();
+        resolve(seqs);
+      }, 4000);
+      ws.on('message', (data) => {
+        const msg = JSON.parse(String(data));
+        if (msg.type === 'ball' && typeof msg.seq === 'number') {
+          seqs.push(msg.seq);
+          if (seqs.length >= TARGET_DELIVERIES) {
+            clearTimeout(timer);
+            ws.close();
+            resolve(seqs);
+          }
+        }
+      });
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    const crossInstanceReconnectOk = expected.every((e, i) => reconnectSeqs[i] === e);
+
+    const passed =
+      missing === 0 &&
+      duplicates === 0 &&
+      outOfOrder === 0 &&
+      crossInstanceReconnectOk &&
+      sharedChecks.sharedRateLimitPassed &&
+      sharedChecks.leaderLeaseTakeoverPassed;
+
     console.log(
       JSON.stringify(
         {
@@ -143,14 +255,16 @@ async function main() {
           missing,
           duplicates,
           outOfOrder,
-          passed: missing === 0 && duplicates === 0 && outOfOrder === 0,
+          crossInstanceReconnectOk,
+          ...sharedChecks,
+          passed,
         },
         null,
         2,
       ),
     );
 
-    if (missing > 0 || duplicates > 0 || outOfOrder > 0) {
+    if (!passed) {
       process.exitCode = 1;
     }
   } finally {
