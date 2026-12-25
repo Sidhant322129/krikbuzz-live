@@ -71,33 +71,94 @@ const batchCommentaryOutputSchema = z.strictObject({
 
 const BATCH_COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factually grounded cricket commentator.
 For EACH delivery in the input array, write ONE vivid but strictly factual sentence describing ONLY that delivery's verified data.
-Return ONLY JSON: {"items":[{"seq":<seq>,"text":"..."}]}. Include every input seq exactly once.
+Return ONLY JSON: {"items":[{"seq":<seq>,"text":"..."}]}. Include every input seq exactly once. Do not add extra seq values or duplicates.
 NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.`;
+
+const FORBIDDEN_HALLUCINATIONS =
+  /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain|crowd\s+roars|pitch\s+is\s+turning)\b/i;
+
+const NUMBER_WORD_VALUES: Record<string, number> = {
+  zero: 0,
+  one: 1,
+  single: 1,
+  two: 2,
+  double: 2,
+  couple: 2,
+  three: 3,
+  triple: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  maximum: 6,
+};
+
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Extracts explicit claimed run counts (both digits and number words) from commentary prose.
+ */
+function extractClaimedRuns(text: string): number[] {
+  const claimed: number[] = [];
+  const lower = text.toLowerCase();
+
+  // Strip over.ball labels (e.g. "2.4:") so delivery labels aren't misread as run counts.
+  const cleaned = lower.replace(/\b\d+\.\d+\b/g, ' ');
+
+  // Pattern 1: "<N> run(s)" or "takes/scores/gets/adds/hits <N>"
+  for (const m of cleaned.matchAll(/\b(\d+)\s*(?:runs?|extras?)\b/g)) {
+    claimed.push(Number(m[1]));
+  }
+  for (const m of cleaned.matchAll(
+    /\b(?:takes?|scores?|gets?|adds?|picks?\s+up|pushes?\s+for|runs?\s+for|hits?\s+(?:a|for))\s+(\d+)\b/g,
+  )) {
+    claimed.push(Number(m[1]));
+  }
+
+  // Pattern 2: word numbers paired with "run(s)" or scoring verbs
+  const wordKeys = Object.keys(NUMBER_WORD_VALUES).join('|');
+  for (const m of cleaned.matchAll(new RegExp(`\\b(${wordKeys})\\s+runs?\\b`, 'g'))) {
+    const val = NUMBER_WORD_VALUES[m[1]!];
+    if (val !== undefined) claimed.push(val);
+  }
+  for (const m of cleaned.matchAll(/\b(single|double|triple|maximum)\b/g)) {
+    const val = NUMBER_WORD_VALUES[m[1]!];
+    if (val !== undefined) claimed.push(val);
+  }
+  for (const m of cleaned.matchAll(
+    new RegExp(`\\b(?:takes?|scores?|gets?|adds?|picks?\\s+up)\\s+(?:a\\s+)?(${wordKeys})\\b`, 'g'),
+  )) {
+    const val = NUMBER_WORD_VALUES[m[1]!];
+    if (val !== undefined) claimed.push(val);
+  }
+
+  return claimed;
+}
 
 /**
  * Shared factual validator for both single-delivery and batched AI commentary.
+ * Checks forbidden hallucinations, wickets, boundaries, digits & number words for runs,
+ * extras consistency, bowler/batter attribution, and non-striker run-outs.
  * Returns null if grounded and valid, otherwise a concise rejection errorCode.
  */
 export function validateCommentaryText(ctx: CommentaryContext, text: string): string | null {
   if (FORBIDDEN_HALLUCINATIONS.test(text)) {
     return 'hallucinated_fact';
   }
-  if (!ctx.isWicket && /\b(wicket|dismissed|bowled out)\b/i.test(text)) {
+  const lower = text.toLowerCase();
+
+  // Wicket checks (check attribution before generic missing-wicket keyword so run-out errors report accurately)
+  if (
+    !ctx.isWicket &&
+    /\b(wicket|dismissed|bowled\s+out|caught\s+out|run\s+out|lbw|stumped)\b/i.test(text)
+  ) {
     return 'contradicted_wicket';
-  }
-  if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && /\bsix\b/i.test(text)) {
-    return 'contradicted_boundary';
-  }
-  if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && /\bfour\b/i.test(text)) {
-    return 'contradicted_boundary';
   }
   if (
     ctx.isWicket &&
     ctx.wicketType === 'run_out' &&
-    new RegExp(
-      `dismissed by\\s+${ctx.bowlerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
-      'i',
-    ).test(text)
+    new RegExp(`dismissed\\s+by\\s+${escapeRegExp(ctx.bowlerName)}`, 'i').test(text)
   ) {
     return 'run_out_attributed_to_bowler';
   }
@@ -105,13 +166,74 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     ctx.isWicket &&
     ctx.wicketType === 'run_out' &&
     ctx.dismissedPlayerName &&
-    !text.toLowerCase().includes(ctx.dismissedPlayerName.toLowerCase())
+    !lower.includes(ctx.dismissedPlayerName.toLowerCase())
   ) {
     return 'missing_dismissed_player';
   }
-  if (ctx.isWicket && !/\b(wicket|out|dismiss|bowled|caught|lbw|run out|stumped)\b/i.test(text)) {
+  if (ctx.isWicket && !/\b(wicket|out|dismiss|bowled|caught|lbw|run\s+out|stumped)\b/i.test(text)) {
     return 'missing_wicket_fact';
   }
+
+  // Boundary checks (including "maximum" for six)
+  if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && /\b(six|maximum)\b/i.test(text)) {
+    return 'contradicted_boundary';
+  }
+  if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && /\bfour\b/i.test(text)) {
+    return 'contradicted_boundary';
+  }
+
+  // Dot-ball contradiction check (e.g. "A takes 3 runs off B." on a dot ball!)
+  const claimedRuns = extractClaimedRuns(text);
+  if (
+    ctx.totalRuns === 0 &&
+    /\b(dot\s+ball|no\s+run)\b/i.test(text) === false &&
+    claimedRuns.some((n) => n > 0)
+  ) {
+    return 'contradicted_runs';
+  }
+  if (ctx.totalRuns > 0 && /\b(dot\s+ball|no\s+run)\b/i.test(text)) {
+    return 'contradicted_runs';
+  }
+
+  // Validate every explicitly claimed run number matches batterRuns, extraRuns, or totalRuns.
+  for (const claimed of claimedRuns) {
+    const validValues = new Set<number>([ctx.totalRuns, ctx.batterRuns, ctx.extraRuns]);
+    if (!validValues.has(claimed)) {
+      return 'contradicted_runs';
+    }
+  }
+
+  // Extras checks
+  const mentionsWide = /\bwide\b/i.test(text);
+  const mentionsNoBall = /\bno[- ]?ball\b/i.test(text);
+  const mentionsLegBye = /\bleg[- ]?byes?\b/i.test(text);
+  const mentionsBye = /\b(?<!leg[- ]?)byes?\b/i.test(text);
+
+  if (mentionsWide && ctx.extraType !== 'wide') {
+    return 'contradicted_extra';
+  }
+  if (mentionsNoBall && ctx.extraType !== 'no_ball') {
+    return 'contradicted_extra';
+  }
+  if (mentionsLegBye && ctx.extraType !== 'leg_bye' && ctx.extraType !== 'no_ball') {
+    return 'contradicted_extra';
+  }
+  if (mentionsBye && ctx.extraType !== 'bye' && ctx.extraType !== 'no_ball') {
+    return 'contradicted_extra';
+  }
+
+  // Player attribution checks
+  const safeBowler = escapeRegExp(ctx.bowlerName);
+  const safeBatter = escapeRegExp(ctx.batterName);
+
+  // Detect obvious batter/bowler role reversal ("batter bowls to bowler")
+  if (
+    ctx.batterName.toLowerCase() !== ctx.bowlerName.toLowerCase() &&
+    new RegExp(`${safeBatter}\\s+bowls?\\s+to\\s+${safeBowler}`, 'i').test(text)
+  ) {
+    return 'swapped_player_attribution';
+  }
+
   return null;
 }
 
@@ -119,9 +241,6 @@ const COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factually grounded cri
 Write ONE vivid but strictly factual sentence describing ONLY the verified delivery data provided.
 NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.
 Respond ONLY with JSON: {"text": "..."}.`;
-
-const FORBIDDEN_HALLUCINATIONS =
-  /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain|crowd\s+roars|pitch\s+is\s+turning)\b/i;
 
 /**
  * Deterministic, factually grounded fallback commentary for every delivery type.
@@ -343,9 +462,46 @@ export function createCommentaryService(options: {
         }
 
         breaker.recordSuccess();
-        const bySeq = new Map(validated.data.items.map((item) => [item.seq, item.text]));
+
+        // Enforce strict one-to-one mapping: track counts, duplicate seqs, and unknown/extra seqs.
+        const allowedSeqs = new Set(contexts.map((c) => c.seq));
+        const seenCounts = new Map<number, number>();
+        const bySeq = new Map<number, string>();
+        let hasUnexpectedSeq = false;
+
+        for (const item of validated.data.items) {
+          if (!allowedSeqs.has(item.seq)) {
+            hasUnexpectedSeq = true;
+            continue;
+          }
+          const count = (seenCounts.get(item.seq) ?? 0) + 1;
+          seenCounts.set(item.seq, count);
+          if (count === 1) {
+            bySeq.set(item.seq, item.text);
+          } else {
+            bySeq.delete(item.seq);
+          }
+        }
+
+        // If the model invented unknown seqs, treat the entire batch mapping as untrusted (swap risk).
+        if (hasUnexpectedSeq) {
+          return fillAllFallback('unexpected_batch_seq');
+        }
 
         for (const ctx of contexts) {
+          const count = seenCounts.get(ctx.seq) ?? 0;
+          if (count > 1) {
+            options.quotaManager.recordFallback('commentary');
+            results.set(ctx.seq, {
+              text: buildFallbackCommentary(ctx),
+              source: 'fallback',
+              status: 'fallback',
+              modelName: null,
+              errorCode: 'duplicate_batch_seq',
+            });
+            continue;
+          }
+
           const text = bySeq.get(ctx.seq);
           if (!text) {
             options.quotaManager.recordFallback('commentary');

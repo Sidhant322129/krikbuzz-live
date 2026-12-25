@@ -46,6 +46,12 @@ export const askRequestSchema = z.strictObject({
     .transform((s) => s.trim())
     .refine((s) => s.length >= 2, 'Question is too short')
     .refine((s) => s.length <= 240, 'Question cannot exceed 240 characters'),
+  asOfSeq: z
+    .number()
+    .int()
+    .positive()
+    .refine((n) => Number.isSafeInteger(n), 'Unsafe integer seq')
+    .optional(),
 });
 
 export type AskRequest = z.infer<typeof askRequestSchema>;
@@ -76,6 +82,9 @@ export interface AskEvidence {
   readonly cycleId: string | null;
   readonly inningsNumber: number;
   readonly verifiedThroughSeq: number;
+  readonly asOfSeq?: number | null;
+  readonly isHistorical?: boolean;
+  readonly scopeLabel?: string;
   readonly toolName: string;
   readonly refs: string[];
 }
@@ -164,4 +173,80 @@ export interface CatchUpSummaryResponse {
   readonly missedDeliverySeqs: number[];
   readonly settlements: CatchUpSettlement[];
   readonly summaryText: string;
+}
+
+export interface SnapshotDeliveryDetail {
+  readonly seq: number;
+  readonly cycleId: string;
+  readonly cycleNumber: number;
+  readonly inningsNumber: 1 | 2;
+  readonly overNumber: number;
+  readonly deliveryIndex: number;
+  readonly legalBallCount: number;
+  readonly strikerName: string;
+  readonly nonStrikerName: string;
+  readonly bowlerName: string;
+  readonly dismissedPlayerName: string | null;
+  readonly batterRuns: number;
+  readonly extraRuns: number;
+  readonly extraType: 'none' | 'wide' | 'no_ball' | 'bye' | 'leg_bye';
+  readonly secondaryExtraType: 'none' | 'bye' | 'leg_bye';
+  readonly secondaryExtraRuns: number;
+  readonly totalRuns: number;
+  readonly isLegalDelivery: boolean;
+  readonly isWicket: boolean;
+  readonly wicketType: string | null;
+  readonly boundaryType: 'none' | 'four' | 'six';
+  readonly freeHitDelivery: boolean;
+  readonly bowledAt: string;
+  readonly commentaryText: string;
+  readonly commentarySource: CommentarySource;
+}
+
+export interface SnapshotBatterSummary {
+  readonly playerId: string;
+  readonly name: string;
+  readonly runs: number;
+  readonly ballsFaced: number;
+  readonly fours: number;
+  readonly sixes: number;
+  readonly strikeRate: number;
+}
+
+export interface SnapshotBowlerSummary {
+  readonly playerId: string;
+  readonly name: string;
+  readonly overs: string;
+  readonly runsConceded: number;
+  readonly wickets: number;
+  readonly economy: number;
+}
+
+export interface HistoricalSnapshotResponse {
+  readonly matchId: string;
+  readonly title: string;
+  readonly seq: number;
+  readonly liveLastSeq: number;
+  readonly cycleId: string;
+  readonly cycleNumber: number;
+  readonly isCurrentCycle: boolean;
+  readonly inningsNumber: 1 | 2;
+  readonly battingTeamCode: string;
+  readonly bowlingTeamCode: string;
+  readonly totalRuns: number;
+  readonly wickets: number;
+  readonly legalBalls: number;
+  readonly overs: string;
+  readonly runRate: number;
+  readonly targetRuns: number | null;
+  readonly requiredRunRate: number | null;
+  readonly battersAtCrease: SnapshotBatterSummary[];
+  readonly currentBowler: SnapshotBowlerSummary | null;
+  readonly partnership: {
+    readonly runs: number;
+    readonly balls: number;
+    readonly batter1Name: string;
+    readonly batter2Name: string;
+  } | null;
+  readonly delivery: SnapshotDeliveryDetail;
 }

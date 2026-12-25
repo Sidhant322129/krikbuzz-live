@@ -14,6 +14,8 @@ export interface WicketPushEventInput {
   readonly wicketType: WicketType | null;
   readonly dismissedPlayerName: string;
   readonly bowlerName: string;
+  /** Must remain false for historical replay or backfill events so fans are never spammed. */
+  readonly isLive?: boolean;
 }
 
 export interface PushSender {
@@ -28,13 +30,22 @@ export interface PushService {
   readonly publicKey: string | null;
   dispatchWicket(
     event: WicketPushEventInput,
-  ): Promise<{ sent: number; removed: number; skipped: number }>;
+  ): Promise<{ sent: number; removed: number; skipped: number; failed: number }>;
 }
 
 const MAX_DEDUPE_KEYS = 500;
+const MAX_TRANSIENT_RETRIES = 2;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    t.unref?.();
+  });
+}
 
 /**
  * Pure builder for verified wicket push notification payloads.
+ * Opens the exact same-origin Match Time Machine moment URL (`/matches/:matchId/commentary?seq=N`).
  * Handles non-striker run-outs accurately without crediting the bowler.
  */
 export function buildWicketPushPayload(event: WicketPushEventInput): WicketPushPayload {
@@ -47,14 +58,20 @@ export function buildWicketPushPayload(event: WicketPushEventInput): WicketPushP
   return {
     title: 'WICKET! — Krikbuzz Live',
     body,
-    url: `/?match=${encodeURIComponent(event.matchId)}#section-live`,
+    url: `/matches/${encodeURIComponent(event.matchId)}/commentary?seq=${event.seq}`,
     tag: `wicket-${event.matchId}-${event.cycleId}-${event.seq}`,
   };
 }
 
+function isRetryableStatus(statusCode?: number): boolean {
+  return statusCode === 429 || (typeof statusCode === 'number' && statusCode >= 500);
+}
+
 /**
  * Background wicket push dispatcher (B2).
+ * - Notifies strictly for committed live wickets (never replays/backfill).
  * - Deduplicates by matchId:cycleId:seq:subscriptionId (bounded memory).
+ * - Bounded retries (max 2) on transient 429/5xx transport responses.
  * - Never logs endpoints, auth secrets, or VAPID private keys.
  * - Deletes expired subscriptions automatically on HTTP 404 / 410 Gone.
  * - Gracefully degrades to disabled when VAPID keys or transport sender are unset.
@@ -65,8 +82,10 @@ export function createPushService(options: {
   vapidPublicKey?: string;
   vapidPrivateKey?: string;
   logger: Logger;
+  retryDelayMs?: number;
 }): PushService {
   const publicKey = options.vapidPublicKey ?? null;
+  const retryDelayMs = options.retryDelayMs ?? 150;
   const enabled = Boolean(
     options.repository && options.sender && options.vapidPublicKey && options.vapidPrivateKey,
   );
@@ -86,15 +105,19 @@ export function createPushService(options: {
 
     async dispatchWicket(
       event: WicketPushEventInput,
-    ): Promise<{ sent: number; removed: number; skipped: number }> {
+    ): Promise<{ sent: number; removed: number; skipped: number; failed: number }> {
       if (!enabled || !options.repository || !options.sender) {
-        return { sent: 0, removed: 0, skipped: 0 };
+        return { sent: 0, removed: 0, skipped: 0, failed: 0 };
+      }
+      if (event.isLive === false) {
+        return { sent: 0, removed: 0, skipped: 1, failed: 0 };
       }
 
       const payload = buildWicketPushPayload(event);
       let sent = 0;
       let removed = 0;
       let skipped = 0;
+      let failed = 0;
 
       const subscriptions = await options.repository.listAllSubscriptions();
       for (const sub of subscriptions) {
@@ -105,24 +128,42 @@ export function createPushService(options: {
         }
         rememberKey(dedupeKey);
 
-        try {
-          const result = await options.sender.send(sub, payload);
-          if (result.ok) {
-            sent += 1;
-          } else if (result.statusCode === 404 || result.statusCode === 410) {
-            await options.repository.removeByEndpoint(sub.endpoint);
-            removed += 1;
+        let delivered = false;
+        let expired = false;
+        for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
+          try {
+            const result = await options.sender.send(sub, payload);
+            if (result.ok) {
+              delivered = true;
+              break;
+            }
+            if (result.statusCode === 404 || result.statusCode === 410) {
+              await options.repository.removeByEndpoint(sub.endpoint);
+              removed += 1;
+              expired = true;
+              break;
+            }
+            if (!isRetryableStatus(result.statusCode) || attempt === MAX_TRANSIENT_RETRIES) {
+              break;
+            }
+          } catch (err) {
+            if (attempt === MAX_TRANSIENT_RETRIES) {
+              options.logger.warn('Push notification delivery failed', {
+                matchId: event.matchId,
+                seq: event.seq,
+                attempts: attempt + 1,
+                error: err instanceof Error ? err.message : 'Unknown error',
+              });
+            }
           }
-        } catch (err) {
-          options.logger.warn('Push notification delivery failed', {
-            matchId: event.matchId,
-            seq: event.seq,
-            error: err instanceof Error ? err.message : 'Unknown error',
-          });
+          await sleep(retryDelayMs * 2 ** attempt);
         }
+
+        if (delivered) sent += 1;
+        else if (!expired) failed += 1;
       }
 
-      return { sent, removed, skipped };
+      return { sent, removed, skipped, failed };
     },
   };
 }

@@ -1,0 +1,270 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { AiProvider } from '../services/ai/ai.provider.js';
+import { AiQuotaManager } from '../services/ai/ai.quota.js';
+import {
+  buildGroundedAnswer,
+  classifyDeterministicIntent,
+  type AskSnapshotData,
+} from '../services/ai/ask.service.js';
+import {
+  createCommentaryService,
+  validateCommentaryText,
+  type CommentaryContext,
+} from '../services/ai/commentary.service.js';
+import { createLogger } from '../utils/logger.js';
+
+const DOT_BALL: CommentaryContext = {
+  matchId: 'demo',
+  cycleId: 'c1',
+  seq: 50,
+  inningsNumber: 1,
+  overNumber: 2,
+  legalBallCount: 1,
+  batterName: 'Virat Kohli',
+  bowlerName: 'Mitchell Starc',
+  batterRuns: 0,
+  extraRuns: 0,
+  extraType: 'none',
+  totalRuns: 0,
+  isWicket: false,
+  wicketType: null,
+  boundaryType: 'none',
+  freeHitDelivery: false,
+};
+
+const SCOPED_SNAP: AskSnapshotData = {
+  matchId: 'demo',
+  cycleId: 'c1',
+  inningsNumber: 1,
+  lastSeq: 30,
+  oversPerInnings: 20,
+  totalRuns: 48,
+  wickets: 2,
+  legalBalls: 24,
+  targetRuns: null,
+  status: 'live',
+  sixes: 3,
+  fours: 4,
+  players: [
+    { id: 'p1', name: 'Virat Kohli' },
+    { id: 'p2', name: 'Mitchell Starc' },
+  ],
+  batters: [{ playerId: 'p1', name: 'Virat Kohli', runs: 30, ballsFaced: 14 }],
+  bowlers: [
+    { playerId: 'p2', name: 'Mitchell Starc', wickets: 2, runsConceded: 20, legalBalls: 12 },
+  ],
+  lastOverNumber: 3,
+  lastOverRuns: 14,
+  lastOverWickets: 0,
+  overDetails: [
+    {
+      overNumber: 0,
+      runs: 8,
+      wickets: 0,
+      fours: 1,
+      sixes: 0,
+      legalBalls: 6,
+      cumulativeRuns: 8,
+      cumulativeWickets: 0,
+      cumulativeLegalBalls: 6,
+    },
+    {
+      overNumber: 1,
+      runs: 11,
+      wickets: 1,
+      fours: 1,
+      sixes: 1,
+      legalBalls: 6,
+      cumulativeRuns: 19,
+      cumulativeWickets: 1,
+      cumulativeLegalBalls: 12,
+    },
+    {
+      overNumber: 2,
+      runs: 15,
+      wickets: 1,
+      fours: 1,
+      sixes: 1,
+      legalBalls: 6,
+      cumulativeRuns: 34,
+      cumulativeWickets: 2,
+      cumulativeLegalBalls: 18,
+    },
+    {
+      overNumber: 3,
+      runs: 14,
+      wickets: 0,
+      fours: 1,
+      sixes: 1,
+      legalBalls: 6,
+      cumulativeRuns: 48,
+      cumulativeWickets: 2,
+      cumulativeLegalBalls: 24,
+    },
+  ],
+  wicketsList: [],
+};
+
+describe('Ask scoping hardening (M6)', () => {
+  it('answers "What was the score after over 3?" using exact over 3 cumulative total, never live score', () => {
+    const det = classifyDeterministicIntent('What was the score after over 3?');
+    expect(det).not.toBeNull();
+    const res = buildGroundedAnswer(det!.intent, SCOPED_SNAP, 'What was the score after over 3?');
+    expect(res.source).toBe('direct_db');
+    expect(res.answer).toContain('34/2');
+    expect(res.answer).not.toContain('48/2');
+  });
+
+  it('refuses "after over 10" truthfully when over 10 has not been completed', () => {
+    const det = classifyDeterministicIntent('What was the score after over 10?');
+    const res = buildGroundedAnswer(det!.intent, SCOPED_SNAP, 'What was the score after over 10?');
+    expect(res.source).toBe('unsupported');
+    expect(res.answer).toContain('has not been completed');
+  });
+
+  it('answers "How many sixes in the last over?" with only the last over count (1), not innings total (3)', () => {
+    const det = classifyDeterministicIntent('How many sixes in the last over?');
+    const res = buildGroundedAnswer(det!.intent, SCOPED_SNAP, 'How many sixes in the last over?');
+    expect(res.source).toBe('direct_db');
+    expect(res.answer).toContain('1 six');
+    expect(res.answer).not.toContain('3 six');
+  });
+
+  it('refuses "Who was top scorer yesterday?" without substituting current leader', () => {
+    const det = classifyDeterministicIntent('Who was top scorer yesterday?');
+    expect(det?.intent).toBe('unsupported');
+    const res = buildGroundedAnswer(
+      det!.intent,
+      SCOPED_SNAP,
+      'Who was top scorer yesterday?',
+      det?.unsupportedReason,
+    );
+    expect(res.source).toBe('unsupported');
+    expect(res.answer).not.toContain('Virat Kohli');
+  });
+
+  it('supports Hindi/Hinglish intents offline ("Kitne chhakke lage?", "Kitne chauke lage?")', () => {
+    const sixDet = classifyDeterministicIntent('Kitne chhakke lage?');
+    expect(sixDet?.intent).toBe('boundary_count');
+    const fourDet = classifyDeterministicIntent('Kitne chauke lage?');
+    expect(fourDet?.intent).toBe('boundary_count');
+    expect(
+      buildGroundedAnswer(sixDet!.intent, SCOPED_SNAP, 'Kitne chhakke lage?').answer,
+    ).toContain('3 sixes');
+    expect(
+      buildGroundedAnswer(fourDet!.intent, SCOPED_SNAP, 'Kitne chauke lage?').answer,
+    ).toContain('4 fours');
+  });
+
+  it('labels historical asOfSeq answers clearly and never leaks live totals', () => {
+    const pinned: AskSnapshotData = {
+      ...SCOPED_SNAP,
+      lastSeq: 18,
+      asOfSeq: 18,
+      isHistorical: true,
+      totalRuns: 34,
+      wickets: 2,
+      legalBalls: 18,
+    };
+    const res = buildGroundedAnswer('current_score', pinned, 'What is the score?');
+    expect(res.answer).toContain('As of seq #18');
+    expect(res.answer).toContain('34/2');
+    expect(res.evidence.isHistorical).toBe(true);
+    expect(res.evidence.verifiedThroughSeq).toBe(18);
+  });
+});
+
+describe('Commentary factual validation & 1-to-1 batch checks (M6)', () => {
+  it('rejects "A takes 3 runs off B." and number-word run claims on a dot ball', () => {
+    expect(validateCommentaryText(DOT_BALL, 'Virat Kohli takes 3 runs off Mitchell Starc.')).toBe(
+      'contradicted_runs',
+    );
+    expect(validateCommentaryText(DOT_BALL, 'Virat Kohli grabs a single off Mitchell Starc.')).toBe(
+      'contradicted_runs',
+    );
+    expect(validateCommentaryText(DOT_BALL, 'Three runs scored cleanly by Virat Kohli.')).toBe(
+      'contradicted_runs',
+    );
+    expect(
+      validateCommentaryText(DOT_BALL, 'Dot ball as Mitchell Starc beats Virat Kohli.'),
+    ).toBeNull();
+  });
+
+  it('rejects contradicted extras and swapped batter/bowler attribution', () => {
+    expect(validateCommentaryText(DOT_BALL, 'Wide delivery bowled by Mitchell Starc.')).toBe(
+      'contradicted_extra',
+    );
+    expect(validateCommentaryText(DOT_BALL, 'No-ball from Mitchell Starc!')).toBe(
+      'contradicted_extra',
+    );
+    expect(validateCommentaryText(DOT_BALL, 'Virat Kohli bowls to Mitchell Starc.')).toBe(
+      'swapped_player_attribution',
+    );
+  });
+
+  it('accepts valid free-hit and no-ball + bye commentary', () => {
+    const nbBye: CommentaryContext = {
+      ...DOT_BALL,
+      extraType: 'no_ball',
+      extraRuns: 2,
+      totalRuns: 2,
+      freeHitDelivery: false,
+    };
+    expect(
+      validateCommentaryText(nbBye, 'No-ball from Mitchell Starc, 2 runs added off the delivery.'),
+    ).toBeNull();
+  });
+
+  it('rejects duplicate seq and unexpected extra seq in generateForBatch', async () => {
+    const logger = createLogger('silent');
+    const dupProvider: AiProvider = {
+      name: 'mock',
+      model: 'mock-m',
+      isConfigured: true,
+      generateStructuredJson: vi.fn(async () => ({
+        rawText: JSON.stringify({
+          items: [
+            { seq: 50, text: 'Dot ball by Mitchell Starc to Virat Kohli.' },
+            { seq: 50, text: 'Another dot ball by Mitchell Starc to Virat Kohli.' },
+            { seq: 51, text: 'Dot ball by Mitchell Starc to Virat Kohli.' },
+          ],
+        }),
+        model: 'mock-m',
+        latencyMs: 5,
+      })),
+    };
+    const svcDup = createCommentaryService({
+      provider: dupProvider,
+      quotaManager: new AiQuotaManager(),
+      logger,
+    });
+    const dupRes = await svcDup.generateForBatch([DOT_BALL, { ...DOT_BALL, seq: 51 }]);
+    expect(dupRes.get(50)?.errorCode).toBe('duplicate_batch_seq');
+    expect(dupRes.get(50)?.source).toBe('fallback');
+    expect(dupRes.get(51)?.source).toBe('ai');
+
+    const extraProvider: AiProvider = {
+      name: 'mock',
+      model: 'mock-m',
+      isConfigured: true,
+      generateStructuredJson: vi.fn(async () => ({
+        rawText: JSON.stringify({
+          items: [
+            { seq: 50, text: 'Dot ball by Mitchell Starc to Virat Kohli.' },
+            { seq: 999, text: 'Dot ball by Mitchell Starc to Virat Kohli.' },
+          ],
+        }),
+        model: 'mock-m',
+        latencyMs: 5,
+      })),
+    };
+    const svcExtra = createCommentaryService({
+      provider: extraProvider,
+      quotaManager: new AiQuotaManager(),
+      logger,
+    });
+    const extraRes = await svcExtra.generateForBatch([DOT_BALL]);
+    expect(extraRes.get(50)?.errorCode).toBe('unexpected_batch_seq');
+    expect(extraRes.get(50)?.source).toBe('fallback');
+  });
+});

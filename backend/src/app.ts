@@ -17,6 +17,10 @@ import {
   createScorecardRepository,
   type ScorecardRepository,
 } from './repositories/scorecard.repository.js';
+import {
+  createSnapshotRepository,
+  type SnapshotRepository,
+} from './repositories/snapshot.repository.js';
 import { createChatRepository, type ChatRepository } from './repositories/chat.repository.js';
 import {
   createCommentaryRepository,
@@ -56,6 +60,7 @@ export interface CreateAppOptions {
   userRepository?: UserRepository | null;
   matchRepository?: MatchRepository | null;
   scorecardRepository?: ScorecardRepository | null;
+  snapshotRepository?: SnapshotRepository | null;
   pushRepository?: PushRepository | null;
   pushService?: PushService | null;
   predictionRepository?: PredictionRepository | null;
@@ -173,6 +178,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
         ? createScorecardRepository(options.dbPool)
         : null;
 
+  const snapshotRepository =
+    options.snapshotRepository !== undefined
+      ? options.snapshotRepository
+      : options.dbPool
+        ? createSnapshotRepository(options.dbPool)
+        : null;
+
   const predictionRepository =
     options.predictionRepository !== undefined
       ? options.predictionRepository
@@ -235,6 +247,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       },
       scorecardRepository,
       optionalAuthenticate,
+      snapshotRepository,
     ),
   );
 

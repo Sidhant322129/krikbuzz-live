@@ -38,6 +38,7 @@ export const ballWsMessageSchema = z.object({
   boundaryType: z.enum(['none', 'four', 'six']).optional(),
   freeHitDelivery: z.boolean().optional(),
   bowledAt: z.string().min(1),
+  committedAt: z.string().min(1).optional(),
   replayed: z.boolean(),
   score: ballScoreSnapshotSchema.optional(),
 });

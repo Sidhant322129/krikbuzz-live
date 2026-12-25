@@ -2,6 +2,7 @@ import {
   buildScorecardInnings,
   calculateRequiredRunRate,
   computeScorecardResult,
+  computeTurningPoints,
   type BoundaryType,
   type ExtraType,
   type PlayerRole,
@@ -11,6 +12,7 @@ import {
   type ScorecardPlayerRef,
   type ScorecardTeamInfo,
   type SecondaryExtraType,
+  type TurningPoint,
   type WicketType,
 } from '@krikbuzz/shared';
 import type { PgPool } from '../db/pool.js';
@@ -37,6 +39,7 @@ export interface FullScorecardResponse {
   awayTeam: ScorecardTeamInfo | null;
   result: ScorecardMatchResult | null;
   innings: ScorecardInnings[];
+  turningPoints?: TurningPoint[];
   recentBalls: PersistedBall[];
 }
 
@@ -288,6 +291,11 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
           ? calculateRequiredRunRate(derivedTarget, secondInnings.totalRuns, remainingLegalBalls)
           : null;
       const result = computeScorecardResult(firstInnings, secondInnings, match.oversPerInnings);
+      const ballsByInningsNum = new Map<number, ScorecardBallInput[]>();
+      for (const innRow of inningsRes.rows) {
+        ballsByInningsNum.set(innRow.innings_number, ballsByInnings.get(innRow.id) ?? []);
+      }
+      const turningPoints = computeTurningPoints(innings, ballsByInningsNum);
 
       const data: Omit<FullScorecardResponse, 'recentBalls'> = {
         ...base,
@@ -297,6 +305,7 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
         requiredRunRate,
         result,
         innings,
+        turningPoints,
       };
 
       cache.set(match.id, {

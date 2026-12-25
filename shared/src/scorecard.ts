@@ -629,3 +629,151 @@ export function computeScorecardResult(
     summary: 'Match tied',
   };
 }
+
+export type TurningPointKind =
+  'highest_over' | 'wicket_cluster' | 'boundary_drought' | 'key_partnership';
+
+export interface TurningPoint {
+  readonly id: string;
+  readonly kind: TurningPointKind;
+  readonly inningsNumber: 1 | 2;
+  readonly title: string;
+  readonly summary: string;
+  readonly ruleExplanation: string;
+  readonly primarySeq: number;
+  readonly seqs: number[];
+  readonly overLabel: string;
+}
+
+/**
+ * Computes strictly factual turning points directly from recorded innings data.
+ * Zero fabricated win probabilities, sentiment, or causal claims.
+ */
+export function computeTurningPoints(
+  inningsList: readonly ScorecardInnings[],
+  ballsByInnings: ReadonlyMap<number, readonly ScorecardBallInput[]>,
+): TurningPoint[] {
+  const points: TurningPoint[] = [];
+
+  for (const inn of inningsList) {
+    const balls = [...(ballsByInnings.get(inn.inningsNumber) ?? [])].sort((a, b) => a.seq - b.seq);
+    if (balls.length === 0) continue;
+
+    // 1. Highest-scoring completed over
+    const completedOvers = (inn.overSummaries ?? []).filter((o) => o.legalBalls >= 6);
+    if (completedOvers.length > 0) {
+      const topOver = [...completedOvers].sort(
+        (a, b) => b.runs - a.runs || a.overNumber - b.overNumber,
+      )[0]!;
+      const overBalls = balls.filter((b) => b.overNumber === topOver.overNumber);
+      if (topOver.runs > 0 && overBalls.length > 0) {
+        const lastBall = overBalls[overBalls.length - 1]!;
+        points.push({
+          id: `i${inn.inningsNumber}-highest-over-${topOver.overNumber}`,
+          kind: 'highest_over',
+          inningsNumber: inn.inningsNumber,
+          title: `Big over: ${topOver.runs} runs in Over ${topOver.overNumber + 1}`,
+          summary: `Scored ${topOver.runs} runs (${topOver.boundaries ?? 0} boundar${(topOver.boundaries ?? 0) === 1 ? 'y' : 'ies'}, ${topOver.wickets} wkt) taking innings total to ${topOver.cumulativeRuns}.`,
+          ruleExplanation: 'Selected as the highest-scoring completed 6-ball over of the innings.',
+          primarySeq: lastBall.seq,
+          seqs: overBalls.map((b) => b.seq),
+          overLabel: `Over ${topOver.overNumber + 1}`,
+        });
+      }
+    }
+
+    // 2. Wicket cluster (2+ wickets within 12 legal balls)
+    const wicketBalls = balls.filter((b) => b.isWicket);
+    let bestCluster: ScorecardBallInput[] = [];
+    const legalCountBefore = new Map<number, number>();
+    let runningLegal = 0;
+    for (const b of balls) {
+      if (b.isLegalDelivery) runningLegal += 1;
+      legalCountBefore.set(b.seq, runningLegal);
+    }
+    for (let i = 0; i < wicketBalls.length; i++) {
+      const startBall = wicketBalls[i]!;
+      const startLegal = legalCountBefore.get(startBall.seq) ?? 0;
+      const cluster = wicketBalls.filter((w) => {
+        const wLegal = legalCountBefore.get(w.seq) ?? 0;
+        return w.seq >= startBall.seq && wLegal - startLegal <= 12;
+      });
+      if (cluster.length >= 2 && cluster.length > bestCluster.length) {
+        bestCluster = cluster;
+      }
+    }
+    if (bestCluster.length >= 2) {
+      const first = bestCluster[0]!;
+      const last = bestCluster[bestCluster.length - 1]!;
+      points.push({
+        id: `i${inn.inningsNumber}-wicket-cluster-${first.seq}`,
+        kind: 'wicket_cluster',
+        inningsNumber: inn.inningsNumber,
+        title: `Wicket cluster: ${bestCluster.length} wickets`,
+        summary: `${bestCluster.length} wickets fell between Over ${first.overNumber + 1} and Over ${last.overNumber + 1} (seqs #${first.seq}–#${last.seq}).`,
+        ruleExplanation: 'Selected when 2 or more wickets fall within 12 legal deliveries.',
+        primarySeq: last.seq,
+        seqs: bestCluster.map((w) => w.seq),
+        overLabel: `Ov ${first.overNumber + 1}–${last.overNumber + 1}`,
+      });
+    }
+
+    // 3. Longest boundary drought (>= 12 consecutive legal balls without a 4 or 6)
+    let curDrought: ScorecardBallInput[] = [];
+    let curDroughtLegal = 0;
+    let bestDrought: ScorecardBallInput[] = [];
+    let bestDroughtLegal = 0;
+    for (const b of balls) {
+      const isBoundary = b.batterRuns === 4 || b.batterRuns === 6;
+      if (isBoundary) {
+        curDrought = [];
+        curDroughtLegal = 0;
+        continue;
+      }
+      curDrought.push(b);
+      if (b.isLegalDelivery) curDroughtLegal += 1;
+      if (curDroughtLegal > bestDroughtLegal) {
+        bestDroughtLegal = curDroughtLegal;
+        bestDrought = [...curDrought];
+      }
+    }
+    if (bestDroughtLegal >= 12 && bestDrought.length > 0) {
+      const first = bestDrought[0]!;
+      const last = bestDrought[bestDrought.length - 1]!;
+      points.push({
+        id: `i${inn.inningsNumber}-drought-${first.seq}`,
+        kind: 'boundary_drought',
+        inningsNumber: inn.inningsNumber,
+        title: `Boundary drought: ${bestDroughtLegal} legal balls`,
+        summary: `No 4s or 6s across ${bestDroughtLegal} consecutive legal deliveries (Ov ${first.overNumber + 1}–${last.overNumber + 1}).`,
+        ruleExplanation:
+          'Selected as the longest stretch of 12+ consecutive legal balls with zero boundaries.',
+        primarySeq: last.seq,
+        seqs: [first.seq, last.seq],
+        overLabel: `Ov ${first.overNumber + 1}–${last.overNumber + 1}`,
+      });
+    }
+
+    // 4. Key partnership (largest stand >= 25 runs)
+    if (inn.partnerships.length > 0) {
+      const bestP = [...inn.partnerships].sort((a, b) => b.runs - a.runs)[0]!;
+      if (bestP.runs >= 25) {
+        const fow = inn.fallOfWickets.find((f) => f.wicketNumber === bestP.wicketNumber);
+        const anchorSeq = fow?.seq ?? balls[balls.length - 1]!.seq;
+        points.push({
+          id: `i${inn.inningsNumber}-partnership-${bestP.wicketNumber}`,
+          kind: 'key_partnership',
+          inningsNumber: inn.inningsNumber,
+          title: `Top stand: ${bestP.runs} runs (${bestP.balls}b)`,
+          summary: `${bestP.batter1Name} & ${bestP.batter2Name} added ${bestP.runs} runs off ${bestP.balls} balls${bestP.isCurrent ? ' (unbroken)' : ''}.`,
+          ruleExplanation: 'Selected as the largest recorded partnership of at least 25 runs.',
+          primarySeq: anchorSeq,
+          seqs: [anchorSeq],
+          overLabel: fow ? `Ov ${fow.overs}` : `Ov ${inn.overs}`,
+        });
+      }
+    }
+  }
+
+  return points;
+}

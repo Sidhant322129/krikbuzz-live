@@ -13,6 +13,10 @@ import type { CommentaryRepository } from '../repositories/commentary.repository
 import type { MatchRepository } from '../repositories/match.repository.js';
 import type { ScorecardRepository } from '../repositories/scorecard.repository.js';
 import {
+  SnapshotDomainError,
+  type SnapshotRepository,
+} from '../repositories/snapshot.repository.js';
+import {
   PredictionDomainError,
   type PredictionRepository,
 } from '../repositories/prediction.repository.js';
@@ -52,6 +56,7 @@ export function createMatchRouter(
   intelligenceDeps?: IntelligenceRouteDeps | null,
   scorecardRepository?: ScorecardRepository | null,
   optionalAuthenticate?: RequestHandler,
+  snapshotRepository?: SnapshotRepository | null,
 ): Router {
   const router = Router();
 
@@ -148,6 +153,46 @@ export function createMatchRouter(
       const balls = await matchRepository.getBallsSince(matchId, parsedSince.data);
       res.status(200).json({ balls });
     } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/snapshot', async (req, res, next) => {
+    if (!snapshotRepository) {
+      res.status(503).json({
+        error: 'Historical snapshot service is temporarily unavailable',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      res.status(400).json({ error: 'Invalid match ID', requestId: req.requestId });
+      return;
+    }
+
+    const parsedSeq = beforeSeqSchema.safeParse(req.query.seq);
+    if (!parsedSeq.success || !Number.isSafeInteger(parsedSeq.data)) {
+      res.status(400).json({
+        error: 'Query parameter "seq" must be a positive safe integer',
+        requestId: req.requestId,
+      });
+      return;
+    }
+
+    try {
+      const snapshot = await snapshotRepository.getSnapshotAtSeq(matchId, parsedSeq.data);
+      res.status(200).json(snapshot);
+    } catch (err) {
+      if (err instanceof SnapshotDomainError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          code: err.code,
+          requestId: req.requestId,
+        });
+        return;
+      }
       next(err);
     }
   });
@@ -355,7 +400,9 @@ export function createMatchRouter(
     }
 
     // Apply atomic sliding-window rate limit BEFORE any database or AI call.
-    const limitResult = chatDeps.rateLimiter.consume(userId);
+    const limitResult = chatDeps.rateLimiter.consumeAsync
+      ? await chatDeps.rateLimiter.consumeAsync(userId)
+      : chatDeps.rateLimiter.consume(userId);
     if (!limitResult.allowed) {
       res.setHeader('Retry-After', String(limitResult.retryAfterSeconds));
       res.status(429).json({
@@ -507,7 +554,9 @@ export function createMatchRouter(
     }
 
     try {
-      const response = await askService.answerQuestion(matchId, parsed.data.question);
+      const response = await askService.answerQuestion(matchId, parsed.data.question, {
+        ...(parsed.data.asOfSeq !== undefined ? { asOfSeq: parsed.data.asOfSeq } : {}),
+      });
       res.status(200).json(response);
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('MATCH_NOT_FOUND:')) {

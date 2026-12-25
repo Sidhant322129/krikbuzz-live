@@ -50,6 +50,7 @@ export interface BallWsMessage {
   readonly boundaryType?: BoundaryType;
   readonly freeHitDelivery?: boolean;
   readonly bowledAt: string;
+  readonly committedAt?: string;
   readonly replayed: boolean;
   readonly score?: BallScoreSnapshot;
 }

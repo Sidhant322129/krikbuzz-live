@@ -6,13 +6,24 @@ export interface WorkloadBudget {
 }
 
 export interface AiQuotaConfig {
-  readonly budgets: Record<AiWorkload, WorkloadBudget>;
+  readonly budgets: Partial<Record<AiWorkload, WorkloadBudget>> & {
+    moderation: WorkloadBudget;
+    commentary: WorkloadBudget;
+    ask: WorkloadBudget;
+  };
+  readonly providerCap?: WorkloadBudget;
 }
 
-/**
- * Default free-tier friendly budgets (total <= 15 RPM / 500 RPD by default).
- * Commentary has a strict cap so it can NEVER starve chat moderation or Ask the Match Q&A.
- */
+const DEFAULT_SUMMARY_BUDGET: WorkloadBudget = {
+  maxPerMinute: 2,
+  maxPerDay: 40,
+};
+
+const DEFAULT_PROVIDER_CAP: WorkloadBudget = {
+  maxPerMinute: 15,
+  maxPerDay: 500,
+};
+
 function envPositiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -21,9 +32,9 @@ function envPositiveInt(name: string, fallback: number): number {
 }
 
 /**
- * Loads workload budgets from environment variables with safe free-tier defaults
- * (total <= 15 RPM / 500 RPD). Commentary is strictly capped so it never starves
- * chat moderation or Ask the Match Q&A.
+ * Loads per-workload AND provider-wide budgets from environment variables with
+ * safe free-tier defaults (provider cap 15 RPM / 500 RPD). Commentary is strictly
+ * capped so it can NEVER starve chat moderation, Ask the Match, or summaries.
  */
 export function loadAiQuotaConfigFromEnv(): AiQuotaConfig {
   return {
@@ -41,9 +52,13 @@ export function loadAiQuotaConfigFromEnv(): AiQuotaConfig {
         maxPerDay: envPositiveInt('AI_COMMENTARY_RPD', 120),
       },
       summary: {
-        maxPerMinute: envPositiveInt('AI_SUMMARY_RPM', 2),
-        maxPerDay: envPositiveInt('AI_SUMMARY_RPD', 40),
+        maxPerMinute: envPositiveInt('AI_SUMMARY_RPM', DEFAULT_SUMMARY_BUDGET.maxPerMinute),
+        maxPerDay: envPositiveInt('AI_SUMMARY_RPD', DEFAULT_SUMMARY_BUDGET.maxPerDay),
       },
+    },
+    providerCap: {
+      maxPerMinute: envPositiveInt('AI_PROVIDER_RPM', DEFAULT_PROVIDER_CAP.maxPerMinute),
+      maxPerDay: envPositiveInt('AI_PROVIDER_RPD', DEFAULT_PROVIDER_CAP.maxPerDay),
     },
   };
 }
@@ -52,6 +67,13 @@ export interface AiQuotaStats {
   aiAccepted: number;
   quotaRejected: number;
   fallbackUsed: number;
+  minuteUsed: number;
+  dayUsed: number;
+  maxPerMinute: number;
+  maxPerDay: number;
+}
+
+export interface AiGlobalQuotaStats {
   minuteUsed: number;
   dayUsed: number;
   maxPerMinute: number;
@@ -74,6 +96,8 @@ export class AiQuotaManager {
     ask: [],
     summary: [],
   };
+  private globalMinuteHits: number[] = [];
+  private globalDayHits: number[] = [];
   private readonly counters: Record<
     AiWorkload,
     { aiAccepted: number; quotaRejected: number; fallbackUsed: number }
@@ -86,15 +110,27 @@ export class AiQuotaManager {
 
   constructor(private readonly config: AiQuotaConfig = loadAiQuotaConfigFromEnv()) {}
 
+  private getBudget(workload: AiWorkload): WorkloadBudget {
+    return this.config.budgets[workload] ?? DEFAULT_SUMMARY_BUDGET;
+  }
+
   tryConsume(workload: AiWorkload, now: number = Date.now()): boolean {
-    const budget = this.config.budgets[workload];
+    const budget = this.getBudget(workload);
+    const providerCap = this.config.providerCap ?? DEFAULT_PROVIDER_CAP;
     const minCut = now - MINUTE_MS;
     const dayCut = now - DAY_MS;
 
     const mins = this.minuteHits[workload].filter((t) => t > minCut);
     const days = this.dayHits[workload].filter((t) => t > dayCut);
+    this.globalMinuteHits = this.globalMinuteHits.filter((t) => t > minCut);
+    this.globalDayHits = this.globalDayHits.filter((t) => t > dayCut);
 
-    if (mins.length >= budget.maxPerMinute || days.length >= budget.maxPerDay) {
+    if (
+      mins.length >= budget.maxPerMinute ||
+      days.length >= budget.maxPerDay ||
+      this.globalMinuteHits.length >= providerCap.maxPerMinute ||
+      this.globalDayHits.length >= providerCap.maxPerDay
+    ) {
       this.minuteHits[workload] = mins;
       this.dayHits[workload] = days;
       this.counters[workload].quotaRejected += 1;
@@ -103,6 +139,8 @@ export class AiQuotaManager {
 
     mins.push(now);
     days.push(now);
+    this.globalMinuteHits.push(now);
+    this.globalDayHits.push(now);
     this.minuteHits[workload] = mins;
     this.dayHits[workload] = days;
     this.counters[workload].aiAccepted += 1;
@@ -114,7 +152,7 @@ export class AiQuotaManager {
   }
 
   getStats(workload: AiWorkload, now: number = Date.now()): AiQuotaStats {
-    const budget = this.config.budgets[workload];
+    const budget = this.getBudget(workload);
     const minuteUsed = this.minuteHits[workload].filter((t) => t > now - MINUTE_MS).length;
     const dayUsed = this.dayHits[workload].filter((t) => t > now - DAY_MS).length;
     return {
@@ -123,6 +161,16 @@ export class AiQuotaManager {
       dayUsed,
       maxPerMinute: budget.maxPerMinute,
       maxPerDay: budget.maxPerDay,
+    };
+  }
+
+  getGlobalStats(now: number = Date.now()): AiGlobalQuotaStats {
+    const providerCap = this.config.providerCap ?? DEFAULT_PROVIDER_CAP;
+    return {
+      minuteUsed: this.globalMinuteHits.filter((t) => t > now - MINUTE_MS).length,
+      dayUsed: this.globalDayHits.filter((t) => t > now - DAY_MS).length,
+      maxPerMinute: providerCap.maxPerMinute,
+      maxPerDay: providerCap.maxPerDay,
     };
   }
 }

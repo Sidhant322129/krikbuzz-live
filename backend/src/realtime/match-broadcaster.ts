@@ -39,7 +39,11 @@ export class MatchBroadcaster {
       return;
     }
 
-    const liveFrame: BallWsMessage = { ...message, replayed: false };
+    const liveFrame: BallWsMessage = {
+      ...message,
+      committedAt: message.committedAt ?? new Date().toISOString(),
+      replayed: false,
+    };
     const serialized = JSON.stringify(liveFrame);
 
     for (const conn of room) {

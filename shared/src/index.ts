@@ -81,6 +81,10 @@ export {
   type CatchUpSegment,
   type CatchUpSettlement,
   type CatchUpSummaryResponse,
+  type SnapshotDeliveryDetail,
+  type SnapshotBatterSummary,
+  type SnapshotBowlerSummary,
+  type HistoricalSnapshotResponse,
 } from './intelligence.js';
 
 export * from './push.js';

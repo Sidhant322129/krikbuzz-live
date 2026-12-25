@@ -2,14 +2,18 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { closePool, createPool } from './db/pool.js';
+import { createRedisSlidingWindowRateLimiter } from './middleware/chat-rate-limit.js';
 import { attachWebSocketServer } from './realtime/websocket-server.js';
 import { createRedisRealtimeBridge } from './realtime/redis-bridge.js';
 import { createMatchRepository } from './repositories/match.repository.js';
 import { createCommentaryRepository } from './repositories/commentary.repository.js';
 import { createPushRepository } from './repositories/push.repository.js';
 import { createPushService } from './services/push.service.js';
+import { createOptionalWebPushSender } from './services/web-push-sender.js';
+import { createRedisSimulatorLease } from './services/simulator-lease.js';
 import { AiQuotaManager } from './services/ai/ai.quota.js';
 import { createCommentaryService } from './services/ai/commentary.service.js';
+import { createCommentaryWorker } from './services/ai/commentary-worker.js';
 import { createSummaryService } from './services/ai/summary.service.js';
 import { createGeminiProvider } from './services/ai/gemini.client.js';
 import { createModerationService } from './services/ai/moderation.service.js';
@@ -58,9 +62,15 @@ const moderationService = createModerationService({
 });
 const commentaryRepository = dbPool ? createCommentaryRepository(dbPool) : null;
 const pushRepository = dbPool ? createPushRepository(dbPool) : null;
+const pushSender = await createOptionalWebPushSender({
+  vapidPublicKey: env.VAPID_PUBLIC_KEY,
+  vapidPrivateKey: env.VAPID_PRIVATE_KEY,
+  vapidSubject: env.VAPID_SUBJECT,
+  logger,
+});
 const pushService = createPushService({
   repository: pushRepository,
-  sender: null, // Plug web-push sender once VAPID keys + registry access are configured.
+  sender: pushSender,
   vapidPublicKey: env.VAPID_PUBLIC_KEY,
   vapidPrivateKey: env.VAPID_PRIVATE_KEY,
   logger,
@@ -79,19 +89,73 @@ const summaryService = dbPool
     })
   : null;
 
-const simulator =
+// Single bounded asynchronous commentary worker over durable PostgreSQL rows.
+// Replaces competing live + startup generation paths and batches up to AI_COMMENTARY_BATCH_SIZE.
+const commentaryWorker = commentaryRepository
+  ? createCommentaryWorker({
+      matchId: env.DEMO_MATCH_ID,
+      repository: commentaryRepository,
+      service: commentaryService,
+      logger,
+      batchSize: env.AI_COMMENTARY_BATCH_SIZE,
+      maxWaitMs: env.AI_COMMENTARY_BATCH_WAIT_MS,
+      pollIntervalMs: env.AI_COMMENTARY_POLL_MS,
+      onCommentaryReady: (event) => {
+        broadcastMatchEvent?.(event);
+      },
+    })
+  : null;
+
+// Optional Redis-backed shared chat sliding-window limiter (falls back to in-memory when REDIS_URL unset).
+const chatRateLimiter = await createRedisSlidingWindowRateLimiter({
+  redisUrl: env.REDIS_URL,
+  logger,
+});
+
+// Optional owner-bound Redis leader lease for multi-instance simulator coordination (G1).
+// PostgreSQL row locking (SELECT ... FOR UPDATE) + NOW() >= next_delivery_at remain authoritative.
+const simulatorLease =
   dbPool && env.SIMULATOR_ENABLED
+    ? await createRedisSimulatorLease({
+        redisUrl: env.REDIS_URL,
+        matchId: env.DEMO_MATCH_ID,
+        logger,
+      })
+    : null;
+
+const rawRunTick = dbPool ? createDemoSimulatorRunner(dbPool) : null;
+
+const simulator =
+  dbPool && env.SIMULATOR_ENABLED && rawRunTick
     ? createMatchSimulatorService({
         enabled: env.SIMULATOR_ENABLED,
         intervalMs: env.SIMULATOR_INTERVAL_MS,
         matchId: env.DEMO_MATCH_ID,
         logger,
-        runTick: createDemoSimulatorRunner(dbPool),
+        runTick: async (matchId, opts) => {
+          if (!opts.force && simulatorLease && env.REDIS_URL) {
+            const active = simulatorLease.isLeader
+              ? await simulatorLease.renew()
+              : await simulatorLease.tryAcquire();
+            if (!active) {
+              return {
+                applied: false,
+                reason: 'standby_leader_lease',
+                retryAfterMs: Math.min(env.SIMULATOR_INTERVAL_MS, 1500),
+              };
+            }
+          }
+          return rawRunTick(matchId, opts);
+        },
         onCommitted: (result) => {
           const notif = result as CommittedBallNotification;
           if (notif.wsMessage && broadcastBall) {
             try {
-              broadcastBall(notif.wsMessage);
+              const committedFrame = {
+                ...notif.wsMessage,
+                committedAt: new Date().toISOString(),
+              };
+              broadcastBall(committedFrame);
               if (notif.predictionLocked && broadcastMatchEvent) {
                 broadcastMatchEvent(notif.predictionLocked);
               }
@@ -101,9 +165,9 @@ const simulator =
               if (notif.leaderboardUpdated && broadcastMatchEvent) {
                 broadcastMatchEvent(notif.leaderboardUpdated);
               }
-              // Fire-and-forget B2 wicket push notification — only on committed live wickets.
-              if (pushService.enabled && notif.wsMessage.isWicket && commentaryRepository) {
-                const ws = notif.wsMessage;
+              // Fire-and-forget B2 wicket push notification — strictly for committed live wickets.
+              if (pushService.enabled && committedFrame.isWicket && commentaryRepository) {
+                const ws = committedFrame;
                 void (async () => {
                   try {
                     const ids = [ws.strikerId, ws.bowlerId];
@@ -123,6 +187,7 @@ const simulator =
                         ? (names.get(ws.dismissedPlayerId) ?? 'Batter')
                         : (names.get(ws.strikerId) ?? 'Batter'),
                       bowlerName: names.get(ws.bowlerId) ?? 'Bowler',
+                      isLive: true,
                     });
                   } catch (err) {
                     logger.warn('Async wicket push failed', {
@@ -151,63 +216,8 @@ const simulator =
                   });
               }
 
-              // Fire-and-forget async commentary generation — NEVER blocks simulator or WS ball broadcast!
-              if (commentaryRepository) {
-                const ws = notif.wsMessage;
-                void (async () => {
-                  try {
-                    const idsToLookup = [ws.strikerId, ws.bowlerId];
-                    if (ws.dismissedPlayerId) idsToLookup.push(ws.dismissedPlayerId);
-                    const names = await commentaryRepository.getPlayerNames(idsToLookup);
-                    const generated = await commentaryService.generateForDelivery({
-                      matchId: ws.matchId,
-                      cycleId: ws.cycleId,
-                      seq: ws.seq,
-                      inningsNumber: ws.inningsNumber,
-                      overNumber: ws.overNumber,
-                      legalBallCount: ws.legalBallCount,
-                      batterName: names.get(ws.strikerId) ?? 'Batter',
-                      bowlerName: names.get(ws.bowlerId) ?? 'Bowler',
-                      dismissedPlayerName: ws.dismissedPlayerId
-                        ? (names.get(ws.dismissedPlayerId) ?? null)
-                        : null,
-                      batterRuns: ws.batterRuns,
-                      extraRuns: ws.extraRuns,
-                      extraType: ws.extraType,
-                      totalRuns: ws.totalRuns,
-                      isWicket: ws.isWicket,
-                      wicketType: ws.wicketType,
-                      boundaryType: ws.boundaryType ?? 'none',
-                      freeHitDelivery: Boolean(ws.freeHitDelivery),
-                    });
-                    const saved = await commentaryRepository.saveCommentaryBySeq({
-                      matchId: ws.matchId,
-                      seq: ws.seq,
-                      text: generated.text,
-                      status: generated.status,
-                      source: generated.source,
-                      modelName: generated.modelName,
-                      errorCode: generated.errorCode,
-                    });
-                    if (saved && broadcastMatchEvent) {
-                      broadcastMatchEvent({
-                        type: 'commentary_ready',
-                        matchId: ws.matchId,
-                        cycleId: ws.cycleId,
-                        seq: ws.seq,
-                        text: generated.text,
-                        source: generated.source,
-                      });
-                    }
-                  } catch (err) {
-                    logger.warn('Async commentary task failed', {
-                      matchId: ws.matchId,
-                      seq: ws.seq,
-                      error: err instanceof Error ? err.message : 'Unknown error',
-                    });
-                  }
-                })();
-              }
+              // Notify single bounded commentary worker — NEVER calls the LLM in this path or inside a DB tx.
+              commentaryWorker?.notifyNewBall();
             } catch (err) {
               logger.error('Post-commit broadcast failed', {
                 matchId: notif.matchId,
@@ -231,6 +241,7 @@ const app = createApp({
   summaryService,
   pushRepository,
   pushService,
+  chatRateLimiter,
   onChatBroadcast: (msg) => {
     broadcastMatchEvent?.(msg);
   },
@@ -286,11 +297,15 @@ function shutdown(signal: NodeJS.Signals): void {
 
   const stopAll = Promise.all([
     simulator ? simulator.stop() : Promise.resolve(),
+    commentaryWorker ? commentaryWorker.stop() : Promise.resolve(),
+    simulatorLease ? simulatorLease.close() : Promise.resolve(),
+    chatRateLimiter.close ? chatRateLimiter.close() : Promise.resolve(),
     redisBridge.close(),
     realtimeHub.close(),
   ]);
 
   void stopAll.finally(() => {
+    server.closeAllConnections?.();
     server.close((err) => {
       clearTimeout(forceExitTimer);
       if (err) {
@@ -326,70 +341,12 @@ server.listen(env.PORT, env.HOST, () => {
     host: env.HOST,
     port: env.PORT,
     simulatorEnabled: Boolean(simulator),
+    commentaryBatchSize: env.AI_COMMENTARY_BATCH_SIZE,
+    pushEnabled: pushService.enabled,
+    redisConnected: redisBridge.isConnected,
   });
   simulator?.start();
-
-  // Recover any unfinished pending commentary jobs left behind by a prior crash/restart.
-  if (commentaryRepository) {
-    void (async () => {
-      try {
-        const pendingRows = await commentaryRepository.claimPendingCommentary(
-          env.DEMO_MATCH_ID,
-          20,
-        );
-        for (const row of pendingRows) {
-          const seq = Number(row.seq);
-          const generated = await commentaryService.generateForDelivery({
-            matchId: row.match_id,
-            cycleId: row.match_cycle_id,
-            seq,
-            inningsNumber: row.innings_number,
-            overNumber: row.over_number,
-            legalBallCount: row.legal_ball_count,
-            batterName: row.striker_name,
-            bowlerName: row.bowler_name,
-            batterRuns: row.batter_runs,
-            extraRuns: row.extra_runs,
-            extraType: row.extra_type,
-            totalRuns: row.total_runs,
-            isWicket: row.is_wicket,
-            wicketType: row.wicket_type,
-            boundaryType: row.boundary_type ?? 'none',
-            freeHitDelivery: Boolean(row.free_hit_delivery),
-          });
-          const saved = await commentaryRepository.saveCommentaryBySeq({
-            matchId: row.match_id,
-            seq,
-            text: generated.text,
-            status: generated.status,
-            source: generated.source,
-            modelName: generated.modelName,
-            errorCode: generated.errorCode,
-          });
-          if (saved && broadcastMatchEvent) {
-            broadcastMatchEvent({
-              type: 'commentary_ready',
-              matchId: row.match_id,
-              cycleId: row.match_cycle_id,
-              seq,
-              text: generated.text,
-              source: generated.source,
-            });
-          }
-        }
-        if (pendingRows.length > 0) {
-          logger.info('Recovered pending commentary jobs after startup', {
-            matchId: env.DEMO_MATCH_ID,
-            count: pendingRows.length,
-          });
-        }
-      } catch (err) {
-        logger.warn('Pending commentary startup recovery failed', {
-          error: err instanceof Error ? err.message : 'Unknown error',
-        });
-      }
-    })();
-  }
+  commentaryWorker?.start();
 });
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

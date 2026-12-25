@@ -65,6 +65,19 @@ const envSchema = z.object({
     .default(true),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5000),
   AI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(2),
+  AI_PROVIDER_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
+  AI_PROVIDER_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
+  AI_MODERATION_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
+  AI_MODERATION_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
+  AI_ASK_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
+  AI_ASK_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
+  AI_COMMENTARY_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
+  AI_COMMENTARY_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
+  AI_SUMMARY_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
+  AI_SUMMARY_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
+  AI_COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(12).default(6),
+  AI_COMMENTARY_BATCH_WAIT_MS: z.coerce.number().int().min(200).max(30_000).default(3000),
+  AI_COMMENTARY_POLL_MS: z.coerce.number().int().min(250).max(30_000).default(1000),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

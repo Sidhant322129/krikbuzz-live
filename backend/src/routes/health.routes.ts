@@ -15,6 +15,15 @@ export function createHealthRouter(dbPool: PgPool | null = null): Router {
   });
 
   /**
+   * Lightweight server clock endpoint used strictly by latency benchmark probes
+   * to estimate Cristian clock-offset bounds without changing /api/health.
+   */
+  router.get('/time', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ serverTimeMs: Date.now() });
+  });
+
+  /**
    * Database readiness endpoint.
    * Returns 200 when PostgreSQL responds safely, or 503 without exposing internals.
    */

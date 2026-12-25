@@ -9,7 +9,7 @@ import type {
 import type { PgPool } from '../db/pool.js';
 import { buildFallbackCommentary } from '../services/ai/commentary.service.js';
 
-interface CommentaryRow {
+export interface CommentaryRow {
   seq: string;
   match_id: string;
   match_cycle_id: string;
@@ -22,6 +22,7 @@ interface CommentaryRow {
   total_runs: number;
   is_wicket: boolean;
   wicket_type: WicketType | null;
+  dismissed_player_name: string | null;
   boundary_type: BoundaryType | null;
   free_hit_delivery: boolean | null;
   bowled_at: Date;
@@ -31,6 +32,7 @@ interface CommentaryRow {
   status: 'pending' | 'generated' | 'failed' | 'fallback' | null;
   source: 'none' | 'ai' | 'fallback' | null;
   model_name: string | null;
+  error_code?: string | null;
 }
 
 export interface CommentaryCoverageStats {
@@ -39,6 +41,8 @@ export interface CommentaryCoverageStats {
   generated: number;
   fallback: number;
   failed: number;
+  missing: number;
+  oldestPendingAgeMs: number;
   aiCoveragePct: number;
 }
 
@@ -51,6 +55,8 @@ export interface CommentaryRepository {
     source: CommentarySource;
     modelName: string | null;
     errorCode: string | null;
+    /** Optional lease token guarding against stale expired workers overwriting newer results. */
+    expectedClaimToken?: string;
   }): Promise<boolean>;
   listCommentary(params: {
     matchId: string;
@@ -58,7 +64,11 @@ export interface CommentaryRepository {
     beforeSeq?: number;
   }): Promise<CommentaryListResponse>;
   listPendingCommentary(matchId: string, limit?: number): Promise<CommentaryRow[]>;
-  claimPendingCommentary(matchId: string, limit?: number): Promise<CommentaryRow[]>;
+  claimPendingCommentary(
+    matchId: string,
+    limit?: number,
+    leaseToken?: string,
+  ): Promise<CommentaryRow[]>;
   getCommentaryCoverageStats(matchId: string): Promise<CommentaryCoverageStats>;
   getPlayerNames(playerIds: string[]): Promise<Map<string, string>>;
 }
@@ -66,6 +76,27 @@ export interface CommentaryRepository {
 export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
   return {
     async saveCommentaryBySeq(params): Promise<boolean> {
+      const claimGuard = params.expectedClaimToken
+        ? `AND (
+             (ball_commentary.status = 'pending'
+               AND (ball_commentary.error_code = $8 OR ball_commentary.error_code IS NULL))
+             OR (ball_commentary.source = 'fallback' AND EXCLUDED.source = 'ai')
+           )`
+        : '';
+
+      const values: unknown[] = [
+        params.matchId,
+        params.seq,
+        params.status,
+        params.source,
+        params.text,
+        params.modelName,
+        params.errorCode,
+      ];
+      if (params.expectedClaimToken) {
+        values.push(`claimed:${params.expectedClaimToken}`);
+      }
+
       const res = await pool.query(
         `INSERT INTO ball_commentary (ball_id, status, source, commentary_text, model_name, error_code)
          SELECT id, $3, $4, $5, $6, $7
@@ -78,16 +109,9 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
                model_name = EXCLUDED.model_name,
                error_code = EXCLUDED.error_code,
                updated_at = NOW()
-           WHERE NOT (ball_commentary.source = 'ai' AND EXCLUDED.source = 'fallback')`,
-        [
-          params.matchId,
-          params.seq,
-          params.status,
-          params.source,
-          params.text,
-          params.modelName,
-          params.errorCode,
-        ],
+           WHERE NOT (ball_commentary.source = 'ai' AND EXCLUDED.source = 'fallback')
+           ${claimGuard}`,
+        values,
       );
       return (res.rowCount ?? 0) > 0;
     },
@@ -108,6 +132,7 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            b.total_runs,
            b.is_wicket,
            b.wicket_type,
+           pd.name AS dismissed_player_name,
            b.boundary_type,
            b.free_hit_delivery,
            b.bowled_at,
@@ -116,12 +141,14 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            bc.commentary_text,
            bc.status,
            bc.source,
-           bc.model_name
+           bc.model_name,
+           bc.error_code
          FROM ball_commentary bc
          INNER JOIN balls b ON b.id = bc.ball_id
          INNER JOIN innings i ON i.id = b.innings_id
          INNER JOIN players ps ON ps.id = b.striker_id
          INNER JOIN players pb ON pb.id = b.bowler_id
+         LEFT JOIN players pd ON pd.id = b.dismissed_player_id
          WHERE b.match_id = $1
            AND bc.status = 'pending'
          ORDER BY b.seq ASC
@@ -133,11 +160,16 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
 
     /**
      * Atomically claims pending commentary rows using FOR UPDATE SKIP LOCKED
-     * so concurrent workers never claim or process the same ball simultaneously.
-     * Bumps updated_at to act as a lightweight lease timestamp.
+     * with an expiring lease timestamp (30s) and optional lease token so
+     * concurrent or stale workers never claim or overwrite each other's results.
      */
-    async claimPendingCommentary(matchId: string, limit = 10): Promise<CommentaryRow[]> {
+    async claimPendingCommentary(
+      matchId: string,
+      limit = 10,
+      leaseToken?: string,
+    ): Promise<CommentaryRow[]> {
       const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 50);
+      const claimMarker = leaseToken ? `claimed:${leaseToken}` : 'claimed';
       const res = await pool.query<CommentaryRow>(
         `WITH claimable AS (
            SELECT bc.id
@@ -145,18 +177,22 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            INNER JOIN balls b ON b.id = bc.ball_id
            WHERE b.match_id = $1
              AND bc.status = 'pending'
-             AND (bc.error_code IS NULL OR bc.updated_at < NOW() - INTERVAL '30 seconds')
+             AND (
+               bc.error_code IS NULL
+               OR bc.error_code NOT LIKE 'claimed%'
+               OR bc.updated_at < NOW() - INTERVAL '30 seconds'
+             )
            ORDER BY b.seq ASC
            LIMIT $2
            FOR UPDATE OF bc SKIP LOCKED
          ),
          claimed AS (
            UPDATE ball_commentary bc
-           SET error_code = 'claimed',
+           SET error_code = $3,
                updated_at = NOW()
            FROM claimable c
            WHERE bc.id = c.id
-           RETURNING bc.ball_id, bc.commentary_text, bc.status, bc.source, bc.model_name
+           RETURNING bc.ball_id, bc.commentary_text, bc.status, bc.source, bc.model_name, bc.error_code
          )
          SELECT
            b.seq,
@@ -171,6 +207,7 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            b.total_runs,
            b.is_wicket,
            b.wicket_type,
+           pd.name AS dismissed_player_name,
            b.boundary_type,
            b.free_hit_delivery,
            b.bowled_at,
@@ -179,36 +216,59 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            cl.commentary_text,
            cl.status,
            cl.source,
-           cl.model_name
+           cl.model_name,
+           cl.error_code
          FROM claimed cl
          INNER JOIN balls b ON b.id = cl.ball_id
          INNER JOIN innings i ON i.id = b.innings_id
          INNER JOIN players ps ON ps.id = b.striker_id
          INNER JOIN players pb ON pb.id = b.bowler_id
+         LEFT JOIN players pd ON pd.id = b.dismissed_player_id
          ORDER BY b.seq ASC`,
-        [matchId, safeLimit],
+        [matchId, safeLimit, claimMarker],
       );
       return res.rows;
     },
 
     async getCommentaryCoverageStats(matchId: string): Promise<CommentaryCoverageStats> {
-      const res = await pool.query<{ status: string; cnt: string }>(
-        `SELECT bc.status, COUNT(*)::text AS cnt
-         FROM ball_commentary bc
-         INNER JOIN balls b ON b.id = bc.ball_id
-         WHERE b.match_id = $1
-         GROUP BY bc.status`,
-        [matchId],
-      );
+      const [statusRes, missingRes, ageRes] = await Promise.all([
+        pool.query<{ status: string; cnt: string }>(
+          `SELECT bc.status, COUNT(*)::text AS cnt
+           FROM ball_commentary bc
+           INNER JOIN balls b ON b.id = bc.ball_id
+           WHERE b.match_id = $1
+           GROUP BY bc.status`,
+          [matchId],
+        ),
+        pool.query<{ missing_cnt: string }>(
+          `SELECT COUNT(*)::text AS missing_cnt
+           FROM balls b
+           LEFT JOIN ball_commentary bc ON bc.ball_id = b.id
+           WHERE b.match_id = $1
+             AND bc.id IS NULL`,
+          [matchId],
+        ),
+        pool.query<{ oldest_ms: string | null }>(
+          `SELECT (EXTRACT(EPOCH FROM (NOW() - MIN(b.bowled_at))) * 1000)::bigint::text AS oldest_ms
+           FROM ball_commentary bc
+           INNER JOIN balls b ON b.id = bc.ball_id
+           WHERE b.match_id = $1
+             AND bc.status = 'pending'`,
+          [matchId],
+        ),
+      ]);
+
       const counts = { pending: 0, generated: 0, fallback: 0, failed: 0 };
-      for (const r of res.rows) {
+      for (const r of statusRes.rows) {
         if (r.status in counts) {
           counts[r.status as keyof typeof counts] = Number(r.cnt);
         }
       }
-      const total = counts.pending + counts.generated + counts.fallback + counts.failed;
+      const missing = Number(missingRes.rows[0]?.missing_cnt ?? 0);
+      const oldestPendingAgeMs = Math.max(0, Number(ageRes.rows[0]?.oldest_ms ?? 0));
+      const total = counts.pending + counts.generated + counts.fallback + counts.failed + missing;
       const aiCoveragePct = total > 0 ? Number(((counts.generated * 100) / total).toFixed(2)) : 0;
-      return { total, ...counts, aiCoveragePct };
+      return { total, ...counts, missing, oldestPendingAgeMs, aiCoveragePct };
     },
 
     async listCommentary(params): Promise<CommentaryListResponse> {
@@ -244,6 +304,7 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            b.total_runs,
            b.is_wicket,
            b.wicket_type,
+           pd.name AS dismissed_player_name,
            b.boundary_type,
            b.free_hit_delivery,
            b.bowled_at,
@@ -257,6 +318,7 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
          INNER JOIN innings i ON i.id = b.innings_id
          INNER JOIN players ps ON ps.id = b.striker_id
          INNER JOIN players pb ON pb.id = b.bowler_id
+         LEFT JOIN players pd ON pd.id = b.dismissed_player_id
          LEFT JOIN ball_commentary bc ON bc.ball_id = b.id
          WHERE b.match_id = $1
            AND b.match_cycle_id = $2
@@ -289,6 +351,7 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
               totalRuns: row.total_runs,
               isWicket: row.is_wicket,
               wicketType: row.wicket_type,
+              dismissedPlayerName: row.dismissed_player_name,
               boundaryType: row.boundary_type ?? 'none',
               freeHitDelivery: Boolean(row.free_hit_delivery),
             });

@@ -1,10 +1,23 @@
 import { z } from 'zod';
 
-function isValidPushEndpoint(raw: string): boolean {
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'push.services.mozilla.com',
+  'notify.windows.com',
+  'push.apple.com',
+];
+
+export function isAllowedPushEndpoint(raw: string): boolean {
   try {
     const u = new URL(raw);
-    if (u.protocol === 'https:') return true;
-    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) {
+    const host = u.hostname.toLowerCase();
+    if (u.protocol === 'https:') {
+      return ALLOWED_PUSH_HOST_SUFFIXES.some(
+        (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+      );
+    }
+    if (u.protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1')) {
       return true;
     }
     return false;
@@ -18,7 +31,8 @@ export const pushSubscriptionRequestSchema = z.strictObject({
     .string()
     .min(10)
     .max(2048)
-    .refine(isValidPushEndpoint, 'Push endpoint must use HTTPS'),
+    .refine(isAllowedPushEndpoint, 'Push endpoint must use a supported HTTPS push service'),
+  matchId: z.string().min(1).max(64).optional(),
   keys: z.strictObject({
     p256dh: z.string().min(16).max(512),
     auth: z.string().min(8).max(256),
