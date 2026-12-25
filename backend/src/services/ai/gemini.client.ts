@@ -35,17 +35,27 @@ function isRateLimitError(err: unknown): boolean {
 export function createGeminiProvider(options: GeminiClientOptions): AiProvider {
   const isConfigured = Boolean(options.enabled && options.apiKey);
   const client = isConfigured ? new GoogleGenAI({ apiKey: options.apiKey! }) : null;
+  let invocations = 0;
+  let successes = 0;
+  let failures = 0;
+  let totalLatencyMs = 0;
+  let maxLatencyMs = 0;
 
   return {
     name: 'gemini',
     model: options.model,
     isConfigured,
 
+    getInvocationStats() {
+      return { invocations, successes, failures, totalLatencyMs, maxLatencyMs };
+    },
+
     async generateStructuredJson(request: AiStructuredRequest): Promise<AiStructuredResponse> {
       if (!client || !isConfigured) {
         throw new AiServiceError('AI_DISABLED', 'Gemini AI provider is not configured', false);
       }
 
+      invocations += 1;
       const start = performance.now();
       const controller = new AbortController();
       let timedOut = false;
@@ -73,12 +83,21 @@ export function createGeminiProvider(options: GeminiClientOptions): AiProvider {
           throw new AiServiceError('AI_MALFORMED_RESPONSE', 'Empty response from Gemini', false);
         }
 
+        const latencyMs = Number((performance.now() - start).toFixed(2));
+        successes += 1;
+        totalLatencyMs += latencyMs;
+        if (latencyMs > maxLatencyMs) maxLatencyMs = latencyMs;
+
         return {
           rawText,
           model: options.model,
-          latencyMs: Number((performance.now() - start).toFixed(2)),
+          latencyMs,
         };
       } catch (err) {
+        const latencyMs = Number((performance.now() - start).toFixed(2));
+        failures += 1;
+        totalLatencyMs += latencyMs;
+        if (latencyMs > maxLatencyMs) maxLatencyMs = latencyMs;
         if (err instanceof AiServiceError) throw err;
         if (timedOut || controller.signal.aborted) {
           throw new AiServiceError(

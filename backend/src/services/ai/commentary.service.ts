@@ -497,6 +497,16 @@ export interface GeneratedCommentaryResult {
   readonly status: 'generated' | 'fallback';
   readonly modelName: string | null;
   readonly errorCode: string | null;
+  /** True only when the underlying AI provider was actually invoked (never when disabled/quota-rejected/circuit-open). */
+  readonly providerInvoked?: boolean;
+  /** Exact provider invocation attempts made for this delivery or enclosing batch call (including retries). */
+  readonly providerAttempts?: number;
+  /** True when the provider call returned a response (even if downstream factual checks fell back). */
+  readonly providerSucceeded?: boolean;
+  /** Measured latency in milliseconds for the provider request(s). */
+  readonly providerLatencyMs?: number;
+  /** True when blocked before invocation by workload or provider-wide quota limits. */
+  readonly quotaRejected?: boolean;
 }
 
 export interface CommentaryService {
@@ -518,7 +528,17 @@ export function createCommentaryService(options: {
 
   return {
     async generateForDelivery(ctx: CommentaryContext): Promise<GeneratedCommentaryResult> {
-      const fallback = (errorCode: string): GeneratedCommentaryResult => {
+      const fallback = (
+        errorCode: string,
+        meta?: Pick<
+          GeneratedCommentaryResult,
+          | 'providerInvoked'
+          | 'providerAttempts'
+          | 'providerSucceeded'
+          | 'providerLatencyMs'
+          | 'quotaRejected'
+        >,
+      ): GeneratedCommentaryResult => {
         options.quotaManager.recordFallback('commentary');
         return {
           text: buildFallbackCommentary(ctx),
@@ -526,6 +546,11 @@ export function createCommentaryService(options: {
           status: 'fallback',
           modelName: null,
           errorCode,
+          providerInvoked: meta?.providerInvoked ?? false,
+          providerAttempts: meta?.providerAttempts ?? 0,
+          providerSucceeded: meta?.providerSucceeded ?? false,
+          providerLatencyMs: meta?.providerLatencyMs ?? 0,
+          quotaRejected: meta?.quotaRejected ?? false,
         };
       };
 
@@ -537,12 +562,15 @@ export function createCommentaryService(options: {
           ? options.quotaManager.tryConsumeAsync('commentary')
           : options.quotaManager.tryConsume('commentary')))
       ) {
-        return fallback('quota_exhausted');
+        return fallback('quota_exhausted', { quotaRejected: true });
       }
       if (!breaker.canRequest()) {
         return fallback('circuit_open');
       }
 
+      let attempts = 0;
+      let providerSucceeded = false;
+      const callStart = performance.now();
       try {
         const prompt = JSON.stringify({
           over: `${ctx.overNumber}.${ctx.legalBallCount}`,
@@ -560,29 +588,47 @@ export function createCommentaryService(options: {
           freeHit: ctx.freeHitDelivery,
         });
 
+        attempts += 1;
         const response = await options.provider.generateStructuredJson({
           systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
           prompt,
           timeoutMs,
           jsonSchema: commentaryJsonSchema,
         });
+        providerSucceeded = true;
+        const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
 
         let parsedJson: unknown;
         try {
           parsedJson = JSON.parse(response.rawText);
         } catch {
-          return fallback('malformed_json');
+          return fallback('malformed_json', {
+            providerInvoked: true,
+            providerAttempts: attempts,
+            providerSucceeded: true,
+            providerLatencyMs,
+          });
         }
 
         const validated = commentaryOutputSchema.safeParse(parsedJson);
         if (!validated.success) {
-          return fallback('invalid_schema');
+          return fallback('invalid_schema', {
+            providerInvoked: true,
+            providerAttempts: attempts,
+            providerSucceeded: true,
+            providerLatencyMs,
+          });
         }
 
         const text = validated.data.text;
         const rejection = validateCommentaryText(ctx, text);
         if (rejection) {
-          return fallback(rejection);
+          return fallback(rejection, {
+            providerInvoked: true,
+            providerAttempts: attempts,
+            providerSucceeded: true,
+            providerLatencyMs,
+          });
         }
 
         breaker.recordSuccess();
@@ -592,15 +638,26 @@ export function createCommentaryService(options: {
           status: 'generated',
           modelName: response.model,
           errorCode: null,
+          providerInvoked: true,
+          providerAttempts: attempts,
+          providerSucceeded: true,
+          providerLatencyMs,
+          quotaRejected: false,
         };
       } catch (err) {
         breaker.recordFailure();
+        const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
         options.logger.warn('Commentary AI failed; using explicit fallback', {
           matchId: ctx.matchId,
           seq: ctx.seq,
           error: err instanceof Error ? err.message : 'Unknown error',
         });
-        return fallback('provider_error');
+        return fallback('provider_error', {
+          providerInvoked: attempts > 0,
+          providerAttempts: attempts,
+          providerSucceeded,
+          providerLatencyMs,
+        });
       }
     },
 
@@ -610,7 +667,17 @@ export function createCommentaryService(options: {
       const results = new Map<number, GeneratedCommentaryResult>();
       if (contexts.length === 0) return results;
 
-      const fillAllFallback = (errorCode: string): Map<number, GeneratedCommentaryResult> => {
+      const fillAllFallback = (
+        errorCode: string,
+        meta?: Pick<
+          GeneratedCommentaryResult,
+          | 'providerInvoked'
+          | 'providerAttempts'
+          | 'providerSucceeded'
+          | 'providerLatencyMs'
+          | 'quotaRejected'
+        >,
+      ): Map<number, GeneratedCommentaryResult> => {
         for (const ctx of contexts) {
           options.quotaManager.recordFallback('commentary');
           results.set(ctx.seq, {
@@ -619,6 +686,11 @@ export function createCommentaryService(options: {
             status: 'fallback',
             modelName: null,
             errorCode,
+            providerInvoked: meta?.providerInvoked ?? false,
+            providerAttempts: meta?.providerAttempts ?? 0,
+            providerSucceeded: meta?.providerSucceeded ?? false,
+            providerLatencyMs: meta?.providerLatencyMs ?? 0,
+            quotaRejected: meta?.quotaRejected ?? false,
           });
         }
         return results;
@@ -632,12 +704,15 @@ export function createCommentaryService(options: {
           ? options.quotaManager.tryConsumeAsync('commentary')
           : options.quotaManager.tryConsume('commentary')))
       ) {
-        return fillAllFallback('quota_exhausted');
+        return fillAllFallback('quota_exhausted', { quotaRejected: true });
       }
       if (!breaker.canRequest()) {
         return fillAllFallback('circuit_open');
       }
 
+      let attempts = 0;
+      let providerSucceeded = false;
+      const callStart = performance.now();
       try {
         const prompt = JSON.stringify({
           deliveries: contexts.map((ctx) => ({
@@ -658,23 +733,33 @@ export function createCommentaryService(options: {
           })),
         });
 
+        attempts += 1;
         const response = await options.provider.generateStructuredJson({
           systemInstruction: BATCH_COMMENTARY_SYSTEM_INSTRUCTION,
           prompt,
           timeoutMs,
           jsonSchema: batchCommentaryJsonSchema,
         });
+        providerSucceeded = true;
+        const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
+        const batchMeta = {
+          providerInvoked: true,
+          providerAttempts: attempts,
+          providerSucceeded: true,
+          providerLatencyMs,
+          quotaRejected: false,
+        };
 
         let parsedJson: unknown;
         try {
           parsedJson = JSON.parse(response.rawText);
         } catch {
-          return fillAllFallback('malformed_json');
+          return fillAllFallback('malformed_json', batchMeta);
         }
 
         const validated = batchCommentaryOutputSchema.safeParse(parsedJson);
         if (!validated.success) {
-          return fillAllFallback('invalid_schema');
+          return fillAllFallback('invalid_schema', batchMeta);
         }
 
         breaker.recordSuccess();
@@ -701,7 +786,7 @@ export function createCommentaryService(options: {
 
         // If the model invented unknown seqs, treat the entire batch mapping as untrusted (swap risk).
         if (hasUnexpectedSeq) {
-          return fillAllFallback('unexpected_batch_seq');
+          return fillAllFallback('unexpected_batch_seq', batchMeta);
         }
 
         for (const ctx of contexts) {
@@ -714,6 +799,7 @@ export function createCommentaryService(options: {
               status: 'fallback',
               modelName: null,
               errorCode: 'duplicate_batch_seq',
+              ...batchMeta,
             });
             continue;
           }
@@ -727,6 +813,7 @@ export function createCommentaryService(options: {
               status: 'fallback',
               modelName: null,
               errorCode: 'missing_batch_item',
+              ...batchMeta,
             });
             continue;
           }
@@ -740,6 +827,7 @@ export function createCommentaryService(options: {
               status: 'fallback',
               modelName: null,
               errorCode: rejection,
+              ...batchMeta,
             });
             continue;
           }
@@ -750,17 +838,24 @@ export function createCommentaryService(options: {
             status: 'generated',
             modelName: response.model,
             errorCode: null,
+            ...batchMeta,
           });
         }
 
         return results;
       } catch (err) {
         breaker.recordFailure();
+        const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
         options.logger.warn('Batched commentary AI failed; using explicit fallbacks', {
           count: contexts.length,
           error: err instanceof Error ? err.message : 'Unknown error',
         });
-        return fillAllFallback('provider_error');
+        return fillAllFallback('provider_error', {
+          providerInvoked: attempts > 0,
+          providerAttempts: attempts,
+          providerSucceeded,
+          providerLatencyMs,
+        });
       }
     },
   };

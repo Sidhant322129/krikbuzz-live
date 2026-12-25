@@ -51,6 +51,19 @@ export interface PendingBacklogState {
   oldestPendingAgeMs: number;
 }
 
+export interface CommittedCoverageWindow {
+  windowMinutes: number;
+  startIso: string;
+  endIso: string;
+  totalCommitted: number;
+  generated: number;
+  fallback: number;
+  pending: number;
+  failed: number;
+  missing: number;
+  aiCoveragePct: number;
+}
+
 export interface CommentaryRepository {
   saveCommentaryBySeq(params: {
     matchId: string;
@@ -76,6 +89,10 @@ export interface CommentaryRepository {
     leaseToken?: string,
   ): Promise<CommentaryRow[]>;
   getCommentaryCoverageStats(matchId: string): Promise<CommentaryCoverageStats>;
+  getCommittedCoverageWindow?(
+    matchId: string,
+    windowMinutes: number,
+  ): Promise<CommittedCoverageWindow>;
   getPlayerNames(playerIds: string[]): Promise<Map<string, string>>;
 }
 
@@ -297,6 +314,42 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
       const total = counts.pending + counts.generated + counts.fallback + counts.failed + missing;
       const aiCoveragePct = total > 0 ? Number(((counts.generated * 100) / total).toFixed(2)) : 0;
       return { total, ...counts, missing, oldestPendingAgeMs, aiCoveragePct };
+    },
+
+    async getCommittedCoverageWindow(
+      matchId: string,
+      windowMinutes: number,
+    ): Promise<CommittedCoverageWindow> {
+      const safeWindow = Math.min(Math.max(1, Math.floor(windowMinutes)), 60 * 24 * 30);
+      const endMs = Date.now();
+      const startIso = new Date(endMs - safeWindow * 60_000).toISOString();
+      const endIso = new Date(endMs).toISOString();
+      const res = await pool.query<{ status: string | null; cnt: string }>(
+        `SELECT bc.status, COUNT(*)::text AS cnt
+         FROM balls b
+         LEFT JOIN ball_commentary bc ON bc.ball_id = b.id
+         WHERE b.match_id = $1
+           AND b.bowled_at >= NOW() - make_interval(mins => $2)
+         GROUP BY bc.status`,
+        [matchId, safeWindow],
+      );
+      const counts = { pending: 0, generated: 0, fallback: 0, failed: 0, missing: 0 };
+      for (const r of res.rows) {
+        if (r.status === null) counts.missing += Number(r.cnt);
+        else if (r.status in counts) counts[r.status as keyof typeof counts] = Number(r.cnt);
+      }
+      const totalCommitted =
+        counts.pending + counts.generated + counts.fallback + counts.failed + counts.missing;
+      const aiCoveragePct =
+        totalCommitted > 0 ? Number(((counts.generated * 100) / totalCommitted).toFixed(2)) : 0;
+      return {
+        windowMinutes: safeWindow,
+        startIso,
+        endIso,
+        totalCommitted,
+        ...counts,
+        aiCoveragePct,
+      };
     },
 
     async listCommentary(params): Promise<CommentaryListResponse> {

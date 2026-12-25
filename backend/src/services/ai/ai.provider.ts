@@ -13,11 +13,20 @@ export interface AiStructuredResponse {
   readonly latencyMs: number;
 }
 
+export interface ProviderInvocationStats {
+  invocations: number;
+  successes: number;
+  failures: number;
+  totalLatencyMs: number;
+  maxLatencyMs: number;
+}
+
 export interface AiProvider {
   readonly name: string;
   readonly model: string;
   readonly isConfigured: boolean;
   generateStructuredJson(request: AiStructuredRequest): Promise<AiStructuredResponse>;
+  getInvocationStats?(): ProviderInvocationStats;
 }
 
 export interface AiMetricsSnapshot {

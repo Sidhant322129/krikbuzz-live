@@ -170,7 +170,7 @@ describe('Background wicket push notifications (B2)', () => {
     });
   });
 
-  it('loads installed web-push v4 sender with ephemeral VAPID keys and omits sender when unconfigured', async () => {
+  it('loads installed web-push v4 sender with ephemeral VAPID keys and omits sender when unconfigured or missing subject', async () => {
     const logger = createLogger('silent');
     expect(await createOptionalWebPushSender({ logger })).toBeNull();
 
@@ -178,6 +178,15 @@ describe('Background wicket push notifications (B2)', () => {
       generateVAPIDKeys: () => { publicKey: string; privateKey: string };
     };
     const keys = wp.generateVAPIDKeys();
+    // Keys without owner-supplied VAPID_SUBJECT must remain disabled.
+    expect(
+      await createOptionalWebPushSender({
+        vapidPublicKey: keys.publicKey,
+        vapidPrivateKey: keys.privateKey,
+        logger,
+      }),
+    ).toBeNull();
+
     const sender = await createOptionalWebPushSender({
       vapidPublicKey: keys.publicKey,
       vapidPrivateKey: keys.privateKey,

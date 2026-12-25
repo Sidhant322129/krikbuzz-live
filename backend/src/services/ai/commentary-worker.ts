@@ -27,14 +27,25 @@ export interface CommentaryWorkerOptions {
 export interface CommentaryWorkerMetrics {
   batchesProcessed: number;
   batchSizes: number[];
+  /** Actual provider invocation attempts made inside the provider path (including retries). */
+  providerRequests: number;
+  /** Alias equal to providerRequests (kept for compatibility with existing callers/tests). */
   providerAttempts: number;
+  providerSuccesses: number;
   totalClaimed: number;
   totalPersisted: number;
   totalGenerated: number;
   totalFallback: number;
+  pendingDeliveries: number;
+  failedDeliveries: number;
+  missingCommentary: number;
+  quotaRejections: number;
+  avgGenerationLatencyMs: number;
+  maxGenerationLatencyMs: number;
   avgDeliveryToCommentaryDelayMs: number;
   maxDeliveryToCommentaryDelayMs: number;
   maxBacklogAgeMs: number;
+  aiCoveragePct: number;
 }
 
 export interface CommentaryWorker {
@@ -44,6 +55,17 @@ export interface CommentaryWorker {
   /** Executes one bounded drain cycle. When forceFlush=false, respects batchSize & maxWaitMs. */
   drainOnce(forceFlush?: boolean): Promise<number>;
   getMetrics(): CommentaryWorkerMetrics;
+  /** Refreshes persisted committed-delivery coverage stats over an explicit window (default 60m). */
+  getCoverageReport(windowMinutes?: number): Promise<{
+    windowMinutes: number;
+    totalCommitted: number;
+    generated: number;
+    fallback: number;
+    pending: number;
+    failed: number;
+    missing: number;
+    aiCoveragePct: number;
+  }>;
   stop(): Promise<void>;
 }
 
@@ -94,11 +116,19 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
 
   let batchesProcessed = 0;
   const batchSizes: number[] = [];
-  let providerAttempts = 0;
+  let providerRequests = 0;
+  let providerSuccesses = 0;
   let totalClaimed = 0;
   let totalPersisted = 0;
   let totalGenerated = 0;
   let totalFallback = 0;
+  let pendingDeliveries = 0;
+  let failedDeliveries = 0;
+  let missingCommentary = 0;
+  let quotaRejections = 0;
+  let genLatencySumMs = 0;
+  let genLatencySamples = 0;
+  let maxGenLatencyMs = 0;
   let delaySumMs = 0;
   let delaySamples = 0;
   let maxDelayMs = 0;
@@ -107,7 +137,6 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   async function processGroup(rows: CommentaryRow[], leaseToken: string): Promise<number> {
     if (rows.length === 0) return 0;
     const contexts = rows.map(rowToContext);
-    providerAttempts += 1;
     batchesProcessed += 1;
     batchSizes.push(rows.length);
     if (batchSizes.length > 200) batchSizes.shift();
@@ -116,6 +145,26 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       batchSize === 1 || contexts.length === 1
         ? new Map([[contexts[0]!.seq, await options.service.generateForDelivery(contexts[0]!)]])
         : await options.service.generateForBatch(contexts);
+
+    // Count provider invocations, successes, quota rejections, and latency ONCE per service call
+    // (never before provider-configured / quota / circuit checks, and never multiplied by batch size).
+    const firstResult = results.get(contexts[0]!.seq);
+    if (firstResult) {
+      const attempts = Math.max(0, firstResult.providerAttempts ?? 0);
+      providerRequests += attempts;
+      if (firstResult.providerSucceeded && attempts > 0) {
+        providerSuccesses += 1;
+      }
+      if (firstResult.quotaRejected) {
+        quotaRejections += 1;
+      }
+      if (attempts > 0 && typeof firstResult.providerLatencyMs === 'number') {
+        const lat = Math.max(0, firstResult.providerLatencyMs);
+        genLatencySumMs += lat;
+        genLatencySamples += 1;
+        if (lat > maxGenLatencyMs) maxGenLatencyMs = lat;
+      }
+    }
 
     const nowMs = Date.now();
     let persistedCount = 0;
@@ -176,6 +225,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     // WITHOUT forcing premature partial drains on active live matches!).
     if (options.repository.getPendingBacklogState) {
       const backlog = await options.repository.getPendingBacklogState(options.matchId);
+      pendingDeliveries = backlog.pendingCount;
       if (backlog.oldestPendingAgeMs > maxBacklogAgeMs) {
         maxBacklogAgeMs = backlog.oldestPendingAgeMs;
       }
@@ -303,18 +353,57 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     drainOnce,
 
     getMetrics(): CommentaryWorkerMetrics {
+      const denom =
+        totalGenerated + totalFallback + failedDeliveries + pendingDeliveries + missingCommentary;
       return {
         batchesProcessed,
         batchSizes: [...batchSizes],
-        providerAttempts,
+        providerRequests,
+        providerAttempts: providerRequests,
+        providerSuccesses,
         totalClaimed,
         totalPersisted,
         totalGenerated,
         totalFallback,
+        pendingDeliveries,
+        failedDeliveries,
+        missingCommentary,
+        quotaRejections,
+        avgGenerationLatencyMs:
+          genLatencySamples > 0 ? Math.round(genLatencySumMs / genLatencySamples) : 0,
+        maxGenerationLatencyMs: Math.round(maxGenLatencyMs),
         avgDeliveryToCommentaryDelayMs:
           delaySamples > 0 ? Math.round(delaySumMs / delaySamples) : 0,
         maxDeliveryToCommentaryDelayMs: Math.round(maxDelayMs),
         maxBacklogAgeMs: Math.round(maxBacklogAgeMs),
+        aiCoveragePct: denom > 0 ? Number(((totalGenerated * 100) / denom).toFixed(2)) : 0,
+      };
+    },
+
+    async getCoverageReport(windowMinutes = 60) {
+      if (options.repository.getCommittedCoverageWindow) {
+        const w = await options.repository.getCommittedCoverageWindow(
+          options.matchId,
+          windowMinutes,
+        );
+        pendingDeliveries = w.pending;
+        failedDeliveries = w.failed;
+        missingCommentary = w.missing;
+        return w;
+      }
+      const stats = await options.repository.getCommentaryCoverageStats(options.matchId);
+      pendingDeliveries = stats.pending;
+      failedDeliveries = stats.failed;
+      missingCommentary = stats.missing;
+      return {
+        windowMinutes,
+        totalCommitted: stats.total,
+        generated: stats.generated,
+        fallback: stats.fallback,
+        pending: stats.pending,
+        failed: stats.failed,
+        missing: stats.missing,
+        aiCoveragePct: stats.aiCoveragePct,
       };
     },
 

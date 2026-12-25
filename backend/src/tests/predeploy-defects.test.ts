@@ -6,6 +6,7 @@ import {
   type CommentaryContext,
 } from '../services/ai/commentary.service.js';
 import { createCommentaryWorker } from '../services/ai/commentary-worker.js';
+import { createCommentaryService } from '../services/ai/commentary.service.js';
 import { AiQuotaManager } from '../services/ai/ai.quota.js';
 import { createModerationService } from '../services/ai/moderation.service.js';
 import { createLogger } from '../utils/logger.js';
@@ -107,6 +108,11 @@ describe('Defect 1 regression: CommentaryWorker respects batchSize & maxWaitMs a
           status: 'generated' as const,
           modelName: 'mock',
           errorCode: null,
+          providerInvoked: true,
+          providerAttempts: 1,
+          providerSucceeded: true,
+          providerLatencyMs: 85,
+          quotaRejected: false,
         });
       }
       return m;
@@ -145,10 +151,16 @@ describe('Defect 1 regression: CommentaryWorker respects batchSize & maxWaitMs a
     const metrics = worker.getMetrics();
     expect(generateForDelivery).toHaveBeenCalledTimes(0);
     expect(generateForBatch).toHaveBeenCalledTimes(4);
+    expect(metrics.providerRequests).toBe(4);
     expect(metrics.providerAttempts).toBe(4);
+    expect(metrics.providerSuccesses).toBe(4);
+    expect(metrics.quotaRejections).toBe(0);
+    expect(metrics.avgGenerationLatencyMs).toBe(85);
+    expect(metrics.maxGenerationLatencyMs).toBe(85);
     expect(metrics.batchSizes).toEqual([6, 6, 6, 6]);
     expect(metrics.totalGenerated).toBe(24);
     expect(metrics.totalFallback).toBe(0);
+    expect(metrics.aiCoveragePct).toBe(100);
     expect(pendingQueue).toHaveLength(0);
   });
 
@@ -195,6 +207,11 @@ describe('Defect 1 regression: CommentaryWorker respects batchSize & maxWaitMs a
           status: 'generated' as const,
           modelName: 'mock',
           errorCode: null,
+          providerInvoked: true,
+          providerAttempts: 1,
+          providerSucceeded: true,
+          providerLatencyMs: 85,
+          quotaRejected: false,
         });
       }
       return m;
@@ -281,5 +298,148 @@ describe('Defect 4 regression: distributed async AI quota hook', () => {
     expect(tryConsumeAsync).toHaveBeenCalledWith('moderation');
     expect(result.source).toBe('provider_unavailable');
     expect(result.decision.reasonCode).toBe('quota_exhausted');
+  });
+});
+
+describe('Observability regression: disabled AI and quota rejections do not count as provider requests', () => {
+  const makeStubRepo = (rows: CommentaryRow[]): CommentaryRepository => {
+    const queue = [...rows];
+    return {
+      getPendingBacklogState: vi.fn(async () => ({
+        pendingCount: queue.length,
+        oldestPendingAgeMs: 0,
+      })),
+      claimPendingCommentary: vi.fn(async (_matchId, limit = 6) => queue.splice(0, limit)),
+      saveCommentaryBySeq: vi.fn(async () => true),
+      listPendingCommentary: vi.fn(async () => queue),
+      listCommentary: vi.fn(async () => ({
+        matchId: 'demo',
+        cycleId: 'c1',
+        items: [],
+        nextBeforeSeq: null,
+      })),
+      getCommentaryCoverageStats: vi.fn(async () => ({
+        total: rows.length,
+        pending: queue.length,
+        generated: 0,
+        fallback: rows.length - queue.length,
+        failed: 0,
+        missing: 0,
+        oldestPendingAgeMs: 0,
+        aiCoveragePct: 0,
+      })),
+      getPlayerNames: vi.fn(async () => new Map()),
+    };
+  };
+
+  it('counts 0 provider requests when AI provider is disabled', async () => {
+    const rows = [1, 2, 3, 4, 5, 6].map((seq) => makePendingRow(seq, Date.now()));
+    const generateStructuredJson = vi.fn();
+    const svc = createCommentaryService({
+      provider: {
+        name: 'gemini',
+        model: 'mock',
+        isConfigured: false,
+        generateStructuredJson,
+      },
+      quotaManager: new AiQuotaManager(),
+      logger: createLogger('silent'),
+    });
+    const worker = createCommentaryWorker({
+      matchId: 'demo',
+      repository: makeStubRepo(rows),
+      service: svc,
+      logger: createLogger('silent'),
+      batchSize: 6,
+    });
+
+    await worker.drainOnce(true);
+    const m = worker.getMetrics();
+    expect(generateStructuredJson).not.toHaveBeenCalled();
+    expect(m.batchesProcessed).toBe(1);
+    expect(m.providerRequests).toBe(0);
+    expect(m.providerAttempts).toBe(0);
+    expect(m.providerSuccesses).toBe(0);
+    expect(m.quotaRejections).toBe(0);
+    expect(m.totalGenerated).toBe(0);
+    expect(m.totalFallback).toBe(6);
+    expect(m.aiCoveragePct).toBe(0);
+  });
+
+  it('counts 0 provider requests and 1 quota rejection when quota blocks a batch', async () => {
+    const rows = [1, 2, 3, 4, 5, 6].map((seq) => makePendingRow(seq, Date.now()));
+    const generateStructuredJson = vi.fn();
+    const quotaManager = new AiQuotaManager({
+      budgets: {
+        moderation: { maxPerMinute: 1, maxPerDay: 1 },
+        ask: { maxPerMinute: 1, maxPerDay: 1 },
+        commentary: { maxPerMinute: 1, maxPerDay: 1 },
+      },
+      providerCap: { maxPerMinute: 1, maxPerDay: 1 },
+    });
+    quotaManager.tryConsume('commentary'); // Exhaust immediately.
+
+    const svc = createCommentaryService({
+      provider: {
+        name: 'gemini',
+        model: 'mock',
+        isConfigured: true,
+        generateStructuredJson,
+      },
+      quotaManager,
+      logger: createLogger('silent'),
+    });
+    const worker = createCommentaryWorker({
+      matchId: 'demo',
+      repository: makeStubRepo(rows),
+      service: svc,
+      logger: createLogger('silent'),
+      batchSize: 6,
+    });
+
+    await worker.drainOnce(true);
+    const m = worker.getMetrics();
+    expect(generateStructuredJson).not.toHaveBeenCalled();
+    expect(m.batchesProcessed).toBe(1);
+    expect(m.providerRequests).toBe(0);
+    expect(m.providerAttempts).toBe(0);
+    expect(m.providerSuccesses).toBe(0);
+    expect(m.quotaRejections).toBe(1);
+    expect(m.totalFallback).toBe(6);
+  });
+
+  it('counts 1 provider request and 0 successes when provider throws', async () => {
+    const rows = [1, 2, 3].map((seq) => makePendingRow(seq, Date.now()));
+    const generateStructuredJson = vi.fn(async () => {
+      throw new Error('simulated timeout');
+    });
+    const svc = createCommentaryService({
+      provider: {
+        name: 'gemini',
+        model: 'mock',
+        isConfigured: true,
+        generateStructuredJson,
+      },
+      quotaManager: new AiQuotaManager(),
+      logger: createLogger('silent'),
+    });
+    const worker = createCommentaryWorker({
+      matchId: 'demo',
+      repository: makeStubRepo(rows),
+      service: svc,
+      logger: createLogger('silent'),
+      batchSize: 6,
+    });
+
+    await worker.drainOnce(true);
+    const m = worker.getMetrics();
+    expect(generateStructuredJson).toHaveBeenCalledTimes(1);
+    expect(m.batchesProcessed).toBe(1);
+    expect(m.providerRequests).toBe(1);
+    expect(m.providerAttempts).toBe(1);
+    expect(m.providerSuccesses).toBe(0);
+    expect(m.quotaRejections).toBe(0);
+    expect(m.totalGenerated).toBe(0);
+    expect(m.totalFallback).toBe(3);
   });
 });
