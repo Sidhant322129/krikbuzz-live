@@ -27,7 +27,9 @@
     "test:integration": "node scripts/test-predictions-integration.mjs",
     "preview:local": "node scripts/preview-local.mjs",
     "test:e2e:live": "playwright test --config=playwright.live.config.ts",
-    "benchmark:ws": "node scripts/benchmark-ws.mjs"
+    "benchmark:ws": "node scripts/benchmark-ws.mjs",
+    "ai:preflight": "node scripts/ai-preflight.mjs",
+    "deploy:preflight": "node scripts/deploy-preflight.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

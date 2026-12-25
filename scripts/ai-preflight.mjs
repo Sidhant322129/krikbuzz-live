@@ -1,0 +1,439 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+function loadEnvFileNonDestructive(filePath) {
+  const map = new Map();
+  if (!fs.existsSync(filePath)) return map;
+  const raw = fs.readFileSync(filePath, 'utf8');
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed
+      .slice(eq + 1)
+      .trim()
+      .replace(/^["']|["']$/g, '');
+    map.set(key, val);
+  }
+  return map;
+}
+
+function getEnv(fileMap, key, fallback) {
+  const fromProc = process.env[key];
+  if (fromProc !== undefined) return fromProc;
+  const fromFile = fileMap.get(key);
+  if (fromFile !== undefined) return fromFile;
+  return fallback;
+}
+
+function posInt(val, fallback) {
+  const n = Number(val);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+export function computeAiCapacityPlan(input) {
+  const simIntervalMs = posInt(input.simIntervalMs, 2500);
+  const batchSize = Math.min(12, posInt(input.batchSize, 6));
+  const batchWaitMs = posInt(input.batchWaitMs, 16_000);
+  const pollMs = posInt(input.pollMs, 1000);
+
+  const deliveriesPerMinute = Number((60_000 / simIntervalMs).toFixed(2));
+  const deliveriesPerDay = Math.round(86_400_000 / simIntervalMs);
+
+  const requiredCommentaryRpm = Math.ceil(deliveriesPerMinute / batchSize);
+  const requiredCommentaryRpd = Math.ceil(deliveriesPerDay / batchSize);
+  const unbatchedCommentaryRpd = deliveriesPerDay;
+  const batchingEfficiencyPct = Number(((1 - 1 / batchSize) * 100).toFixed(1));
+  const fullBatchSpanMs = Math.max(0, (batchSize - 1) * simIntervalMs);
+
+  const budgets = {
+    moderation: {
+      rpm: posInt(input.moderationRpm, 7),
+      rpd: posInt(input.moderationRpd, 220),
+    },
+    ask: {
+      rpm: posInt(input.askRpm, 5),
+      rpd: posInt(input.askRpd, 160),
+    },
+    commentary: {
+      rpm: posInt(input.commentaryRpm, 3),
+      rpd: posInt(input.commentaryRpd, 120),
+    },
+    summary: {
+      rpm: posInt(input.summaryRpm, 2),
+      rpd: posInt(input.summaryRpd, 40),
+    },
+  };
+  const providerCap = {
+    rpm: posInt(input.providerRpm, 15),
+    rpd: posInt(input.providerRpd, 500),
+  };
+
+  const sumWorkloadRpm =
+    budgets.moderation.rpm + budgets.ask.rpm + budgets.commentary.rpm + budgets.summary.rpm;
+  const sumWorkloadRpd =
+    budgets.moderation.rpd + budgets.ask.rpd + budgets.commentary.rpd + budgets.summary.rpd;
+
+  const effectiveCommentaryRpd = Math.min(budgets.commentary.rpd, providerCap.rpd);
+  const effectiveCommentaryRpm = Math.min(budgets.commentary.rpm, providerCap.rpm);
+
+  const theoreticalDailyCoveragePct = Math.min(
+    100,
+    Number(((effectiveCommentaryRpd * batchSize * 100) / deliveriesPerDay).toFixed(2)),
+  );
+  const theoreticalMinuteCoveragePct = Math.min(
+    100,
+    Number(((effectiveCommentaryRpm * batchSize * 100) / deliveriesPerMinute).toFixed(2)),
+  );
+  const unbatchedDailyCoveragePct = Math.min(
+    100,
+    Number(((effectiveCommentaryRpd * 100) / deliveriesPerDay).toFixed(2)),
+  );
+
+  const warnings = [];
+  if (budgets.commentary.rpd < requiredCommentaryRpd || providerCap.rpd < requiredCommentaryRpd) {
+    warnings.push({
+      code: 'INSUFFICIENT_COMMENTARY_RPD_FOR_FULL_COVERAGE',
+      message: `Full batched commentary needs >= ${requiredCommentaryRpd} RPD (without retries); effective cap allows ${effectiveCommentaryRpd} RPD (~${theoreticalDailyCoveragePct}% max coverage).`,
+    });
+  }
+  if (budgets.commentary.rpm < requiredCommentaryRpm || providerCap.rpm < requiredCommentaryRpm) {
+    warnings.push({
+      code: 'INSUFFICIENT_COMMENTARY_RPM_FOR_FULL_COVERAGE',
+      message: `Full batched commentary needs >= ${requiredCommentaryRpm} RPM; effective cap allows ${effectiveCommentaryRpm} RPM (~${theoreticalMinuteCoveragePct}% max coverage).`,
+    });
+  }
+  if (batchSize > 1 && batchWaitMs < fullBatchSpanMs) {
+    warnings.push({
+      code: 'BATCH_WAIT_BELOW_FULL_BATCH_SPAN',
+      message: `AI_COMMENTARY_BATCH_WAIT_MS (${batchWaitMs}ms) is below full ${batchSize}-ball span (${fullBatchSpanMs}ms) and will flush partial batches early.`,
+    });
+  }
+  if (sumWorkloadRpm > providerCap.rpm) {
+    warnings.push({
+      code: 'WORKLOAD_RPM_SUM_EXCEEDS_PROVIDER_CAP',
+      message: `Sum of workload RPM budgets (${sumWorkloadRpm}) exceeds AI_PROVIDER_RPM (${providerCap.rpm}); moderation may compete with other workloads during bursts.`,
+    });
+  }
+  if (sumWorkloadRpd > providerCap.rpd) {
+    warnings.push({
+      code: 'WORKLOAD_RPD_SUM_EXCEEDS_PROVIDER_CAP',
+      message: `Sum of workload RPD budgets (${sumWorkloadRpd}) exceeds AI_PROVIDER_RPD (${providerCap.rpd}); earlier workloads may exhaust daily cap.`,
+    });
+  }
+
+  return {
+    cadence: {
+      simIntervalMs,
+      deliveriesPerMinute,
+      deliveriesPerDay,
+      batchSize,
+      batchWaitMs,
+      pollMs,
+      fullBatchSpanMs,
+      batchingEfficiencyPct,
+    },
+    requirements: {
+      unbatchedCommentaryRpd,
+      requiredCommentaryRpm,
+      requiredCommentaryRpd,
+      note: 'Lower bounds before retries, partial flushes, moderation, Ask, and innings summaries.',
+    },
+    configuredBudgets: {
+      ...budgets,
+      providerCap,
+      sumWorkloadRpm,
+      sumWorkloadRpd,
+    },
+    theoreticalCoverage: {
+      batchedDailyMaxPct: theoreticalDailyCoveragePct,
+      batchedMinuteMaxPct: theoreticalMinuteCoveragePct,
+      unbatchedDailyMaxPct: unbatchedDailyCoveragePct,
+      moderationReserved: budgets.moderation.rpd > 0 && budgets.moderation.rpm > 0,
+    },
+    budgetSufficientForFullCommentary:
+      effectiveCommentaryRpd >= requiredCommentaryRpd &&
+      effectiveCommentaryRpm >= requiredCommentaryRpm,
+    warnings,
+  };
+}
+
+function runSelfTest() {
+  const freeTier = computeAiCapacityPlan({
+    simIntervalMs: 2500,
+    batchSize: 6,
+    batchWaitMs: 16_000,
+    providerRpm: 15,
+    providerRpd: 500,
+    commentaryRpm: 3,
+    commentaryRpd: 120,
+    moderationRpm: 7,
+    moderationRpd: 220,
+    askRpm: 5,
+    askRpd: 160,
+    summaryRpm: 2,
+    summaryRpd: 40,
+  });
+  assert.equal(freeTier.cadence.deliveriesPerDay, 34_560);
+  assert.equal(freeTier.requirements.requiredCommentaryRpd, 5_760);
+  assert.equal(freeTier.requirements.requiredCommentaryRpm, 4);
+  assert.equal(freeTier.theoreticalCoverage.batchedDailyMaxPct, 2.08);
+  assert.equal(freeTier.budgetSufficientForFullCommentary, false);
+  assert.ok(
+    freeTier.warnings.some((w) => w.code === 'INSUFFICIENT_COMMENTARY_RPD_FOR_FULL_COVERAGE'),
+  );
+  assert.ok(freeTier.warnings.some((w) => w.code === 'WORKLOAD_RPM_SUM_EXCEEDS_PROVIDER_CAP'));
+
+  const shortWait = computeAiCapacityPlan({
+    simIntervalMs: 2500,
+    batchSize: 6,
+    batchWaitMs: 3000,
+  });
+  assert.ok(shortWait.warnings.some((w) => w.code === 'BATCH_WAIT_BELOW_FULL_BATCH_SPAN'));
+  console.log('ai-preflight self-test passed.');
+}
+
+async function runBoundedLiveVerification({ apiKey, model, timeoutMs }) {
+  const { createGeminiProvider } = await import('../backend/dist/services/ai/gemini.client.js');
+  const { createModerationService } =
+    await import('../backend/dist/services/ai/moderation.service.js');
+  const { createCommentaryService } =
+    await import('../backend/dist/services/ai/commentary.service.js');
+  const { AiQuotaManager } = await import('../backend/dist/services/ai/ai.quota.js');
+  const { selectInningsHighlightsWithValidation } =
+    await import('../backend/dist/services/ai/summary.service.js');
+  const { createLogger } = await import('../backend/dist/utils/logger.js');
+
+  const logger = createLogger('silent');
+  const provider = createGeminiProvider({ apiKey, model, enabled: true });
+  const quotaManager = new AiQuotaManager({
+    budgets: {
+      moderation: { maxPerMinute: 2, maxPerDay: 2 },
+      commentary: { maxPerMinute: 1, maxPerDay: 1 },
+      ask: { maxPerMinute: 1, maxPerDay: 1 },
+      summary: { maxPerMinute: 1, maxPerDay: 1 },
+    },
+    providerCap: { maxPerMinute: 4, maxPerDay: 4 }, // Hard cap: max 4 requests total, zero retries.
+  });
+
+  const checks = [];
+
+  // 1. Batched commentary (1 request)
+  const commSvc = createCommentaryService({ provider, quotaManager, logger, timeoutMs });
+  const commRes = await commSvc.generateForBatch([
+    {
+      matchId: 'preflight',
+      cycleId: 'c1',
+      seq: 1,
+      inningsNumber: 1,
+      overNumber: 0,
+      legalBallCount: 1,
+      batterName: 'Arun',
+      bowlerName: 'Ravi',
+      batterRuns: 0,
+      extraRuns: 0,
+      extraType: 'none',
+      totalRuns: 0,
+      isWicket: false,
+      wicketType: null,
+      boundaryType: 'none',
+      freeHitDelivery: false,
+    },
+    {
+      matchId: 'preflight',
+      cycleId: 'c1',
+      seq: 2,
+      inningsNumber: 1,
+      overNumber: 0,
+      legalBallCount: 2,
+      batterName: 'Arun',
+      bowlerName: 'Ravi',
+      batterRuns: 4,
+      extraRuns: 0,
+      extraType: 'none',
+      totalRuns: 4,
+      isWicket: false,
+      wicketType: null,
+      boundaryType: 'four',
+      freeHitDelivery: false,
+    },
+  ]);
+  const commItems = [...commRes.values()];
+  checks.push({
+    name: 'commentary_batch',
+    status: commItems.some((i) => i.source === 'ai') ? 'PASS' : 'FALLBACK',
+    aiAccepted: commItems.filter((i) => i.source === 'ai').length,
+    total: commItems.length,
+    errorCodes: [...new Set(commItems.map((i) => i.errorCode).filter(Boolean))],
+    latencyMs: commItems[0]?.providerLatencyMs ?? null,
+    model: commItems.find((i) => i.modelName)?.modelName ?? model,
+  });
+
+  // 2. Moderation (1 request, maxRetries: 0)
+  const modSvc = createModerationService({
+    provider,
+    quotaManager,
+    logger,
+    timeoutMs,
+    maxRetries: 0,
+  });
+  const modRes = await modSvc.moderate('What a great cover drive!');
+  checks.push({
+    name: 'moderation_safe',
+    status: modRes.source === 'ai' && modRes.decision.allowed ? 'PASS' : modRes.source,
+    source: modRes.source,
+    allowed: modRes.decision.allowed,
+    reasonCode: modRes.decision.reasonCode,
+    latencyMs: modRes.latencyMs,
+  });
+
+  // 3. Ask intent classification (1 bounded request)
+  let askCheck;
+  if (quotaManager.tryConsume('ask')) {
+    const start = performance.now();
+    try {
+      const resp = await provider.generateStructuredJson({
+        systemInstruction:
+          'Classify the cricket question intent. Return strict JSON {"intent":"top_scorer"|"score"|"sixes"|"unsupported"}.',
+        prompt: '<question>Which batter has scored the most runs so far?</question>',
+        timeoutMs,
+        jsonSchema: {
+          type: 'object',
+          properties: {
+            intent: { type: 'string', enum: ['top_scorer', 'score', 'sixes', 'unsupported'] },
+          },
+          required: ['intent'],
+          additionalProperties: false,
+        },
+      });
+      const parsed = JSON.parse(resp.rawText);
+      askCheck = {
+        name: 'ask_intent',
+        status: parsed.intent === 'top_scorer' ? 'PASS' : 'UNEXPECTED_INTENT',
+        intent: parsed.intent ?? null,
+        latencyMs: Math.round(performance.now() - start),
+      };
+    } catch (err) {
+      askCheck = {
+        name: 'ask_intent',
+        status: 'FAIL',
+        error: err instanceof Error ? err.message : 'Unknown error',
+      };
+    }
+  } else {
+    askCheck = { name: 'ask_intent', status: 'SKIPPED_QUOTA' };
+  }
+  checks.push(askCheck);
+
+  // 4. Grounded innings highlight selection (1 bounded request)
+  const facts = {
+    inningsNumber: 1,
+    totalRuns: 152,
+    wickets: 5,
+    legalBalls: 120,
+    targetRuns: null,
+    extrasTotal: 8,
+    topScorerName: 'Arun',
+    topScorerRuns: 64,
+    topBowlerName: 'Ravi',
+    topBowlerWickets: 3,
+    fours: 14,
+    sixes: 6,
+  };
+  const sumRes = await selectInningsHighlightsWithValidation(facts, {
+    provider,
+    quotaManager,
+    timeoutMs,
+  });
+  checks.push({
+    name: 'innings_highlights',
+    status: sumRes.source === 'ai' && sumRes.highlights.length === 3 ? 'PASS' : 'FALLBACK',
+    source: sumRes.source,
+    highlightCount: sumRes.highlights.length,
+    model: sumRes.modelName,
+  });
+
+  return {
+    executed: true,
+    maxRequestsCap: 4,
+    providerStats: provider.getInvocationStats?.() ?? null,
+    checks,
+  };
+}
+
+async function main() {
+  if (process.argv.includes('--self-test')) {
+    runSelfTest();
+    return;
+  }
+
+  const fileMap = loadEnvFileNonDestructive(path.resolve('backend/.env'));
+  const aiEnabled = getEnv(fileMap, 'AI_ENABLED', 'true') !== 'false';
+  const apiKey = getEnv(fileMap, 'GEMINI_API_KEY', '');
+  const model = getEnv(fileMap, 'GEMINI_MODEL', 'gemini-3.5-flash-lite');
+  const timeoutMs = posInt(getEnv(fileMap, 'AI_REQUEST_TIMEOUT_MS', '5000'), 5000);
+  const maxRetries = Math.max(0, Number(getEnv(fileMap, 'AI_MAX_RETRIES', '2')) || 0);
+
+  const plan = computeAiCapacityPlan({
+    simIntervalMs: getEnv(fileMap, 'SIMULATOR_INTERVAL_MS', '2500'),
+    batchSize: getEnv(fileMap, 'AI_COMMENTARY_BATCH_SIZE', '6'),
+    batchWaitMs: getEnv(fileMap, 'AI_COMMENTARY_BATCH_WAIT_MS', '16000'),
+    pollMs: getEnv(fileMap, 'AI_COMMENTARY_POLL_MS', '1000'),
+    providerRpm: getEnv(fileMap, 'AI_PROVIDER_RPM', '15'),
+    providerRpd: getEnv(fileMap, 'AI_PROVIDER_RPD', '500'),
+    commentaryRpm: getEnv(fileMap, 'AI_COMMENTARY_RPM', '3'),
+    commentaryRpd: getEnv(fileMap, 'AI_COMMENTARY_RPD', '120'),
+    moderationRpm: getEnv(fileMap, 'AI_MODERATION_RPM', '7'),
+    moderationRpd: getEnv(fileMap, 'AI_MODERATION_RPD', '220'),
+    askRpm: getEnv(fileMap, 'AI_ASK_RPM', '5'),
+    askRpd: getEnv(fileMap, 'AI_ASK_RPD', '160'),
+    summaryRpm: getEnv(fileMap, 'AI_SUMMARY_RPM', '2'),
+    summaryRpd: getEnv(fileMap, 'AI_SUMMARY_RPD', '40'),
+  });
+
+  const optInLive = process.argv.includes('--live') || process.env.AI_PREFLIGHT_LIVE === 'true';
+
+  let liveVerification = {
+    executed: false,
+    reason: 'Opt-in live probe not requested. Pass --live to run <= 4 bounded provider checks.',
+  };
+
+  if (optInLive) {
+    if (!aiEnabled || !apiKey) {
+      liveVerification = {
+        executed: false,
+        reason: 'AI_ENABLED is false or GEMINI_API_KEY is absent.',
+      };
+    } else {
+      liveVerification = await runBoundedLiveVerification({ apiKey, model, timeoutMs });
+    }
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        scope: 'ai-preflight',
+        redactedConfig: {
+          aiEnabled,
+          hasGeminiApiKey: Boolean(apiKey),
+          geminiModel: model,
+          requestTimeoutMs: timeoutMs,
+          maxRetries,
+        },
+        capacityPlan: plan,
+        liveVerification,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  await main();
+}
