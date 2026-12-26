@@ -26,6 +26,7 @@ function swAssetManifestPlugin(): Plugin {
           f.startsWith('react-vendor-') ||
           f.startsWith('zod-vendor-') ||
           f.startsWith('icons-vendor-') ||
+          f.startsWith('ContextualMatchStrip-') ||
           f.startsWith('Scorecard')
         );
       });

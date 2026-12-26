@@ -41,6 +41,27 @@ export function WicketAlertsToggle({ matchId = 'demo' }: { matchId?: string }) {
     return () => controller.abort();
   }, []);
 
+  // Reconcile existing browser subscription on mount so button state survives reloads.
+  useEffect(() => {
+    if (!supported || !user || !config.enabled) return;
+    let active = true;
+    void navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((existing) => {
+        if (!active) return;
+        setSubscribed(Boolean(existing));
+        if (!existing && Notification.permission === 'denied') {
+          setHint('Notifications blocked by browser settings.');
+        }
+      })
+      .catch(() => {
+        // Ignore transient SW lookup errors.
+      });
+    return () => {
+      active = false;
+    };
+  }, [supported, user, config.enabled]);
+
   if (!supported || !user || !token || !config.enabled || !config.publicKey) {
     return null;
   }

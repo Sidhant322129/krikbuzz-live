@@ -48,6 +48,20 @@ export function PredictionPanel({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [liveDist, setLiveDist] = useState<PredictionDistribution | null>(null);
   const [lastSettledBanner, setLastSettledBanner] = useState<OverSettledWsMessage | null>(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const loadMine = useCallback(
     async (signal?: AbortSignal) => {
@@ -222,7 +236,7 @@ export function PredictionPanel({
     ) ?? null;
 
   const dist = liveDist ?? data?.lockedDistribution ?? null;
-  const canPick = eligibleOver !== null && !activePrediction;
+  const canPick = isOnline && eligibleOver !== null && !activePrediction;
   const isLockedState = Boolean(activeOver?.locked && !canPick);
 
   return (
@@ -413,6 +427,8 @@ export function PredictionPanel({
         >
           {submitting ? (
             'Saving…'
+          ) : !isOnline ? (
+            'Offline — read-only'
           ) : activePrediction ? (
             <>
               Saved <Check className="h-4 w-4" aria-hidden="true" />

@@ -211,7 +211,7 @@ export function LiveOverviewPage() {
               headerAction={<CardHeaderAction to={`${base}/scorecard`} label="Full scorecard" />}
             />
 
-            {/* Latest 4 Commentary Events with integrated View All action */}
+            {/* Latest 4 Commentary Events with integrated Time Machine & View All actions */}
             <AiCommentaryFeed
               matchId={ctx.matchId}
               reconnectCount={ctx.stream.reconnectCount}
@@ -220,7 +220,17 @@ export function LiveOverviewPage() {
               currentCycleId={ctx.currentCycleId}
               compactLimit={4}
               lowDataMode={ctx.prefs.lowDataMode}
-              headerAction={<CardHeaderAction to={`${base}/commentary`} label="All commentary" />}
+              headerAction={
+                <div className="flex items-center gap-2">
+                  {ctx.currentSeq > 0 && (
+                    <CardHeaderAction
+                      to={`${base}/commentary?seq=${Math.max(1, ctx.currentSeq - 1)}`}
+                      label="Time Machine"
+                    />
+                  )}
+                  <CardHeaderAction to={`${base}/commentary`} label="All commentary" />
+                </div>
+              }
             />
 
             {/* Focused Quick Prompts: Ask AI & Fan Chat */}

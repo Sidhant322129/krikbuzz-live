@@ -76,6 +76,7 @@ export function FanChatPanel({
   const [newWhileScrolledUp, setNewWhileScrolledUp] = useState(0);
   const [recentMoment, setRecentMoment] = useState<ChatEventSeparator | null>(null);
   const [animatedIds, setAnimatedIds] = useState<Set<string>>(() => new Set());
+  const isOffline = connectionStatus === 'OFFLINE';
   const seenIdsRef = useRef<Set<string>>(new Set());
   const loadedOnceRef = useRef(false);
 
@@ -193,7 +194,7 @@ export function FanChatPanel({
 
   const handleSend = async (overrideText?: string) => {
     const trimmed = (overrideText ?? draft).trim();
-    if (!token || !trimmed || sending || cooldownSeconds > 0) return;
+    if (!token || !trimmed || sending || cooldownSeconds > 0 || isOffline) return;
 
     setSending(true);
     setError(null);
@@ -397,7 +398,7 @@ export function FanChatPanel({
                 <button
                   key={rx}
                   type="button"
-                  disabled={sending || cooldownSeconds > 0}
+                  disabled={sending || cooldownSeconds > 0 || isOffline}
                   onClick={() => void handleSend(rx)}
                   className="kb-press rounded-lg border border-[var(--kb-border)] bg-[var(--kb-surface-elevated)] px-2.5 py-1 text-[11px] font-bold text-[var(--kb-text-secondary)] hover:border-[var(--kb-accent)] hover:bg-[var(--kb-accent-soft)] hover:text-[var(--kb-accent)] disabled:opacity-50"
                 >
@@ -421,7 +422,7 @@ export function FanChatPanel({
               />
               <button
                 type="button"
-                disabled={sending || cooldownSeconds > 0 || !draft.trim()}
+                disabled={sending || cooldownSeconds > 0 || isOffline || !draft.trim()}
                 onClick={() => void handleSend()}
                 aria-label="Send message"
                 className="kb-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--kb-accent)] text-[var(--kb-accent-ink)] hover:bg-[var(--kb-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
@@ -431,11 +432,13 @@ export function FanChatPanel({
             </div>
             <div className="flex items-center justify-between text-[11px] text-[var(--kb-text-muted)]">
               <span>
-                {cooldownSeconds > 0
-                  ? `Rate limit: wait ${cooldownSeconds}s`
-                  : sending
-                    ? 'Moderating & sending…'
-                    : 'AI-moderated · English, Hindi & Hinglish'}
+                {isOffline
+                  ? 'Offline — read-only until reconnected'
+                  : cooldownSeconds > 0
+                    ? `Rate limit: wait ${cooldownSeconds}s`
+                    : sending
+                      ? 'Moderating & sending…'
+                      : 'AI-moderated · English, Hindi & Hinglish'}
               </span>
               <span className="kb-num font-mono">
                 {draft.length}/{CHAT_MAX_LENGTH}

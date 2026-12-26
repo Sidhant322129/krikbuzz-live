@@ -4,7 +4,7 @@
  * JS/CSS/Scorecard chunks listed in /sw-assets.json.
  * Strictly NEVER caches /api/*, /ws, non-GET requests, or authenticated responses.
  */
-const CACHE_VERSION = 'krikbuzz-shell-v4';
+const CACHE_VERSION = 'krikbuzz-shell-v5';
 const APP_SHELL = [
   '/',
   '/index.html',

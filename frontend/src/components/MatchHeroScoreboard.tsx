@@ -1,4 +1,4 @@
-import { memo, useState, type RefObject } from 'react';
+import { memo, useEffect, useState, type RefObject } from 'react';
 import { Check, Info, Maximize2, Minimize2, Radio, Share2 } from 'lucide-react';
 import type { BallWsMessage, ScorecardMatchResult, WsConnectionState } from '@krikbuzz/shared';
 import type { ActiveCricketEvent } from '../hooks/useCricketEventController';
@@ -224,6 +224,19 @@ export function MatchHeroScoreboard({
   aiProvenance = null,
 }: MatchHeroScoreboardProps) {
   const [showDiag, setShowDiag] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const lastSyncMs = lastSyncAt ? Date.parse(lastSyncAt) : null;
+  const lastBallAgeSec =
+    lastSyncMs !== null && Number.isFinite(lastSyncMs)
+      ? Math.max(0, Math.floor((nowMs - lastSyncMs) / 1000))
+      : null;
+  const isScoreStale = status === 'LIVE' && lastBallAgeSec !== null && lastBallAgeSec >= 12;
+
+  useEffect(() => {
+    if (status !== 'LIVE' && !showDiag) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 2000);
+    return () => window.clearInterval(id);
+  }, [status, showDiag]);
   const { currentOver, earlierBalls, currentOverLabel } = splitCurrentOver(recentBalls, overs);
   const teamParts = cleanTitle.split(/\s+vs\.?\s+/i);
   const teamA = teamParts[0]?.trim() || homeCode;
@@ -348,6 +361,16 @@ export function MatchHeroScoreboard({
         </div>
       </div>
 
+      {isScoreStale && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="inline-flex w-fit items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-[11px] font-semibold text-amber-200"
+        >
+          Score update delayed · last delivery {lastBallAgeSec}s ago
+        </div>
+      )}
+
       {showDiag && (
         <div
           role="status"
@@ -373,11 +396,16 @@ export function MatchHeroScoreboard({
               {lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString() : '—'}
             </strong>
           </span>
+          {lastBallAgeSec !== null && (
+            <span>
+              Last ball age: <strong className="kb-num text-white">{lastBallAgeSec}s</strong>
+            </span>
+          )}
           {cacheSyncedAt && (
             <span>
               Cache age:{' '}
               <strong className="kb-num text-white">
-                {Math.max(0, Math.round((Date.now() - Date.parse(cacheSyncedAt)) / 1000))}s
+                {Math.max(0, Math.round((nowMs - Date.parse(cacheSyncedAt)) / 1000))}s
               </strong>
             </span>
           )}
