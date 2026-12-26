@@ -5,7 +5,11 @@ import type {
   CommentaryRow,
 } from '../../repositories/commentary.repository.js';
 import type { Logger } from '../../utils/logger.js';
-import type { CommentaryContext, CommentaryService } from './commentary.service.js';
+import {
+  ALLOWED_COMMENTARY_ERROR_CODES,
+  type CommentaryContext,
+  type CommentaryService,
+} from './commentary.service.js';
 
 export interface CommentaryWorkerOptions {
   matchId: string;
@@ -28,6 +32,7 @@ export interface CommentaryWorkerOptions {
 
 export interface CommentaryWorkerMetrics {
   batchesProcessed: number;
+  partialBatchesProcessed: number;
   batchSizes: number[];
   effectiveBatchSize: number;
   adaptiveScaleUps: number;
@@ -41,6 +46,9 @@ export interface CommentaryWorkerMetrics {
   totalGenerated: number;
   cloudflareGenerated: number;
   totalFallback: number;
+  fallbacksAfterProviderSuccess: number;
+  preProviderFallbacks: number;
+  fallbackReasons: Record<string, number>;
   pendingDeliveries: number;
   failedDeliveries: number;
   missingCommentary: number;
@@ -51,6 +59,7 @@ export interface CommentaryWorkerMetrics {
   maxDeliveryToCommentaryDelayMs: number;
   maxBacklogAgeMs: number;
   aiCoveragePct: number;
+  aiCoveragePctPersisted: number;
 }
 
 export interface CommentaryWorker {
@@ -126,6 +135,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   let adaptiveScaleUps = 0;
 
   let batchesProcessed = 0;
+  let partialBatchesProcessed = 0;
   const batchSizes: number[] = [];
   let providerRequests = 0;
   let providerSuccesses = 0;
@@ -134,6 +144,9 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   let totalGenerated = 0;
   let cloudflareGenerated = 0;
   let totalFallback = 0;
+  let fallbacksAfterProviderSuccess = 0;
+  let preProviderFallbacks = 0;
+  const fallbackReasons = new Map<string, number>();
   let pendingDeliveries = 0;
   let failedDeliveries = 0;
   let missingCommentary = 0;
@@ -150,6 +163,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     if (rows.length === 0) return 0;
     const contexts = rows.map(rowToContext);
     batchesProcessed += 1;
+    if (rows.length < batchSize) partialBatchesProcessed += 1;
     batchSizes.push(rows.length);
     if (batchSizes.length > 200) batchSizes.shift();
 
@@ -201,7 +215,16 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         if (generated.source === 'ai') {
           totalGenerated += 1;
           if (generated.modelName?.startsWith('cloudflare:')) cloudflareGenerated += 1;
-        } else totalFallback += 1;
+        } else {
+          totalFallback += 1;
+          if (generated.providerSucceeded) fallbacksAfterProviderSuccess += 1;
+          else preProviderFallbacks += 1;
+          const safeCode =
+            generated.errorCode && ALLOWED_COMMENTARY_ERROR_CODES.has(generated.errorCode)
+              ? generated.errorCode
+              : 'other';
+          fallbackReasons.set(safeCode, (fallbackReasons.get(safeCode) ?? 0) + 1);
+        }
         const bowledMs =
           row.bowled_at instanceof Date
             ? row.bowled_at.getTime()
@@ -376,8 +399,14 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     getMetrics(): CommentaryWorkerMetrics {
       const denom =
         totalGenerated + totalFallback + failedDeliveries + pendingDeliveries + missingCommentary;
+      const persistedDenom = totalGenerated + totalFallback;
+      const reasonCounts: Record<string, number> = {};
+      for (const [code, count] of [...fallbackReasons.entries()].sort((a, b) => b[1] - a[1])) {
+        reasonCounts[code] = count;
+      }
       return {
         batchesProcessed,
+        partialBatchesProcessed,
         batchSizes: [...batchSizes],
         effectiveBatchSize,
         adaptiveScaleUps,
@@ -389,6 +418,9 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         totalGenerated,
         cloudflareGenerated,
         totalFallback,
+        fallbacksAfterProviderSuccess,
+        preProviderFallbacks,
+        fallbackReasons: reasonCounts,
         pendingDeliveries,
         failedDeliveries,
         missingCommentary,
@@ -401,6 +433,8 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         maxDeliveryToCommentaryDelayMs: Math.round(maxDelayMs),
         maxBacklogAgeMs: Math.round(maxBacklogAgeMs),
         aiCoveragePct: denom > 0 ? Number(((totalGenerated * 100) / denom).toFixed(2)) : 0,
+        aiCoveragePctPersisted:
+          persistedDenom > 0 ? Number(((totalGenerated * 100) / persistedDenom).toFixed(2)) : 0,
       };
     },
 

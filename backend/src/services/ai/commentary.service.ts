@@ -77,12 +77,45 @@ export const batchCommentaryOutputSchema = z.strictObject({
   ),
 });
 
-const BALL_RULES = `Cricket. Max 14 words per ball, only supplied names and facts. runs=bat, tot=total, ext/extR=extra/runs, b=boundary, fh=free hit. Only mention a dismissal when w (type) and out (player) exist. Omit overs, other stats, shot details, speed, weather and milestones.`;
+const BALL_RULES = `Cricket. Max 14 words per ball, only supplied names and facts. The batter hits, scores or defends; the bowler bowls, concedes or dismisses. Never swap roles. runs=bat, tot=total, ext/extR=extra/runs, b=boundary, fh=free hit. Only mention a dismissal when w (type) and out (player) exist. Omit overs, other stats, shot details, edges, drops, appeals, speed, weather and milestones.`;
 export const BATCH_COMMENTARY_SYSTEM_INSTRUCTION =
   BALL_RULES + ' JSON {"items":[{"seq":1,"text":"..."}]} once per input seq.';
 
+export const ALLOWED_COMMENTARY_ERROR_CODES = new Set([
+  'provider_disabled',
+  'quota_exhausted',
+  'circuit_open',
+  'provider_error',
+  'malformed_json',
+  'invalid_schema',
+  'unexpected_batch_seq',
+  'duplicate_batch_seq',
+  'missing_batch_item',
+  'hallucinated_fact',
+  'invented_milestone',
+  'invented_event',
+  'unsupported_shot_direction',
+  'unsupported_over',
+  'unsupported_stat',
+  'unsupported_free_hit',
+  'contradicted_wicket',
+  'run_out_attributed_to_bowler',
+  'incorrect_dismissal_attribution',
+  'missing_dismissed_player',
+  'missing_wicket_fact',
+  'invented_player',
+  'contradicted_boundary',
+  'contradicted_runs',
+  'contradicted_extra',
+  'swapped_player_attribution',
+  'incorrect_scoring_attribution',
+]);
+
 const FORBIDDEN_HALLUCINATIONS =
   /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain(?:ing|y)?|drizzle|overcast|humid(?:ity)?|wind(?:y)?|dew|crowd\s+(?:roars?|cheers?|erupts?|goes\s+wild)|pitch\s+is\s+(?:turning|crumbling|flat|green))\b/i;
+
+const FORBIDDEN_EVENTS =
+  /\b(third\s+umpire|drs|review(?:ed|s)?|umpire(?:'s)?\s+(?:call|decision)|appeal(?:s|ed|ing)?|dropped(?:\s+catch)?|drops?\s+(?:a|the)\s+catch|misfield(?:s|ed|ing)?|direct\s+hit|missed\s+stumping|outside\s+edge|inside\s+edge|thick\s+edge|thin\s+edge|leading\s+edge|edg(?:es|ed)\s+(?:behind|it|to)|powerplay|strategic\s+timeout|drinks?\s+break|super\s+over|concussion|injur(?:y|ed)|innings\s+over|match\s+won|wins?\s+the\s+match|chased\s+down|target\s+reached|all\s+out|run[- ]?out\s+chance|stumping\s+chance)\b/i;
 
 const FORBIDDEN_MILESTONES =
   /\b(century|half[- ]century|fifty|hundred|ton|hat[- ]?trick|maiden(?:\s+over)?|record|milestone|career|season|tournament|streak|five[- ]?for|five[- ]wicket|50th|100th)\b/i;
@@ -335,11 +368,37 @@ function extractClaimedRuns(text: string): number[] {
   return claimed;
 }
 
+function buildExclusiveAliases(primaryName: string, otherName: string): string[] {
+  const fullPrimary = primaryName.trim();
+  const fullOther = otherName.trim();
+  if (!fullPrimary || fullPrimary.toLowerCase() === fullOther.toLowerCase()) {
+    return [];
+  }
+  const otherTokens = new Set(
+    fullOther
+      .split(/[^A-Za-z]+/)
+      .filter((t) => t.length >= 2)
+      .map((t) => t.toLowerCase()),
+  );
+  const aliases = new Set<string>([fullPrimary]);
+  for (const part of fullPrimary.split(/[^A-Za-z]+/)) {
+    if (part.length >= 2 && !otherTokens.has(part.toLowerCase())) {
+      aliases.add(part);
+    }
+  }
+  // Longer aliases first so full-name matches cleanly before first/last name.
+  return [...aliases].sort((a, b) => b.length - a.length);
+}
+
+function aliasGroup(aliases: readonly string[]): string {
+  return `(?:${aliases.map(escapeRegExp).join('|')})`;
+}
+
 /**
  * Shared factual validator for both single-delivery and batched AI commentary.
- * Checks forbidden hallucinations, wickets, boundaries, digits & number words for runs,
- * extras consistency, bowler/batter attribution, and non-striker run-outs.
- * Returns null if grounded and valid, otherwise a concise rejection errorCode.
+ * Checks forbidden hallucinations, invented events, wickets, boundaries, digits & number words
+ * for runs, extras consistency, bowler/batter role attribution, scoring attribution, and
+ * dismissal attribution. Returns null if grounded and valid, otherwise a concise rejection code.
  */
 export function validateCommentaryText(ctx: CommentaryContext, text: string): string | null {
   if (FORBIDDEN_HALLUCINATIONS.test(text)) {
@@ -351,6 +410,9 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   if (FORBIDDEN_SHOT_DIRECTIONS.test(text)) {
     return 'unsupported_shot_direction';
   }
+  if (FORBIDDEN_EVENTS.test(text)) {
+    return 'invented_event';
+  }
   const lower = text.toLowerCase();
 
   // Over labels belong to the UI. Do not interpret a ball index as an ordinal over.
@@ -361,7 +423,12 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   )
     return 'unsupported_over';
 
-  // Wicket checks (check attribution before generic missing-wicket keyword so run-out errors report accurately)
+  const sameBatterBowler =
+    ctx.batterName.trim().toLowerCase() === ctx.bowlerName.trim().toLowerCase();
+  const batterAliases = buildExclusiveAliases(ctx.batterName, ctx.bowlerName);
+  const bowlerAliases = buildExclusiveAliases(ctx.bowlerName, ctx.batterName);
+
+  // Wicket checks (check attribution before generic missing-wicket keyword so errors report accurately)
   const claimsWicket =
     /\b(wicket|dismiss(?:ed|es|al)?|bowled\s+out|clean\s+bowled|caught\s+out|run\s+out|lbw|stumped|hat[- ]?trick|pavilion|depart(?:s|ed)?|gone\s*!|(?:\b(?:is|was|gets?|got|given|sent|headed|walks?)\s+out\b))\b/i.test(
       text,
@@ -377,12 +444,70 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   if (!ctx.isWicket && (claimsWicket || namedDismissal)) {
     return 'contradicted_wicket';
   }
-  if (
-    ctx.isWicket &&
-    ctx.wicketType === 'run_out' &&
-    new RegExp(`dismissed\\s+by\\s+${escapeRegExp(ctx.bowlerName)}`, 'i').test(text)
-  ) {
-    return 'run_out_attributed_to_bowler';
+  if (ctx.isWicket) {
+    const victimName = (ctx.dismissedPlayerName || ctx.batterName).trim();
+    const bowlerIsVictim = victimName.toLowerCase() === ctx.bowlerName.trim().toLowerCase();
+    const nonVictimBowlerAliases = bowlerIsVictim
+      ? []
+      : buildExclusiveAliases(ctx.bowlerName, victimName);
+
+    if (ctx.wicketType === 'run_out') {
+      if (
+        bowlerAliases.length > 0 &&
+        (new RegExp(`(?:dismissed|bowled)\\s+by\\s+${aliasGroup(bowlerAliases)}\\b`, 'i').test(
+          text,
+        ) ||
+          new RegExp(
+            `\\b${aliasGroup(bowlerAliases)}\\s+(?:dismiss(?:es|ed)|bowls?\\s+out)\\b`,
+            'i',
+          ).test(text))
+      ) {
+        return 'run_out_attributed_to_bowler';
+      }
+      // If batter was NOT the dismissed player (non-striker run-out), reject attributing dismissal to batter.
+      if (victimName.toLowerCase() !== ctx.batterName.trim().toLowerCase()) {
+        const strikerNonVictim = buildExclusiveAliases(ctx.batterName, victimName);
+        if (
+          strikerNonVictim.length > 0 &&
+          new RegExp(
+            `\\b${aliasGroup(strikerNonVictim)}\\s+(?:is|was|gets?|got)?\\s*(?:run\\s+out|out|dismissed|gone|departs?)\\b`,
+            'i',
+          ).test(text)
+        ) {
+          return 'incorrect_dismissal_attribution';
+        }
+      }
+    } else if (!sameBatterBowler) {
+      // Non-run-out wicket: bowler must not be named as dismissed, and batter must not be named as dismisser.
+      if (
+        nonVictimBowlerAliases.length > 0 &&
+        new RegExp(
+          `\\b${aliasGroup(nonVictimBowlerAliases)}\\s+(?:(?:is|was|gets?|got)\\s+)?(?:out|dismissed|bowled|caught|lbw|stumped|gone|departs?|walk(?:s|ing)?\\s+back)\\b`,
+          'i',
+        ).test(text)
+      ) {
+        return 'incorrect_dismissal_attribution';
+      }
+      if (
+        batterAliases.length > 0 &&
+        (new RegExp(
+          `(?:dismissed|bowled|caught|trapped|removed)\\s+(?:by|off)\\s+${aliasGroup(batterAliases)}\\b`,
+          'i',
+        ).test(text) ||
+          new RegExp(`\\blbw\\s+(?:to|off|by)\\s+${aliasGroup(batterAliases)}\\b`, 'i').test(
+            text,
+          ) ||
+          new RegExp(`\\bstumped\\s+(?:off|by)\\s+${aliasGroup(batterAliases)}\\b`, 'i').test(
+            text,
+          ) ||
+          new RegExp(
+            `\\b${aliasGroup(batterAliases)}\\s+(?:dismiss(?:es|ed)|bowls?|traps?|removes?|gets?\\s+(?:the\\s+)?wicket|takes?\\s+(?:the\\s+)?wicket|gets?\\s+${aliasGroup(bowlerAliases)}\\s+out)\\b`,
+            'i',
+          ).test(text))
+      ) {
+        return 'incorrect_dismissal_attribution';
+      }
+    }
   }
   if (
     ctx.isWicket &&
@@ -464,16 +589,52 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     return 'contradicted_extra';
   }
 
-  // Player attribution checks
-  const safeBowler = escapeRegExp(ctx.bowlerName);
-  const safeBatter = escapeRegExp(ctx.batterName);
+  // Role & scoring attribution checks (skip only when batter and bowler names are identical)
+  if (!sameBatterBowler && batterAliases.length > 0 && bowlerAliases.length > 0) {
+    const batterGrp = aliasGroup(batterAliases);
+    const bowlerGrp = aliasGroup(bowlerAliases);
 
-  // Detect obvious batter/bowler role reversal ("batter bowls to bowler")
-  if (
-    ctx.batterName.toLowerCase() !== ctx.bowlerName.toLowerCase() &&
-    new RegExp(`${safeBatter}\\s+bowls?\\s+to\\s+${safeBowler}`, 'i').test(text)
-  ) {
-    return 'swapped_player_attribution';
+    // 1. Incorrect scoring/batting attribution: bowler performing batting actions or receiving run credit.
+    // Checked before swapped bowling phrase so "Bowler hits a six off the bowling of Batter" reports scoring error.
+    // Note: bowler-first phrasing like "Yashwant Kumar concedes a six / delivers a dot / dismisses Rohan /
+    // takes the wicket of Rohan / gets Rohan out" is explicitly ALLOWED and never matched below.
+    const battingVerbRegex = new RegExp(
+      `\\b${bowlerGrp}\\s+(?:hits?|smashes?|slams?|launches?|belts?|clouts?|strikes?|drives?|punches?|clears?|finds?\\s+the\\s+(?:rope|ropes|boundary|gap)|scores?|plays?|defends?|blocks?|leaves?|faces?|pushes?|grabs?|pulls?|cuts?|hooks?|sweeps?|flicks?|glances?|strokes?|tucks?|nudges?|clips?|works?|whips?|heaves?|steers?|glides?|watches?|survives?|keeps?\\s+(?:the\\s+)?strike|rotates?\\s+(?:the\\s+)?strike|picks?\\s+up\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+)|(?:takes?|gets?|adds?)\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+\\b))`,
+      'i',
+    );
+    const passiveBatterCreditRegex = new RegExp(
+      `\\b(?:six|four|boundary|maximum|single|double|triple|\\d+\\s*runs?)\\s+(?:hit|smashed|struck|scored|taken|pushed|driven|punched|added)?\\s*by\\s+${bowlerGrp}\\b`,
+      'i',
+    );
+    const concedesToBowlerRegex = new RegExp(
+      `\\b(?:concedes?|allows?|gives?\\s+away)\\s+(?:a\\s+|\\d+\\s+)?(?:six|four|maximum|boundary|single|double|triple|runs?|run)\\s+to\\s+${bowlerGrp}\\b`,
+      'i',
+    );
+    if (
+      battingVerbRegex.test(text) ||
+      passiveBatterCreditRegex.test(text) ||
+      concedesToBowlerRegex.test(text)
+    ) {
+      return 'incorrect_scoring_attribution';
+    }
+
+    // 2. Swapped bowling/delivery role: batter performing bowler actions.
+    if (
+      new RegExp(
+        `\\b${batterGrp}\\s+(?:bowls?|delivers?|sends?\\s+down|concedes?|gives?\\s+away|beats?|restricts?|ties?\\s+down|keeps?\\s+${bowlerGrp}\\s+quiet|keeps?\\s+it\\s+tight)\\b`,
+        'i',
+      ).test(text) ||
+      new RegExp(
+        `\\b(?:off\\s+(?:the\\s+bowling\\s+of\\s+)?|from\\s+(?:the\\s+bowling\\s+of\\s+)?|(?:bowled|delivered|conceded)\\s+by\\s+)${batterGrp}\\b`,
+        'i',
+      ).test(text) ||
+      new RegExp(
+        `\\b(?:delivery|dot\\s+ball|ball|wide|no[- ]?ball|bouncer)\\s+(?:from|by)\\s+${batterGrp}\\b`,
+        'i',
+      ).test(text)
+    ) {
+      return 'swapped_player_attribution';
+    }
   }
 
   return null;

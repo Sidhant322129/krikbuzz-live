@@ -858,4 +858,25 @@ describe('Cloudflare commentary field mapping', () => {
     expect(body.messages[1].content).toContain('Kiran');
     expect(results.get(11633)?.source).toBe('ai');
   });
+
+  it('sends explicit batter/bowler role labels and allows colons inside quoted prose without false duplicate rejection', async () => {
+    const { body, results } = await run(
+      {
+        ...good,
+        b1: 'Dot ball: Ravi keeps Arun quiet.',
+      },
+      contexts,
+    );
+    expect(body.messages[1].content).toContain('batter: Arun, bowler: Ravi, result:');
+    expect(results.get(11631)?.source).toBe('ai');
+    expect(results.get(11631)?.text).toBe('Dot ball: Ravi keeps Arun quiet.');
+
+    const wicketBatch = await run({ b1: 'Ravi dismisses Arun, bowled.' }, [
+      { ...contexts[0]!, isWicket: true, wicketType: 'bowled', dismissedPlayerName: 'Arun' },
+    ]);
+    expect(wicketBatch.body.messages[1].content).toContain(
+      'bowler: Ravi, batter: Arun, result: WICKET, out: Arun, type: bowled',
+    );
+    expect(wicketBatch.results.get(11631)?.source).toBe('ai');
+  });
 });

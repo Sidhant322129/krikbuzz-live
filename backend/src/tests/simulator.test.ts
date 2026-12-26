@@ -113,6 +113,82 @@ describe('MatchSimulatorService lifecycle & reliability', () => {
     expect(status.gapsOverThreshold).toBeGreaterThanOrEqual(1);
     expect(status.maxObservedGapMs).toBeGreaterThanOrEqual(25);
   });
+
+  it('records lease, DB, tick p95, wake-lag timing diagnostics and honors short not_due retryAfterMs', async () => {
+    let calls = 0;
+    const sim = createMatchSimulatorService({
+      enabled: true,
+      intervalMs: 100,
+      matchId: 'demo',
+      logger: silentLogger,
+      runTick: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            applied: false,
+            reason: 'not_due',
+            retryAfterMs: 20,
+            leaseWaitMs: 3,
+            dbDurationMs: 14,
+          };
+        }
+        return {
+          applied: true,
+          seq: 1,
+          leaseWaitMs: 0,
+          dbDurationMs: 18,
+        };
+      },
+    });
+
+    sim.start();
+    await new Promise((r) => setTimeout(r, 190));
+    await sim.stop();
+
+    const status = sim.getStatus();
+    expect(status.notDueRetries).toBeGreaterThanOrEqual(1);
+    expect(status.totalCommitted).toBeGreaterThanOrEqual(1);
+    expect(status.maxLeaseWaitMs).toBe(3);
+    expect(status.maxDbMs).toBeGreaterThanOrEqual(14);
+    expect(status.p95TickDurationMs).toBeGreaterThanOrEqual(0);
+    expect(status.lastWakeLagMs).not.toBeNull();
+  });
+
+  it('schedules the exact 15ms not_due retry via setTimeout instead of clamping to 50ms', async () => {
+    vi.useFakeTimers();
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      let calls = 0;
+      const sim = createMatchSimulatorService({
+        enabled: true,
+        intervalMs: 2500,
+        matchId: 'demo',
+        logger: silentLogger,
+        runTick: async () => {
+          calls += 1;
+          if (calls === 1) return { applied: false, reason: 'not_due', retryAfterMs: 15 };
+          if (calls === 2) return { applied: false, reason: 'not_due', retryAfterMs: 5 };
+          return { applied: true, seq: 1 };
+        },
+      });
+
+      sim.start();
+      await vi.advanceTimersByTimeAsync(2500); // call 1 -> schedules 15ms
+      await vi.advanceTimersByTimeAsync(15); // call 2 -> retryAfterMs 5 clamps to 15ms
+      await vi.advanceTimersByTimeAsync(15); // call 3 -> applied true
+      await sim.stop();
+
+      expect(calls).toBe(3);
+      const delays = timeoutSpy.mock.calls.map((c) => Number(c[1]));
+      expect(delays).toContain(15);
+      expect(delays.filter((d) => d === 15).length).toBeGreaterThanOrEqual(2);
+      expect(sim.getStatus().notDueRetries).toBe(2);
+      expect(sim.getStatus().totalCommitted).toBe(1);
+    } finally {
+      timeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('GET /api/matches/:id/scorecard', () => {

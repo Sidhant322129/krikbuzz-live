@@ -229,20 +229,31 @@ export function cloudflareBatchFormat(batch: readonly CommentaryContext[]) {
     const outcome: string[] = [];
     if (ball.freeHitDelivery) outcome.push('free hit');
     if (ball.batterRuns) {
-      outcome.push(ball.boundaryType === 'none' ? ball.batterRuns + ' off bat' : ball.boundaryType);
+      outcome.push(
+        ball.boundaryType === 'none'
+          ? ball.batterRuns + (ball.batterRuns === 1 ? ' run off bat' : ' runs off bat')
+          : ball.boundaryType + ' (' + ball.batterRuns + ' runs)',
+      );
     }
     if (ball.extraType !== 'none') {
       outcome.push(ball.extraType.replace('_', ' ') + ' (' + ball.extraRuns + ' extra)');
     }
     if (ball.isWicket) {
       outcome.push(
-        'WICKET ' +
+        'WICKET, out: ' +
           (ball.dismissedPlayerName || ball.batterName) +
-          ' ' +
+          ', type: ' +
           (ball.wicketType ?? 'out').replace('_', ' '),
       );
-    } else if (!ball.totalRuns) outcome.push('dot ball');
-    return [keys[index], ball.bowlerName + ' to ' + ball.batterName + ': ' + outcome.join(', ')];
+    } else if (!ball.totalRuns) {
+      outcome.push('dot ball (0 runs)');
+    }
+    // Explicit role labels prevent micro models from putting the bowler in the batting subject slot.
+    const roleText =
+      ball.isWicket && ball.wicketType !== 'run_out'
+        ? 'bowler: ' + ball.bowlerName + ', batter: ' + ball.batterName
+        : 'batter: ' + ball.batterName + ', bowler: ' + ball.bowlerName;
+    return [keys[index], roleText + ', result: ' + outcome.join(', ')];
   });
   return {
     keys,
@@ -251,7 +262,7 @@ export function cloudflareBatchFormat(batch: readonly CommentaryContext[]) {
       batch.length +
       ' separate cricket calls. Return a flat JSON object with keys ' +
       keys.join(', ') +
-      '. For each key write one short sentence (5-10 words) stating only that outcome. Mention a dismissal only for WICKET. No other facts, scores, overs or shot details.',
+      '. For each key write one short sentence (5-10 words) stating only that result. The batter hits, scores or defends; the bowler bowls, concedes or dismisses. Never swap batter and bowler. Mention a dismissal only for WICKET. No other facts, players, edges, drops, appeals, reviews, scores, overs or shot details.',
     prompt: JSON.stringify(Object.fromEntries(facts)),
     jsonSchema: {
       type: 'object',
@@ -262,6 +273,69 @@ export function cloudflareBatchFormat(batch: readonly CommentaryContext[]) {
   };
 }
 
+/**
+ * Checks whether a flat JSON object string contains duplicate top-level property names
+ * without being fooled by colons or quotes embedded inside commentary prose strings.
+ */
+function hasDuplicateTopLevelKeys(raw: string): boolean {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let lastString: string | null = null;
+  let expectingKey = false;
+  const seenKeys = new Set<string>();
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      if (depth === 1 && expectingKey) {
+        let j = i + 1;
+        let esc = false;
+        while (j < raw.length) {
+          const c = raw[j]!;
+          if (esc) esc = false;
+          else if (c === '\\') esc = true;
+          else if (c === '"') break;
+          j += 1;
+        }
+        try {
+          lastString = JSON.parse(raw.slice(i, j + 1)) as string;
+        } catch {
+          return true;
+        }
+        i = j;
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+      if (depth === 1) expectingKey = true;
+    } else if (ch === '}') {
+      depth -= 1;
+    } else if (ch === ':' && depth === 1 && expectingKey && lastString !== null) {
+      if (seenKeys.has(lastString)) return true;
+      seenKeys.add(lastString);
+      lastString = null;
+      expectingKey = false;
+    } else if (ch === ',' && depth === 1) {
+      expectingKey = true;
+    }
+  }
+  return false;
+}
+
 // Convert only recognized fields, without synthesizing text or guessing the order.
 // Leave malformed responses billable, but never let them reach the UI as generated lines.
 function unpackBatch(
@@ -270,13 +344,10 @@ function unpackBatch(
   keys: readonly string[],
 ): string {
   try {
+    if (hasDuplicateTopLevelKeys(raw)) return 'null';
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'null';
     const fields = Object.entries(parsed);
-    // The response is flat. Detect repeated JSON members before a last-value-wins
-    // parse could silently hide a duplicate in a text response.
-    const members = raw.match(/"(?:[^"\\]|\\.)*"\s*:/g);
-    if ((members?.length ?? 0) !== fields.length) return 'null';
     const items = [];
     for (const [key, text] of fields) {
       const ball = batch[keys.indexOf(key)];
