@@ -60,6 +60,11 @@ npm run db:seed -w @krikbuzz/backend
 | `AI_COMMENTARY_BATCH_WAIT_MS` | `16000` (aligned with `6 × 2500ms` cadence) |
 | `AI_COMMENTARY_POLL_MS` | `1000` |
 | `REDIS_KEY_PREFIX` | Optional namespace prefix (default `krikbuzz:`) isolating Pub/Sub, chat rate limiter, leader lease, and distributed AI quota keys |
+| `APP_ORIGIN` | Optional comma-separated allowed WS origins (same-origin upgrades are always permitted; CLI clients omitting `Origin` remain supported) |
+| `SIMULATOR_STALL_THRESHOLD_MS` | Default `15000` (reports `stalled: true` / `status: "degraded"` on `GET /api/health/status`) |
+| `AI_COMMENTARY_MAX_BATCH_SIZE` | Default `12` (adaptive recovery ceiling when durable backlog grows; live batches stay at `AI_COMMENTARY_BATCH_SIZE=6`) |
+| `AI_ROUTING_MODE` | `primary_only` (default) · `failover` · `secondary_only` *(commentary allowlisted ball facts only)* |
+| `AI_SECONDARY_ENABLED` | `false` (default). Requires HTTPS `AI_SECONDARY_BASE_URL`, `AI_SECONDARY_API_KEY`, `AI_SECONDARY_MODEL`, `AI_SECONDARY_RPM`, `AI_SECONDARY_RPD` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional (B2). `web-push@4.0.0` is installed in `@krikbuzz/backend`; live notifications require setting these over HTTPS |
 
 ## 5. Monitoring & Operations Through 31 January 2027
@@ -71,12 +76,12 @@ npm run db:seed -w @krikbuzz/backend
 ## 6. Post-Deploy Verification Commands (Run After Public URL Exists)
 Run the unified PowerShell workflow (read-only by default; `-AllowMutations` is strictly opt-in):
 ```powershell
-powershell -File scripts/post-deploy-verify.ps1 `
-  -BaseUrl "https://<domain>" `
-  -AllowedHosts "<domain>" `
+powershell -NoProfile -File scripts/post-deploy-verify.ps1 `
+  -BaseUrl "https://krikbuzz-live-nip0.onrender.com" `
+  -AllowedHosts "krikbuzz-live-nip0.onrender.com" `
   -RunBenchmark
 ```
-It sequentially executes `scripts/deploy-preflight.mjs`, `scripts/smoke-public.mjs`, `scripts/verify-deployed-browser.mjs` (guest nav, `320`/`390`/`768`/`1440px`, Match Time Machine, offline PWA scorecard with zero `/api` cached), and optionally `scripts/benchmark-ws-remote.mjs` (`50×30` + `12s` reconnect). See [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md) for the full preflight checklist and AI capacity analysis.
+It sequentially executes `scripts/deploy-preflight.mjs`, `scripts/smoke-public.mjs` (`redirect: 'error'`), `scripts/verify-deployed-browser.mjs` (guest nav across `320, 360, 390, 430, 768, 1024, 1440px`, Match Time Machine, offline PWA scorecard with zero `/api` cached), and optionally `scripts/benchmark-ws-remote.mjs` (`50×30`). See [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md) for the full preflight checklist, `seq 9019→9020` sleep-gap analysis, and secondary AI provider setup.
 
 Or run individual checks directly:
 ```powershell

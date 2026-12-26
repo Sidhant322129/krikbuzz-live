@@ -5,9 +5,15 @@
 - **Operational Window:** Live & continuously simulating through **31 January 2027**
 - **Health Endpoint:** `GET /api/health` → `200 {"status":"ok"}`
 - **Readiness Endpoint:** `GET /api/health/ready` → `200 {"status":"ready"}` (verifies PostgreSQL connectivity)
+- **Operational Freshness Endpoint:** `GET /api/health/status` → public-safe DB/Redis/simulator freshness (`lastCommittedSeq`, `lastBallAgeMs`, `gapsOverThreshold`, `stalled`) & AI router counts (zero secrets)
 - **Expected Simulator Cadence:** `SIMULATOR_INTERVAL_MS=2500` (1 delivery ≤ 3s under normal load)
 
-## 2. Monitoring Setup (Recommended Free-Tier)
+## 2. Always-Live Hosting & Sleep Incident (`seq 9019 → 9020`)
+- Read-only inspection on `2026-12-26` confirmed contiguous `seq 9019` (`2026-12-25T17:16:39.473Z`) → `9020` (`2026-12-26T09:50:45.052Z`) in the **same `cycleId` and `innings: 1`** — a **`59,646s` (`16h 34m 06s`)** gap caused by **Render free-instance sleep**, followed immediately by normal `~2.5s` cadence (`9021..9023`).
+- **Required owner remediation:** Move to a non-sleeping Render Web Service plan (or compatible always-on host) through **31 January 2027**. Do **not** use fake keep-alive traffic to mask sleeping instances.
+- **20-minute idle verification (after upgrading hosting):** Record `lastSeq` and timestamp, close all clients, wait 20 minutes with zero intentional traffic, then inspect `GET /api/matches/demo/balls?since=<startSeq>`. Expect `~480` contiguous balls with max gap `<= 3s` (including across cycles).
+
+## 3. Monitoring Setup
 - **Uptime Ping:** Configure an external HTTP monitor (e.g. UptimeRobot / BetterStack) polling `GET /api/health` every 5 minutes, with alert email on 2 consecutive non-200 responses.
 - **Readiness Check:** Daily check of `GET /api/health/ready` and `GET /api/matches/demo/scorecard` to verify `lastSeq` is advancing.
 - **Log Signals to Watch:**
@@ -35,14 +41,14 @@
 
 ## 4. Public Post-Deploy Verification Command
 ```powershell
-$env:SMOKE_BASE_URL = "https://<your-service>.onrender.com"
-$env:SMOKE_ALLOWED_HOSTS = "<your-service>.onrender.com"
-node scripts/smoke-public.mjs
+powershell -NoProfile -File .\scripts\post-deploy-verify.ps1 `
+  -BaseUrl "https://krikbuzz-live-nip0.onrender.com" `
+  -AllowedHosts "krikbuzz-live-nip0.onrender.com" `
+  -RunBenchmark
 ```
-To run the 50-client `wss://` benchmark after warm-up:
+For the standalone 12-second public reconnect recovery test:
 ```powershell
-$env:WS_URL = "wss://<your-service>.onrender.com/ws?matchId=demo&since=<current-lastSeq>"
-$env:WS_CLIENTS = "50"
-$env:WS_DELIVERIES = "30"
-node scripts/benchmark-ws-remote.mjs
+$env:WS_URL = "wss://krikbuzz-live-nip0.onrender.com/ws?matchId=demo"
+$env:HTTP_ORIGIN = "https://krikbuzz-live-nip0.onrender.com"
+node scripts/benchmark-ws-remote.mjs --reconnect-check
 ```

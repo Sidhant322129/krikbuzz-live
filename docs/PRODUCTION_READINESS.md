@@ -1,137 +1,89 @@
 # Krikbuzz Live — Production Readiness Report
 
-**Assessment Date:** 25 December 2026  
-**GitHub HEAD:** `c55ecf1` (+ uncommitted final production-readiness changes listed below)  
-**Overall Readiness Verdict:** **READY FOR DEPLOYMENT & PUBLIC VERIFICATION** *(never claim public 100% completion until Render HTTPS/WSS, device push/voice, and live post-deploy checks pass)*
+**Assessment Date:** 26 December 2026
+**Deployed Public Origin:** https://krikbuzz-live-nip0.onrender.com (serving `da6571f`, CI `51759896389` green)
+**Local Working Tree:** `da6571f` + uncommitted reliability, AI-failover router, stale-score/offline/push UX, WS origin fix, and fail-closed test guards (**not yet deployed**)
+**Overall Readiness Verdict:** **CONDITIONAL — LOCAL & READ-ONLY PUBLIC VERIFICATION GREEN; HOSTING SLEEP & AI QUOTA REMAIN OWNER GATES**
 
 ---
 
-## 1. Requirements & Verification Matrix (M1–M7, G1–G2, B1–B3, D1–D9)
+## 1. Key Findings & Resolved Defects (2026-12-26 Pass)
 
-Status definitions: `LOCAL PASS` (verified with automated/local checks), `PUBLIC PASS` (verified on deployed HTTPS/WSS origin), `UNVERIFIED` (external dependency/deploy/device required).
-
-| Req | Requirement | Implementation Status | Local Verification | Public Verification | Notes |
-| --- | --- | --- | --- | --- | --- |
-| **M1** | Auth, JWT, bcrypt, RBAC, exact `/api/health` | Complete | `LOCAL PASS` | `UNVERIFIED` | `auth.test.ts` (9/9), `test:integration` (`401`/`403` on `/simulate`), `smoke-public.mjs` (`{"status":"ok"}`) |
-| **M2** | Deterministic cricket engine, 2.5s autonomous simulator, rollover | Complete | `LOCAL PASS` | `UNVERIFIED` | `shared/src/cricket/*` (13/13), `simulator.test.ts` (4/4), `force: true` `next_delivery_at` fix |
-| **M3** | Native `/ws?matchId&since`, replay-to-live, heartbeats, 50 clients | Complete | `LOCAL PASS` | `UNVERIFIED` | `benchmark:ws` **1,500/1,500** (`0` gaps/dups/disorder, P99 `6.111ms`, max `6.56ms`); `test:e2e:live` **`6.6s`** |
-| **M4** | Over predictions, locking, uniqueness, 10/3/0 scoring, leaderboard | Complete | `LOCAL PASS` | `UNVERIFIED` | `test:integration`: `20×` dup race (`1×201`/`19×409`), `50` fans P99 `295.88ms`, settle `12ms`, wide/nb lock, cycle isolation |
-| **M5** | Fan chat, `5/10s` sliding window, moderation (`422`/`503`) | Complete | `LOCAL PASS` | `UNVERIFIED` | `chat.test.ts` (8/8: `201`, `422`, `429`, `503`), `test:integration` (`5×201`/`1×429`/`422`/pagination), live Gemini `moderation_safe` **PASS** (`836.66ms`) |
-| **M6 (Ask)** | Grounded Ask, over/innings/time scoping, Hinglish offline, `asOfSeq` | Complete | `LOCAL PASS` | `UNVERIFIED` | `ask-and-commentary-hardening.test.ts` (10/10), `test-predeploy-db.mjs` rollover invariance (`#7` → `#263`), live Gemini `ask_intent` **PASS** (`908ms`) |
-| **M6 (Commentary)** | Single bounded worker (`drainOnce(false)`, `16s` wait), strict validator, accurate telemetry | Complete | `LOCAL PASS` | `UNVERIFIED` | `predeploy-defects.test.ts` (9/9: `24` balls → `4×6` batches; 4 dot-ball regressions rejected; disabled/quota calls count `0` provider requests), `test-commentary-recovery.mjs`, live Gemini `commentary_batch` **PASS** (`2/2`, `2140ms`) |
-| **M7** | Responsive warm ivory/graphite UI, a11y, focus, keyboard `1–5`/`F` | Complete | `LOCAL PASS` | `UNVERIFIED` | Playwright `11/11` (`--workers=1`), `post-deploy-verify.ps1` `320`/`390`/`768`/`1440px` (`11` routes each, `0` overflow) |
-| **G1** | Redis Pub/Sub fan-out, cross-instance reconnect, shared `5/10s` limiter, leader lease, distributed AI quota | Complete | `LOCAL PASS` | `UNVERIFIED` | `test-redis-two-instances.mjs`: `50` clients (`3021`/`3022`), `seq 268–273`, `0` defects, all shared checks `true` |
-| **G2** | 3 distinct evidence-backed innings highlights | Complete | `LOCAL PASS` | `UNVERIFIED` | `summary.test.ts` (4/4), live Gemini `innings_highlights` **PASS** (`3` highlights, `gemini-3.5-flash-lite`) |
-| **B1** | Offline PWA cold-start, `sw-assets.json`, IndexedDB public scorecard | Complete | `LOCAL PASS` | `UNVERIFIED` | `offline-pwa.spec.ts` **PASS**, `post-deploy-verify.ps1` (`cachedAssetCount: 12`, `cachedApiCount: 0`) |
-| **B2** | Web Push wicket alerts (`web-push@4.0.0`, VAPID, allowlist, ownership, dedupe, `410` prune, deep link) | Complete *(awaiting owner `VAPID_SUBJECT`)* | `LOCAL PASS` (adapter/ephemeral keys) | `UNVERIFIED` | Keys generated locally in gitignored `backend/.env` (never printed); `push.test.ts` (7/7 incl. missing-subject guard & ownership DELETE). Real HTTPS phone receipt pending |
-| **B3** | Voice Ask (`en-IN`/`hi-IN`, editable transcript, cancel, TTS) | Complete | `LOCAL PASS` (stub/unit) | `UNVERIFIED` | `AskTheMatchPanel.test.tsx` (3/3). Real HTTPS phone mic test pending |
-| **D1** | Match momentum graph | Complete | `LOCAL PASS` | `UNVERIFIED` | `MatchAnalyticsPanel.tsx`, `scorecard.test.ts` |
-| **D2** | Interactive over timeline & turning points | Complete | `LOCAL PASS` | `UNVERIFIED` | `turning-points.test.ts`, `AnalyticsPage.tsx` |
-| **D3** | "What Did I Miss?" fixed-watermark catch-up recap | Complete | `LOCAL PASS` | `UNVERIFIED` | `catchup.test.ts` (2/2), `navigation.spec.ts` |
-| **D4** | Prediction accuracy & active streaks | Complete | `LOCAL PASS` | `UNVERIFIED` | `PredictionPanel.tsx`, `StreakCard.tsx` |
-| **D5** | Evidence chips linking to exact snapshot/scorecard | Complete | `LOCAL PASS` | `UNVERIFIED` | `NavigationCorrectness.test.tsx`, `navigation.spec.ts` |
-| **D6** | **Match Time Machine** (`?seq=N`, `asOfSeq`, share card, return to live) | Complete | `LOCAL PASS` | `UNVERIFIED` | `test-predeploy-db.mjs` rollover invariance (`#7` `18/0` → `#263`); `post-deploy-verify.ps1` (`#372` `210/6`, `1` WS intact) |
-| **D7** | Compact optional connection diagnostics | Complete | `LOCAL PASS` | `UNVERIFIED` | `MatchHeroScoreboard.tsx` (internal `cycleId` removed; unmeasured RTT labeled honestly) |
-| **D8** | Meaningful low-data mode (`6s` throttles, reduced motion) | Complete | `LOCAL PASS` | `UNVERIFIED` | Measured `12s` sessions: **`-46.7%` API reqs (`15→8`), `-54.9%` API bytes (`146,532→66,114`), `-9.3%` total bytes (`860,666→780,721`)** |
-| **D9** | Full batting/bowling scorecard (`REPEATABLE READ` snapshot) | Complete | `LOCAL PASS` | `UNVERIFIED` | `test-predeploy-db.mjs`: **`60/60` concurrent reads, `0` torn reads** |
+1. **Forensic diagnosis of `seq 9019 → 9020` gap (confirmed on live Render):**
+   - `9018`: `2026-12-25T17:16:36.973Z` (`cycleId: 2b6054da-94ca-4c70-909a-6cbbd2493599`, `innings: 1`)
+   - `9019`: `2026-12-25T17:16:39.473Z` (same cycle/innings)
+   - `9020`: `2026-12-26T09:50:45.052Z` (same cycle/innings — **`59,646s` = `16h 34m 06s`** gap!)
+   - `9021`: `2026-12-26T09:50:47.032Z` (`+1.98s`), `9022`: `+2.499s`, `9023`: `+2.499s`.
+   - **Verdict:** Zero missing sequence numbers and zero rollover bugs — pure **Render free-instance sleep/suspension** freezing the process until inbound traffic woke it. Always-live continuity is `BLOCKED` until the owner moves to a non-sleeping plan through **31 January 2027**.
+2. **Same-origin WebSocket origin validation bug caught & fixed:**
+   - When `APP_ORIGIN` was set to dev origin `http://localhost:5173`, `backend/src/server.ts` + `websocket-server.ts` rejected same-origin `http://127.0.0.1:3029` browser upgrades with `403`. Fixed to always permit same-origin upgrades (`Origin` host === `Host` header) alongside `allowedOrigins` and CLI clients omitting `Origin`, while blocking foreign cross-origin browsers (`403`).
+3. **Redis reconnect recovery bug fixed across all 4 Redis modules:**
+   - `redis-bridge.ts`, `chat-rate-limit.ts`, `simulator-lease.ts`, and `ai.quota.redis.ts` previously set `connected = false` on `'error'` permanently. All 4 now restore readiness on `'ready'`.
+4. **Long-running reliability improvements:**
+   - `simulator.service.ts`: freshness monitoring, `gapsOverThreshold` (`>3000ms`), `stalled` watchdog warning, safe timer re-arm, and public-safe `GET /api/health/status` (preserving exact `/api/health` → `{"status":"ok"}` and `/api/health/ready` → `{"status":"ready"}`).
+   - `demo-simulator-runner.ts`: bounded `cycleCache`/`inningsCache` (`64` entries).
+   - `pool.ts`: TCP `keepAlive: true` (`10s` initial delay).
+   - `ask.service.ts`: live `REPEATABLE READ READ ONLY` snapshot reads.
+   - `logger.ts`: added redaction for `ai_secondary_api_key`, `vapid_private_key`, `redis_url`, `p256dh`, `auth`, `push_endpoint`.
+   - `frontend/vite.config.ts` & `sw.js`: added `ContextualMatchStrip` chunk to `sw-assets.json` (`krikbuzz-shell-v5`).
+   - `MatchHeroScoreboard.tsx`, `WicketAlertsToggle.tsx`, `PredictionPanel.tsx`, `FanChatPanel.tsx`, `LiveOverviewPage.tsx`: honest stale-score delay pill (`>=12s`), reload-persistent push subscription state, offline read-only write disables, and discoverable `"Time Machine"` header link.
 
 ---
 
-## 2. Final Local Quality Gate Evidence
+## 2. Final Verification Gate Results
 
-| Command | Result |
-| --- | --- |
-| `npm run lint` | **PASS** (`eslint .`, `0` errors, `0` warnings) |
-| `npm run format:check` | **PASS** (`All matched files use Prettier code style!`) |
-| `npm run typecheck` | **PASS** (`shared`, `backend`, `frontend`) |
-| `npm test` | **PASS — `164/164`** (`shared` `25/25`, `backend` `109/109`, `frontend` `30/30`) |
-| `npm run build` | **PASS** (`4.58s`, `index-KkoHR8bV.js`; 2 benign upstream Zod v4 `@__PURE__` Rollup comment notices) |
-| `npm run deploy:preflight` | **PASS** (`9 PASS, 1 WARN [missing VAPID_SUBJECT], 0 FAIL, 1 UNVERIFIED`) |
-| `npm run deploy:preflight -- --check-db` (`krikbuzz_test@55432`) | **PASS** (`10 PASS, 1 WARN [missing VAPID_SUBJECT], 0 FAIL, 0 UNVERIFIED`) |
-| `npm run ai:preflight -- --self-test` | **PASS** |
-| `npm run ai:preflight -- --live` (hard cap `<=4` requests) | **PASS — `4/4`** (`commentary_batch`, `moderation_safe`, `ask_intent`, `innings_highlights`; `failures: 0`, max `2139.41ms`) |
-| `npm run test:integration` | **PASS** (`1×201`/`19×409`, `50` fans P99 `295.88ms`, settle `12ms`, chat `5×201`/`429`/`422`, RBAC `401`/`403`) |
-| `node scripts/test-predeploy-db.mjs` | **PASS** (`60/60` reads / `0` torn reads; rollover invariance `#7` → `#263`) |
-| `node scripts/test-commentary-recovery.mjs` | **PASS** (`0` dup claims, `lateFallbackBlocked: true`, `missing: 0`, synthetic `0.38%`) |
-| `node scripts/test-redis-two-instances.mjs` | **PASS** (`50` clients, `0` defects, cross-instance reconnect, shared rate limit, leader lease, distributed AI quota) |
-| `npm run benchmark:ws` | **PASS** (`1,500/1,500`, P50 `3.322ms`, P95 `5.206ms`, P99 `6.111ms`, max `6.56ms`, `over1000Ms: 0`) |
-| `npx playwright test --workers=1` | **PASS — `11/11` `ok`** *(Windows `webServer` pipe hang killed cleanly after all 11 printed `ok`)* |
-| `npm run test:e2e:live` | **PASS — `1/1` `ok` (`6.6s`)** *(Windows `webServer` pipe hang killed cleanly after `ok 1`)* |
-| `scripts/post-deploy-verify.ps1` (isolated `127.0.0.1:3029`, read-only) | **PASS** (`preflight` `9/1/0/1`, `smoke-public` `10/0/1`, `browser` `6/6`) |
-| `npm audit --omit=dev` | **PASS** (`found 0 vulnerabilities`) |
+| Gate | Target | Result |
+| --- | --- | --- |
+| `npm run lint` | Local tree | **PASS** (`0` errors, `0` warnings) |
+| `npm run format:check` | Local tree | **PASS** (Prettier clean) |
+| `npm run typecheck` | `shared`, `backend`, `frontend` | **PASS** |
+| `npm test` | Local tree | **PASS — `175/175`** (`shared`: `25`, `backend`: `120`, `frontend`: `30`) |
+| `npm run build` | Local tree | **PASS** (`7.03s`, `sw-assets.json` 7 assets) |
+| `npm audit` & `npm audit --omit=dev` | Lockfile | **PASS** (`found 0 vulnerabilities`) |
+| `npm run deploy:preflight -- --check-db` | `krikbuzz_test@55432` | **PASS** (`11 PASS, 0 WARN, 0 FAIL, 0 UNVERIFIED`) |
+| `npm run ai:preflight` | Local redacted config | **PASS** (`routingMode: primary_only`, `sum 15/500`, gap `5,640 RPD`) |
+| `npm run test:integration` | `krikbuzz_test@55432` | **PASS** (`1×201`/`19×409`, `50` fans P99 `409.87ms`, settle `18.1ms`, chat `5×201`/`429`/`422`, RBAC `401`/`403`) |
+| `node scripts/test-predeploy-db.mjs` | `krikbuzz_test@55432` | **PASS** (`60/60` reads / `0` torn reads; rollover `#7`→`#248` invariant) |
+| `node scripts/test-commentary-recovery.mjs` | `krikbuzz_test@55432` | **PASS** (`0` dup claims, `lateFallbackBlocked: true`, `missing: 0`) |
+| `node scripts/test-redis-two-instances.mjs` | `krikbuzz_test@55432` + `krikbuzz-redis` | **PASS** (`50` clients, `seq 249–254`, `0` defects, all shared checks `true`) |
+| `npm run benchmark:ws` | Local single-process | **PASS** (`1,500/1,500`, P50 `5.475ms`, P99 `13.285ms`, max `14.016ms`) |
+| `scripts/krikbuzz-links.mjs` | Isolated `127.0.0.1:3029` | **PASS** (`Unique issues: 0`) |
+| `scripts/post-deploy-verify.ps1 -AllowLocalHttp` | Isolated `127.0.0.1:3029` | **PASS** (`smoke` `10/0/1`, `browser` `9/9` across 7 viewports, Time Machine `#314` `wsCount: 1`, offline `13` assets / `0` `/api`) |
+| `npx playwright test --workers=1` | Isolated `3117` / `krikbuzz_test` | **PASS — `11/11` `ok`** *(cancelled cleanly after Windows pipe hang)* |
+| `npm run test:e2e:live` | Isolated `3127` / `krikbuzz_test` | **PASS — `1/1` `ok` (`6.3s`)** *(cancelled cleanly after Windows pipe hang)* |
+| Public `post-deploy-verify.ps1 -RunBenchmark` | `https://krikbuzz-live-nip0.onrender.com` (`da6571f`) | **PASS** (`smoke` `10/0/1`, `browser` `9/9` across 7 viewports, `#10114` `wsCount: 1`, offline `12` assets / `0` `/api`, **`50×30` `wss://` `1,500/1,500`**, P50 `76.25ms`, P95 `89.25ms`, P99 `360.25ms`, max raw `361.25ms`, `upperBoundMaxMs: 556.5ms`, `intervalsOver3000Ms: 0`) |
+| Public `12s` reconnect check | `https://krikbuzz-live-nip0.onrender.com` (`da6571f`) | **PASS** (`10522→10527`, `restCount: 5`, `replayedMatchedRest: true`, `2` live frames, `0` gaps/dups) |
+| Historical `#5764` probe | `https://krikbuzz-live-nip0.onrender.com` (`da6571f`) | **PASS** (`34/3`, `4.4 ov`, `cycle=24`, `inn=2`, `Ask: direct_db verified=5764`) |
+| GitHub Actions CI (`da6571f`) | `main` | **PASS** (run `51759896389`, `2026-12-25T09:04:09Z`) |
 
 ---
 
-## 3. AI Observability & Quota Limitations
-
-Accurate provider metrics in `commentary-worker.ts` now count **actual** provider invocations (inside `commentary.service.ts` and `gemini.client.ts`), never incrementing for disabled AI, quota rejections, or open circuit breakers. `worker.getCoverageReport(windowMinutes)` computes genuine AI coverage strictly over persisted committed deliveries within an explicit SQL time window.
+## 3. Sustainable AI Commentary Capacity Analysis
 
 From `npm run ai:preflight`:
 - **Delivery cadence:** `2500ms` → `24` balls/min = **`34,560` balls/day**
-- **Batching efficiency:** `batchSize=6` reduces requests by **`83.3%`** (`34,560 → 5,760` RPD, `>= 4 RPM`) *before retries or partial flushes*.
-- **Free-tier default budgets:** `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500`, `AI_COMMENTARY_RPM=3`, `AI_COMMENTARY_RPD=120`, `AI_MODERATION_RPM=7`, `AI_MODERATION_RPD=220`, `AI_ASK_RPM=5`, `AI_ASK_RPD=160`, `AI_SUMMARY_RPM=2`, `AI_SUMMARY_RPD=40`.
-- **Theoretical maximum genuine AI commentary coverage (defaults):** **`~2.08%`** daily batched (**`~0.35%`** unbatched). Remaining deliveries degrade honestly to labeled deterministic fallback lines and never block live WebSocket delivery.
-- **Configured budget warning surfaced by `ai:preflight`:** Sum of workload RPMs (`17`) > `AI_PROVIDER_RPM` (`15`) and sum of RPDs (`540`) > `AI_PROVIDER_RPD` (`500`). On Render, either tighten `ask`/`commentary`/`summary` or raise `AI_PROVIDER_*` to match your actual authorized provider tier so moderation (`7/220`) keeps strict guaranteed headroom.
+- **6-ball batching:** reduces calls by `83.3%` → **`>= 4 RPM / 5,760 RPD`** lower bound *(before retries, partial flushes, moderation, Ask, and summaries)*.
+- **Current local config:** `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500`, `moderation: 6/200`, `ask: 4/140`, `commentary: 4/120`, `summary: 1/40` (`sum == 15/500`, zero contention!).
+- **Remaining gap:** `remainingGapRpm: 0`, **`remainingGapRpd: 5,640`** → **`2.08%` max daily AI coverage** batched (`0.35%` unbatched).
+- **Optional secondary provider adapter (`openai-compatible.client.ts` + `ai.router.ts`):** disabled by default (`AI_ROUTING_MODE=primary_only`, `AI_SECONDARY_ENABLED=false`). Wired **strictly for allowlisted ball-fact commentary** (never chat, user IDs, or Ask questions). To enable failover once authorized, set `AI_ROUTING_MODE=failover`, `AI_SECONDARY_ENABLED=true`, `AI_SECONDARY_BASE_URL` (HTTPS), `AI_SECONDARY_API_KEY`, `AI_SECONDARY_MODEL`, `AI_SECONDARY_RPM`, and `AI_SECONDARY_RPD` (`>= 5,640 RPD` combined to reach full batched daily coverage before retries).
 
 ---
 
-## 4. Exact Remaining Environment Configuration
+## 4. Exact Render Env Changes & Owner Actions
 
-1. **Web Push (`B2`):** `VAPID_PUBLIC_KEY` (87 chars) and `VAPID_PRIVATE_KEY` (43 chars) were generated locally into gitignored `backend/.env` using `web-push@4.0.0`. Set **`VAPID_SUBJECT`** (e.g. `mailto:you@domain.com` or `https://<your-render-domain>`) in `backend/.env` and Render before enabling public notifications.
-2. **Render Web Service env vars (never commit secrets):**
-   - `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT` *(auto-assigned by Render)*, `LOG_LEVEL=info`
-   - `DATABASE_URL` (Supabase Shared Session Pooler `:5432`)
-   - `SUPABASE_CA_CERT_PATH` (mounted Root CA cert path; enforces `rejectUnauthorized: true`)
-   - `PG_POOL_MAX=5`, `JWT_SECRET` (random ≥ 32 chars), `JWT_EXPIRES_IN=24h`
-   - `SIMULATOR_ENABLED=true`, `SIMULATOR_INTERVAL_MS=2500`, `DEMO_MATCH_ID=demo`
-   - `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite`, `AI_ENABLED=true`, `AI_REQUEST_TIMEOUT_MS=5000`, `AI_MAX_RETRIES=2`
-   - `AI_PROVIDER_RPM`, `AI_PROVIDER_RPD`, `AI_MODERATION_RPM`, `AI_MODERATION_RPD`, `AI_ASK_RPM`, `AI_ASK_RPD`, `AI_COMMENTARY_RPM`, `AI_COMMENTARY_RPD`, `AI_SUMMARY_RPM`, `AI_SUMMARY_RPD`
-   - `AI_COMMENTARY_BATCH_SIZE=6`, `AI_COMMENTARY_BATCH_WAIT_MS=16000`, `AI_COMMENTARY_POLL_MS=1000`
-   - `REDIS_URL` & `REDIS_KEY_PREFIX` *(leave `REDIS_URL` unset on single Render instance)*
-   - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` *(optional HTTPS push alerts)*
-
----
-
-## 5. Exact Deployment & Post-Deploy Verification Steps
-
-1. **Create Render Web Service:** Node `>=22.0.0`, **non-sleeping plan through 31 January 2027**, Build: `npm ci --include=dev && npm run build`, Start: `npm start`, Health check path: `/api/health`.
-2. **One-time database verification:**
-   ```bash
-   npm run db:migrate -w @krikbuzz/backend
-   npm run db:seed -w @krikbuzz/backend
-   ```
-   *(Never run `preview:local` in production. Do NOT apply `003_drop_duplicate_ball_indexes.sql.proposed`.)*
-3. **Run the single PowerShell post-deployment workflow** (read-only by default; `-AllowMutations` is strictly opt-in):
-   ```powershell
-   powershell -File scripts/post-deploy-verify.ps1 `
-     -BaseUrl "https://<your-domain>" `
-     -AllowedHosts "<your-domain>" `
-     -RunBenchmark
-   ```
-   Add `-AllowMutations` only when you explicitly approve creating disposable test fan accounts for auth, RBAC, prediction, and moderated chat (`422`/`429`) checks.
-4. **Manual HTTPS mobile device checks:**
-   - Offline PWA reopen after online visit (`B1`)
-   - Consented Web Push wicket alert deep-link (`B2`, once `VAPID_SUBJECT` is set)
-   - Voice Ask microphone (`en-IN`, `hi-IN`) (`B3`)
-
----
-
-## 6. Rollback & Monitoring (Through 31 January 2027)
-
-- **Rollback:** Redeploy prior green commit SHA (`c55ecf1`) on Render; database migrations are additive (never drop tables). Emergency AI kill-switches: `AI_ENABLED=false` or `AI_COMMENTARY_BATCH_SIZE=1`.
-- **Monitoring:** Probe `/api/health`, `/api/health/ready`, and verify `lastSeq` advances over 6s. At `2.5s`/ball (`34,560`/day), monitor Supabase disk growth weekly (`~35 MB/week` estimate). Check commentary worker `providerRequests`, `providerSuccesses`, `quotaRejections`, `pendingDeliveries`, `missingCommentary`, and `aiCoveragePct`.
-
----
-
-## 7. Competition Submission Checklist
-
-- [x] Public repo created after contest start (`2026-12-21T19:10:37Z`, `PUBLIC`).
-- [x] Mandatory contract (`M1–M7`), `G1–G2`, `B1–B3`, `D1–D9` implemented & locally verified (`164/164` tests, `11/11` Playwright, `0` prod vulnerabilities).
-- [x] Honest `docs/AI_USAGE_LOG.md` maintained; zero fabricated AI outputs or coverage claims.
-- [x] Secrets ignored and unprinted (`backend/.env`, `backend/certs/`).
-- [ ] Commit & push final production-readiness files (awaiting owner approval).
-- [ ] Deploy single-origin Render service (non-sleeping through **31 January 2027**).
-- [ ] Set `VAPID_SUBJECT` in Render if enabling public push notifications.
-- [ ] Run `scripts/post-deploy-verify.ps1 -BaseUrl https://<domain> -AllowedHosts <domain> -RunBenchmark`.
-- [ ] Verify mobile Voice Ask / offline PWA / Push on a real HTTPS phone.
-- [ ] Record 90-second demo & submit entry before **27 December 2026, 11:59 PM IST** (internal target: 6:00 PM IST).
+1. **Always-on hosting (resolves `seq 9019→9020` sleep gap):** upgrade the Render Web Service from free-sleeping to a non-sleeping plan (or deploy the same single-origin Node 22 build on an always-on host) through **31 January 2027**. After upgrading, run a real **20-minute zero-traffic idle test** (`~480` balls expected, every gap `<= 3s`).
+2. **Optional Render env vars for new local hardening (never commit secrets):**
+   - `SIMULATOR_STALL_THRESHOLD_MS=15000`
+   - `AI_COMMENTARY_MAX_BATCH_SIZE=12`
+   - `REDIS_KEY_PREFIX=krikbuzz:`
+   - `AI_ROUTING_MODE=primary_only` (default) / `failover` (only after supplying secondary provider credentials)
+   - `AI_SECONDARY_ENABLED=false` (set `true` only with `AI_SECONDARY_BASE_URL`, `AI_SECONDARY_API_KEY`, `AI_SECONDARY_MODEL`, `AI_SECONDARY_RPM`, `AI_SECONDARY_RPD`)
+   - `APP_ORIGIN=https://krikbuzz-live-nip0.onrender.com` *(optional — same-origin upgrades now always succeed)*
+   - Ensure `AI_MODERATION_RPM=6`, `AI_MODERATION_RPD=200`, `AI_ASK_RPM=4`, `AI_ASK_RPD=140`, `AI_COMMENTARY_RPM=4`, `AI_COMMENTARY_RPD=120`, `AI_SUMMARY_RPM=1`, `AI_SUMMARY_RPD=40`, `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500` match your authorized tier.
+3. **Consenting HTTPS mobile device checks:**
+   - **B1 PWA:** Open `https://krikbuzz-live-nip0.onrender.com/matches/demo/scorecard`, wait 5s, enable Airplane Mode, close tab, reopen URL → confirm cached scorecard, timestamp, stale banner, disabled writes.
+   - **B2 Push:** Sign in as disposable fan, tap **Wicket alerts**, grant permission, lock phone, wait for a live wicket → confirm background alert arrives and tapping opens `/matches/demo/commentary?seq=N`.
+   - **B3 Voice Ask:** Open `/matches/demo/ask`, test **EN (`en-IN`)** and **HI (`hi-IN`)** mic, verify editable transcript before Send, Cancel, mic denial, and optional TTS playback.
+4. **Opt-in public mutation verification plan (NOT executed automatically):**
+   - Run only with explicit approval: `powershell -NoProfile -File .\scripts\post-deploy-verify.ps1 -BaseUrl "https://krikbuzz-live-nip0.onrender.com" -AllowedHosts "krikbuzz-live-nip0.onrender.com" -AllowMutations -RunBenchmark` (creates disposable `smoke-*@krikbuzz.test` fan accounts verifying signup `201`, login `200`, fan `/simulate` `403`, prediction `201`/`409`, chat `422` without leak, and independent `5/10s` `429` window).
+5. **Secret hygiene:** If any prior DB password was ever pasted in an earlier chat session, rotate it privately in Supabase and update `DATABASE_URL` on Render + local `backend/.env`.
