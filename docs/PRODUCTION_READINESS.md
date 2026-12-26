@@ -37,7 +37,7 @@
 | `npm run lint` | Local tree | **PASS** (`0` errors, `0` warnings) |
 | `npm run format:check` | Local tree | **PASS** (Prettier clean) |
 | `npm run typecheck` | `shared`, `backend`, `frontend` | **PASS** |
-| `npm test` | Local tree | **PASS — `175/175`** (`shared`: `25`, `backend`: `120`, `frontend`: `30`) |
+| `npm test` | Local tree | **PASS — `184/184`** (`shared`: `25`, `backend`: `129`, `frontend`: `30`) |
 | `npm run build` | Local tree | **PASS** (`7.03s`, `sw-assets.json` 7 assets) |
 | `npm audit` & `npm audit --omit=dev` | Lockfile | **PASS** (`found 0 vulnerabilities`) |
 | `npm run deploy:preflight -- --check-db` | `krikbuzz_test@55432` | **PASS** (`11 PASS, 0 WARN, 0 FAIL, 0 UNVERIFIED`) |
@@ -45,7 +45,7 @@
 | `npm run test:integration` | `krikbuzz_test@55432` | **PASS** (`1×201`/`19×409`, `50` fans P99 `409.87ms`, settle `18.1ms`, chat `5×201`/`429`/`422`, RBAC `401`/`403`) |
 | `node scripts/test-predeploy-db.mjs` | `krikbuzz_test@55432` | **PASS** (`60/60` reads / `0` torn reads; rollover `#7`→`#248` invariant) |
 | `node scripts/test-commentary-recovery.mjs` | `krikbuzz_test@55432` | **PASS** (`0` dup claims, `lateFallbackBlocked: true`, `missing: 0`) |
-| `node scripts/test-redis-two-instances.mjs` | `krikbuzz_test@55432` + `krikbuzz-redis` | **PASS** (`50` clients, `seq 249–254`, `0` defects, all shared checks `true`) |
+| `node scripts/test-redis-two-instances.mjs` | `krikbuzz_test@55432` + `krikbuzz-redis` | **PASS** (`50` clients, `seq 511–516`, `0` defects, incl. `distributedCloudflareNeuronsPassed: true`) |
 | `npm run benchmark:ws` | Local single-process | **PASS** (`1,500/1,500`, P50 `5.475ms`, P99 `13.285ms`, max `14.016ms`) |
 | `scripts/krikbuzz-links.mjs` | Isolated `127.0.0.1:3029` | **PASS** (`Unique issues: 0`) |
 | `scripts/post-deploy-verify.ps1 -AllowLocalHttp` | Isolated `127.0.0.1:3029` | **PASS** (`smoke` `10/0/1`, `browser` `9/9` across 7 viewports, Time Machine `#314` `wsCount: 1`, offline `13` assets / `0` `/api`) |
@@ -65,7 +65,8 @@ From `npm run ai:preflight`:
 - **6-ball batching:** reduces calls by `83.3%` → **`>= 4 RPM / 5,760 RPD`** lower bound *(before retries, partial flushes, moderation, Ask, and summaries)*.
 - **Current local config:** `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500`, `moderation: 6/200`, `ask: 4/140`, `commentary: 4/120`, `summary: 1/40` (`sum == 15/500`, zero contention!).
 - **Remaining gap:** `remainingGapRpm: 0`, **`remainingGapRpd: 5,640`** → **`2.08%` max daily AI coverage** batched (`0.35%` unbatched).
-- **Optional secondary provider adapter (`openai-compatible.client.ts` + `ai.router.ts`):** disabled by default (`AI_ROUTING_MODE=primary_only`, `AI_SECONDARY_ENABLED=false`). Wired **strictly for allowlisted ball-fact commentary** (never chat, user IDs, or Ask questions). To enable failover once authorized, set `AI_ROUTING_MODE=failover`, `AI_SECONDARY_ENABLED=true`, `AI_SECONDARY_BASE_URL` (HTTPS), `AI_SECONDARY_API_KEY`, `AI_SECONDARY_MODEL`, `AI_SECONDARY_RPM`, and `AI_SECONDARY_RPD` (`>= 5,640 RPD` combined to reach full batched daily coverage before retries).
+- **Optional 3-provider commentary failover chain (`ai.router.ts`, `openai-compatible.client.ts`, `cloudflare.client.ts`, `cloudflare.budget.ts`):** disabled by default (`AI_ROUTING_MODE=primary_only`, `AI_SECONDARY_ENABLED=false`, `CLOUDFLARE_AI_ENABLED=false`). Wired **strictly for allowlisted ball-fact commentary** (never chat, user IDs, or Ask questions). In `failover` mode the chain runs **`Gemini → Groq/OpenAI-compatible → Cloudflare Workers AI → deterministic fallback`**.
+- **Cloudflare Workers AI measured live preflight (`npm run ai:cloudflare:preflight`, `2026-12-26`, 1 request):** `@cf/ibm-granite/granite-4.0-h-micro` returned `authOk: true`, `schemaValid: true`, `usageSource: "reported"`, **`342` prompt / `147` completion tokens (`489` total) = `2.02059` neurons/batch** (`0.336765` neurons/ball at published `1,542` in / `10,158` out neurons per `1M` tokens), latency **`5,809.61 ms`**, `5/6` passed strict validation (`seq_1` caught as `contradicted_wicket` and replaced by fallback). At **`8,500` neurons/day** safety cap (15% below `10,000`), Cloudflare sustains **`~4,206` batches = `25,236` balls/day (`~73.02%`)** (`~25,956` balls / **`~75.10%`** combined with Gemini `120 RPD`, before retries/partial flushes/rejections). Set `CLOUDFLARE_AI_RPM=6` and `CLOUDFLARE_AI_RPD=4200` on Render so the neuron cap (not default `RPD=1000`) governs coverage, and keep `CLOUDFLARE_AI_TIMEOUT_MS=10000`.
 
 ---
 
