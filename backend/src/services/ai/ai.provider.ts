@@ -7,10 +7,19 @@ export interface AiStructuredRequest {
   readonly jsonSchema?: Record<string, unknown>;
 }
 
+export interface AiTokenUsage {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly estimatedNeurons: number;
+  readonly usageSource: 'reported' | 'estimated';
+}
+
 export interface AiStructuredResponse {
   readonly rawText: string;
   readonly model: string;
   readonly latencyMs: number;
+  readonly usage?: AiTokenUsage;
 }
 
 export interface ProviderInvocationStats {

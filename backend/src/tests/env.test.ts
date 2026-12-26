@@ -33,6 +33,15 @@ describe('loadEnv Zod v4 validation', () => {
       AI_SECONDARY_PROVIDER_NAME: 'openai_compatible',
       AI_SECONDARY_RPM: 15,
       AI_SECONDARY_RPD: 500,
+      CLOUDFLARE_AI_ENABLED: false,
+      CLOUDFLARE_AI_MODEL: '@cf/ibm-granite/granite-4.0-h-micro',
+      CLOUDFLARE_AI_RPM: 10,
+      CLOUDFLARE_AI_RPD: 1000,
+      CLOUDFLARE_MAX_NEURONS_PER_DAY: 8500,
+      CLOUDFLARE_INPUT_NEURONS_PER_1M: 1542,
+      CLOUDFLARE_OUTPUT_NEURONS_PER_1M: 10_158,
+      CLOUDFLARE_MAX_OUTPUT_TOKENS: 320,
+      CLOUDFLARE_AI_TIMEOUT_MS: 10_000,
       AI_COMMENTARY_BATCH_SIZE: 6,
       AI_COMMENTARY_MAX_BATCH_SIZE: 12,
       AI_COMMENTARY_BATCH_WAIT_MS: 16_000,
@@ -91,5 +100,17 @@ describe('loadEnv Zod v4 validation', () => {
   it('rejects invalid NODE_ENV and LOG_LEVEL values', () => {
     expect(() => loadEnv({ NODE_ENV: 'staging' })).toThrow(/Invalid environment configuration/);
     expect(() => loadEnv({ LOG_LEVEL: 'verbose' })).toThrow(/Invalid environment configuration/);
+  });
+
+  it('caps CLOUDFLARE_MAX_NEURONS_PER_DAY strictly at the 10,000 free-tier allocation', () => {
+    expect(() => loadEnv({ CLOUDFLARE_MAX_NEURONS_PER_DAY: '10001' })).toThrow(
+      /Invalid environment configuration/,
+    );
+    const valid = loadEnv({
+      AI_ROUTING_MODE: 'cloudflare_only',
+      CLOUDFLARE_MAX_NEURONS_PER_DAY: '8000',
+    });
+    expect(valid.AI_ROUTING_MODE).toBe('cloudflare_only');
+    expect(valid.CLOUDFLARE_MAX_NEURONS_PER_DAY).toBe(8000);
   });
 });

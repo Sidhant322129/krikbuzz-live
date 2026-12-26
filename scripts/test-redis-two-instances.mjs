@@ -59,6 +59,8 @@ async function verifySharedRedisRateLimitAndLease() {
   const { createRedisSimulatorLease } = await import('../backend/dist/services/simulator-lease.js');
   const { createRedisAiQuotaCoordinator } =
     await import('../backend/dist/services/ai/ai.quota.redis.js');
+  const { createCloudflareNeuronBudget, utcDayKey } =
+    await import('../backend/dist/services/ai/cloudflare.budget.js');
   const { createLogger } = await import('../backend/dist/utils/logger.js');
   const logger = createLogger('silent');
 
@@ -159,6 +161,30 @@ async function verifySharedRedisRateLimitAndLease() {
   }
   await Promise.all([aiA.close(), aiB.close()]);
 
+  // 4. Distributed Redis Cloudflare daily neuron budget shared atomically across 2 instances
+  const cfPrefix = `krikbuzz:test:cfn:${Date.now()}:`;
+  const cfA = await createCloudflareNeuronBudget({
+    maxNeuronsPerDay: 5,
+    redisUrl: REDIS_URL,
+    keyPrefix: cfPrefix,
+    logger,
+  });
+  const cfB = await createCloudflareNeuronBudget({
+    maxNeuronsPerDay: 5,
+    redisUrl: REDIS_URL,
+    keyPrefix: cfPrefix,
+    logger,
+  });
+  const rCf1 = await cfA.reserve(3);
+  const rCf2 = await cfB.reserve(3);
+  assert.equal(rCf1.allowed, true, 'Instance A reserves 3 of 5 neurons');
+  assert.equal(rCf2.allowed, false, 'Instance B blocked when shared neuron cap exceeded');
+  await cfA.settle(rCf1.reserved, 2.02, rCf1.utcDay);
+  const rCf3 = await cfB.reserve(2.5);
+  assert.equal(rCf3.allowed, true, 'Instance B succeeds after A settles down to 2.02 neurons');
+  await cleanup.del(`${cfPrefix}${utcDayKey()}`);
+  await Promise.all([cfA.close(), cfB.close()]);
+
   await leaseB.release();
   await cleanup.del(`krikbuzz:simulator:leader:${matchId}`);
   await Promise.all([
@@ -173,6 +199,7 @@ async function verifySharedRedisRateLimitAndLease() {
     sharedRateLimitPassed: true,
     leaderLeaseTakeoverPassed: true,
     distributedAiQuotaPassed: true,
+    distributedCloudflareNeuronsPassed: true,
   };
 }
 
@@ -300,7 +327,8 @@ async function main() {
       crossInstanceReconnectOk &&
       sharedChecks.sharedRateLimitPassed &&
       sharedChecks.leaderLeaseTakeoverPassed &&
-      sharedChecks.distributedAiQuotaPassed;
+      sharedChecks.distributedAiQuotaPassed &&
+      sharedChecks.distributedCloudflareNeuronsPassed;
 
     console.log(
       JSON.stringify(

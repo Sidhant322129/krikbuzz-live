@@ -88,20 +88,51 @@ export function computeAiCapacityPlan(input) {
       }
     : { rpm: 0, rpd: 0 };
 
+  const cloudflareEnabled = Boolean(input.cloudflareEnabled);
+  const cloudflareConfigured = Boolean(
+    cloudflareEnabled &&
+    input.hasCloudflareAccountId &&
+    input.hasCloudflareApiToken &&
+    input.cloudflareModel,
+  );
+  const cloudflareMaxNeuronsPerDay = Math.min(
+    10_000,
+    posInt(input.cloudflareMaxNeuronsPerDay, 8500),
+  );
+  const cloudflareCap = cloudflareConfigured
+    ? {
+        rpm: posInt(input.cloudflareRpm, 10),
+        rpd: posInt(input.cloudflareRpd, 1000),
+        maxNeuronsPerDay: cloudflareMaxNeuronsPerDay,
+      }
+    : { rpm: 0, rpd: 0, maxNeuronsPerDay: cloudflareMaxNeuronsPerDay };
+
   const sumWorkloadRpm =
     budgets.moderation.rpm + budgets.ask.rpm + budgets.commentary.rpm + budgets.summary.rpm;
   const sumWorkloadRpd =
     budgets.moderation.rpd + budgets.ask.rpd + budgets.commentary.rpd + budgets.summary.rpd;
 
   const primaryCommentaryRpd =
-    routingMode === 'secondary_only' ? 0 : Math.min(budgets.commentary.rpd, providerCap.rpd);
+    routingMode === 'secondary_only' || routingMode === 'cloudflare_only'
+      ? 0
+      : Math.min(budgets.commentary.rpd, providerCap.rpd);
   const primaryCommentaryRpm =
-    routingMode === 'secondary_only' ? 0 : Math.min(budgets.commentary.rpm, providerCap.rpm);
-  const secondaryCommentaryRpd = routingMode === 'primary_only' ? 0 : secondaryCap.rpd;
-  const secondaryCommentaryRpm = routingMode === 'primary_only' ? 0 : secondaryCap.rpm;
+    routingMode === 'secondary_only' || routingMode === 'cloudflare_only'
+      ? 0
+      : Math.min(budgets.commentary.rpm, providerCap.rpm);
+  const secondaryCommentaryRpd =
+    routingMode === 'primary_only' || routingMode === 'cloudflare_only' ? 0 : secondaryCap.rpd;
+  const secondaryCommentaryRpm =
+    routingMode === 'primary_only' || routingMode === 'cloudflare_only' ? 0 : secondaryCap.rpm;
+  const cloudflareCommentaryRpd =
+    routingMode === 'primary_only' || routingMode === 'secondary_only' ? 0 : cloudflareCap.rpd;
+  const cloudflareCommentaryRpm =
+    routingMode === 'primary_only' || routingMode === 'secondary_only' ? 0 : cloudflareCap.rpm;
 
-  const effectiveCommentaryRpd = primaryCommentaryRpd + secondaryCommentaryRpd;
-  const effectiveCommentaryRpm = primaryCommentaryRpm + secondaryCommentaryRpm;
+  const effectiveCommentaryRpd =
+    primaryCommentaryRpd + secondaryCommentaryRpd + cloudflareCommentaryRpd;
+  const effectiveCommentaryRpm =
+    primaryCommentaryRpm + secondaryCommentaryRpm + cloudflareCommentaryRpm;
   const remainingGapRpd = Math.max(0, requiredCommentaryRpd - effectiveCommentaryRpd);
   const remainingGapRpm = Math.max(0, requiredCommentaryRpm - effectiveCommentaryRpm);
 
@@ -177,6 +208,11 @@ export function computeAiCapacityPlan(input) {
         enabled: secondaryEnabled,
         configured: secondaryConfigured,
         ...secondaryCap,
+      },
+      cloudflareCap: {
+        enabled: cloudflareEnabled,
+        configured: cloudflareConfigured,
+        ...cloudflareCap,
       },
       effectiveCombinedCommentary: {
         rpm: effectiveCommentaryRpm,
@@ -439,6 +475,15 @@ async function main() {
   const hasSecondaryBaseUrl = Boolean(getEnv(fileMap, 'AI_SECONDARY_BASE_URL', ''));
   const hasSecondaryApiKey = Boolean(getEnv(fileMap, 'AI_SECONDARY_API_KEY', ''));
   const secondaryModel = getEnv(fileMap, 'AI_SECONDARY_MODEL', '');
+  const cloudflareEnabled = getEnv(fileMap, 'CLOUDFLARE_AI_ENABLED', 'false') === 'true';
+  const hasCloudflareAccountId = Boolean(getEnv(fileMap, 'CLOUDFLARE_ACCOUNT_ID', ''));
+  const hasCloudflareApiToken = Boolean(getEnv(fileMap, 'CLOUDFLARE_API_TOKEN', ''));
+  const cloudflareModel = getEnv(
+    fileMap,
+    'CLOUDFLARE_AI_MODEL',
+    '@cf/ibm-granite/granite-4.0-h-micro',
+  );
+  const cloudflareMaxNeuronsPerDay = getEnv(fileMap, 'CLOUDFLARE_MAX_NEURONS_PER_DAY', '8500');
 
   const plan = computeAiCapacityPlan({
     simIntervalMs: getEnv(fileMap, 'SIMULATOR_INTERVAL_MS', '2500'),
@@ -462,6 +507,13 @@ async function main() {
     secondaryModel,
     secondaryRpm: getEnv(fileMap, 'AI_SECONDARY_RPM', '15'),
     secondaryRpd: getEnv(fileMap, 'AI_SECONDARY_RPD', '500'),
+    cloudflareEnabled,
+    hasCloudflareAccountId,
+    hasCloudflareApiToken,
+    cloudflareModel,
+    cloudflareRpm: getEnv(fileMap, 'CLOUDFLARE_AI_RPM', '10'),
+    cloudflareRpd: getEnv(fileMap, 'CLOUDFLARE_AI_RPD', '1000'),
+    cloudflareMaxNeuronsPerDay,
   });
 
   const optInLive = process.argv.includes('--live') || process.env.AI_PREFLIGHT_LIVE === 'true';
@@ -496,6 +548,11 @@ async function main() {
           hasSecondaryBaseUrl,
           hasSecondaryApiKey,
           secondaryModel: secondaryModel || null,
+          cloudflareEnabled,
+          hasCloudflareAccountId,
+          hasCloudflareApiToken,
+          cloudflareModel: cloudflareModel || null,
+          cloudflareMaxNeuronsPerDay: Math.min(10_000, posInt(cloudflareMaxNeuronsPerDay, 8500)),
           requestTimeoutMs: timeoutMs,
           maxRetries,
         },

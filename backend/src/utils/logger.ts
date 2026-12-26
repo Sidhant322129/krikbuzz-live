@@ -10,7 +10,7 @@ const LEVEL_RANK: Record<Exclude<LogLevel, 'silent'>, number> = {
 };
 
 const SENSITIVE_KEY_PATTERN =
-  /^(authorization|cookie|set-cookie|password|token|access[-_]?token|refresh[-_]?token|secret|jwt[-_]?secret|api[-_]?key|gemini[-_]?api[-_]?key|ai[-_]?secondary[-_]?api[-_]?key|vapid[-_]?private[-_]?key|database[-_]?url|redis[-_]?url|p256dh|auth|push[-_]?endpoint)$/i;
+  /^(authorization|cookie|set-cookie|password|token|access[-_]?token|refresh[-_]?token|secret|jwt[-_]?secret|api[-_]?key|gemini[-_]?api[-_]?key|ai[-_]?secondary[-_]?api[-_]?key|groq[-_]?api[-_]?key|cloudflare[-_]?api[-_]?token|cloudflare[-_]?account[-_]?id|vapid[-_]?private[-_]?key|database[-_]?url|redis[-_]?url|p256dh|auth|push[-_]?endpoint)$/i;
 
 const REDACTED = '[REDACTED]';
 

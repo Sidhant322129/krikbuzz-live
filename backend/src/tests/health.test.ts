@@ -122,8 +122,22 @@ describe('Backend foundation API', () => {
         }),
         getAiStatus: () => ({
           aiEnabled: true,
-          routingMode: 'primary_only',
+          routingMode: 'failover',
           secondaryEnabled: false,
+          cloudflareEnabled: true,
+          cloudflareConfigured: true,
+          cloudflareModel: '@cf/ibm-granite/granite-4.0-h-micro',
+          actualAiCoveragePct: 73.02,
+          cloudflare: {
+            enabled: true,
+            configured: true,
+            model: '@cf/ibm-granite/granite-4.0-h-micro',
+            requests: 12,
+            successes: 11,
+            failures: 1,
+            estimatedNeuronsToday: 22.23,
+            maxNeuronsPerDay: 8500,
+          },
         }),
       },
     });
@@ -134,6 +148,11 @@ describe('Backend foundation API', () => {
     expect(res.body.dbReady).toBe(true);
     expect(res.body.simulator.lastCommittedSeq).toBe(42);
     expect(res.body.simulator.stalled).toBe(true);
-    expect(JSON.stringify(res.body)).not.toMatch(/secret|api_key|database_url|password/i);
+    expect(res.body.ai.cloudflare.configured).toBe(true);
+    expect(res.body.ai.cloudflare.estimatedNeuronsToday).toBe(22.23);
+    expect(res.body.ai.actualAiCoveragePct).toBe(73.02);
+    expect(JSON.stringify(res.body)).not.toMatch(
+      /secret|api_key|api_token|account_id|database_url|password/i,
+    );
   });
 });

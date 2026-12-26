@@ -77,10 +77,7 @@ const batchCommentaryOutputSchema = z.strictObject({
   ),
 });
 
-const BATCH_COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factually grounded cricket commentator.
-For EACH delivery in the input array, write ONE vivid but strictly factual sentence describing ONLY that delivery's verified data.
-Return ONLY JSON: {"items":[{"seq":<seq>,"text":"..."}]}. Include every input seq exactly once. Do not add extra seq values or duplicates.
-NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.`;
+export const BATCH_COMMENTARY_SYSTEM_INSTRUCTION = `Cricket commentator. For each ball write 1 factual sentence (max 14 words) using only its fields (ov=over.ball e.g. 0.2 means over 0 ball 2, not 2nd over; batter, bowler, runs=batterRuns, tot=totalRuns, ext=extraType, extR=extraRuns, b=four|six, w=wicketType, out=dismissed, fh=1 free hit). Only say out/bowled/wicket if w is present. Return JSON {"items":[{"seq":<seq>,"text":"..."}]} with every seq once. Never invent names, speed, shot direction, pitch, weather, crowd, milestones, or future events.`;
 
 const FORBIDDEN_HALLUCINATIONS =
   /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain(?:ing|y)?|drizzle|overcast|humid(?:ity)?|wind(?:y)?|dew|crowd\s+(?:roars?|cheers?|erupts?|goes\s+wild)|pitch\s+is\s+(?:turning|crumbling|flat|green))\b/i;
@@ -453,10 +450,29 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   return null;
 }
 
-const COMMENTARY_SYSTEM_INSTRUCTION = `You are a concise, factually grounded cricket commentator.
-Write ONE vivid but strictly factual sentence describing ONLY the verified delivery data provided.
-NEVER invent bowling speed, shot direction, pitch condition, weather, crowd reaction, fielding positions, player emotions, historical records, or future events.
-Respond ONLY with JSON: {"text": "..."}.`;
+const COMMENTARY_SYSTEM_INSTRUCTION = `Cricket commentator. Write 1 factual sentence (max 14 words) using only input fields (ov=over.ball e.g. 0.2 means over 0 ball 2, not 2nd over; batter, bowler, runs=batterRuns, tot=totalRuns, ext=extraType, extR=extraRuns, b=four|six, w=wicketType, out=dismissed, fh=1 free hit). Only say out/bowled/wicket if w is present. Never invent names, speed, shot direction, pitch, weather, crowd, milestones, or future events. Return JSON {"text":"..."}.`;
+
+export function compactDeliveryPayload(
+  ctx: CommentaryContext,
+  includeSeq: boolean,
+): Record<string, string | number> {
+  const item: Record<string, string | number> = {};
+  if (includeSeq) item.seq = ctx.seq;
+  item.ov = `${ctx.overNumber}.${ctx.legalBallCount}`;
+  item.batter = ctx.batterName;
+  item.bowler = ctx.bowlerName;
+  item.runs = ctx.batterRuns;
+  item.tot = ctx.totalRuns;
+  if (ctx.extraType !== 'none') item.ext = ctx.extraType;
+  if (ctx.extraRuns > 0) item.extR = ctx.extraRuns;
+  if (ctx.boundaryType !== 'none') item.b = ctx.boundaryType;
+  if (ctx.isWicket) {
+    item.w = ctx.wicketType ?? 'out';
+    item.out = ctx.dismissedPlayerName || ctx.batterName;
+  }
+  if (ctx.freeHitDelivery) item.fh = 1;
+  return item;
+}
 
 /**
  * Deterministic, factually grounded fallback commentary for every delivery type.
@@ -588,21 +604,7 @@ export function createCommentaryService(options: {
       let providerSucceeded = false;
       const callStart = performance.now();
       try {
-        const prompt = JSON.stringify({
-          over: `${ctx.overNumber}.${ctx.legalBallCount}`,
-          innings: ctx.inningsNumber,
-          batter: ctx.batterName,
-          bowler: ctx.bowlerName,
-          ...(ctx.isWicket ? { dismissedPlayer: ctx.dismissedPlayerName || ctx.batterName } : {}),
-          batterRuns: ctx.batterRuns,
-          extraType: ctx.extraType,
-          extraRuns: ctx.extraRuns,
-          totalRuns: ctx.totalRuns,
-          isWicket: ctx.isWicket,
-          wicketType: ctx.wicketType,
-          boundaryType: ctx.boundaryType,
-          freeHit: ctx.freeHitDelivery,
-        });
+        const prompt = JSON.stringify(compactDeliveryPayload(ctx, false));
 
         let response: Awaited<ReturnType<AiProvider['generateStructuredJson']>> | null = null;
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -765,22 +767,7 @@ export function createCommentaryService(options: {
       const callStart = performance.now();
       try {
         const prompt = JSON.stringify({
-          deliveries: contexts.map((ctx) => ({
-            seq: ctx.seq,
-            over: `${ctx.overNumber}.${ctx.legalBallCount}`,
-            innings: ctx.inningsNumber,
-            batter: ctx.batterName,
-            bowler: ctx.bowlerName,
-            ...(ctx.isWicket ? { dismissedPlayer: ctx.dismissedPlayerName || ctx.batterName } : {}),
-            batterRuns: ctx.batterRuns,
-            extraType: ctx.extraType,
-            extraRuns: ctx.extraRuns,
-            totalRuns: ctx.totalRuns,
-            isWicket: ctx.isWicket,
-            wicketType: ctx.wicketType,
-            boundaryType: ctx.boundaryType,
-            freeHit: ctx.freeHitDelivery,
-          })),
+          deliveries: contexts.map((ctx) => compactDeliveryPayload(ctx, true)),
         });
 
         let response: Awaited<ReturnType<AiProvider['generateStructuredJson']>> | null = null;

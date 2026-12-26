@@ -18,6 +18,8 @@ import { createCommentaryWorker } from './services/ai/commentary-worker.js';
 import { createSummaryService } from './services/ai/summary.service.js';
 import { createGeminiProvider } from './services/ai/gemini.client.js';
 import { createOpenAiCompatibleProvider } from './services/ai/openai-compatible.client.js';
+import { createCloudflareProvider } from './services/ai/cloudflare.client.js';
+import { createCloudflareNeuronBudget } from './services/ai/cloudflare.budget.js';
 import { createRoutedAiProvider } from './services/ai/ai.router.js';
 import { createModerationService } from './services/ai/moderation.service.js';
 import type {
@@ -91,13 +93,52 @@ const secondaryQuotaCoordinator = secondaryCommentaryProvider?.isConfigured
       logger,
     })
   : null;
+const cloudflareCommentaryProvider = env.CLOUDFLARE_AI_ENABLED
+  ? createCloudflareProvider({
+      accountId: env.CLOUDFLARE_ACCOUNT_ID,
+      apiToken: env.CLOUDFLARE_API_TOKEN,
+      model: env.CLOUDFLARE_AI_MODEL,
+      enabled: env.AI_ENABLED && env.CLOUDFLARE_AI_ENABLED,
+      maxOutputTokens: env.CLOUDFLARE_MAX_OUTPUT_TOKENS,
+      inputNeuronsPer1M: env.CLOUDFLARE_INPUT_NEURONS_PER_1M,
+      outputNeuronsPer1M: env.CLOUDFLARE_OUTPUT_NEURONS_PER_1M,
+    })
+  : null;
+const cloudflareQuotaCoordinator = cloudflareCommentaryProvider?.isConfigured
+  ? await createRedisAiQuotaCoordinator({
+      redisUrl: env.REDIS_URL,
+      keyPrefix: `${redisPrefix}aiquota:cloudflare:`,
+      config: {
+        budgets: {
+          moderation: { maxPerMinute: 1, maxPerDay: 1 },
+          ask: { maxPerMinute: 1, maxPerDay: 1 },
+          summary: { maxPerMinute: 1, maxPerDay: 1 },
+          commentary: { maxPerMinute: env.CLOUDFLARE_AI_RPM, maxPerDay: env.CLOUDFLARE_AI_RPD },
+        },
+        providerCap: { maxPerMinute: env.CLOUDFLARE_AI_RPM, maxPerDay: env.CLOUDFLARE_AI_RPD },
+      },
+      logger,
+    })
+  : null;
+const cloudflareNeuronBudget = cloudflareCommentaryProvider?.isConfigured
+  ? await createCloudflareNeuronBudget({
+      maxNeuronsPerDay: env.CLOUDFLARE_MAX_NEURONS_PER_DAY,
+      redisUrl: env.REDIS_URL,
+      keyPrefix: `${redisPrefix}aiquota:cloudflare:neurons:`,
+      logger,
+    })
+  : null;
 const routedCommentaryProvider = createRoutedAiProvider({
   primary: geminiProvider,
   secondary: secondaryCommentaryProvider,
+  tertiary: cloudflareCommentaryProvider,
   routingMode: env.AI_ROUTING_MODE,
   workload: 'commentary',
   primaryQuotaManager: quotaManager,
   secondaryQuotaManager: secondaryQuotaCoordinator?.local,
+  tertiaryQuotaManager: cloudflareQuotaCoordinator?.local,
+  tertiaryNeuronBudget: cloudflareNeuronBudget,
+  tertiaryTimeoutMs: env.CLOUDFLARE_AI_TIMEOUT_MS,
   logger,
 });
 const moderationService = createModerationService({
@@ -309,17 +350,51 @@ const app = createApp({
   operationalStatus: {
     getSimulatorStatus: () => simulator?.getStatus() ?? null,
     getRedisConnected: () => redisBridge.isConnected,
-    getAiStatus: () => ({
-      aiEnabled: env.AI_ENABLED,
-      routingMode: env.AI_ROUTING_MODE,
-      secondaryEnabled: env.AI_SECONDARY_ENABLED,
-      secondaryConfigured: Boolean(secondaryCommentaryProvider?.isConfigured),
-      commentaryBatchSize: env.AI_COMMENTARY_BATCH_SIZE,
-      commentaryMaxBatchSize: env.AI_COMMENTARY_MAX_BATCH_SIZE,
-      distributedAiQuota: aiQuotaCoordinator.isDistributed,
-      commentary: commentaryWorker?.getMetrics() ?? null,
-      router: routedCommentaryProvider.getTelemetry(),
-    }),
+    getAiStatus: () => {
+      const commentaryMetrics = commentaryWorker?.getMetrics() ?? null;
+      const routerTelemetry = routedCommentaryProvider.getTelemetry();
+      const cfStats = routerTelemetry.tertiaryStats;
+      const cfNeurons = routerTelemetry.cloudflareNeurons;
+      return {
+        aiEnabled: env.AI_ENABLED,
+        routingMode: env.AI_ROUTING_MODE,
+        secondaryEnabled: env.AI_SECONDARY_ENABLED,
+        secondaryConfigured: Boolean(secondaryCommentaryProvider?.isConfigured),
+        cloudflareEnabled: env.CLOUDFLARE_AI_ENABLED,
+        cloudflareConfigured: Boolean(cloudflareCommentaryProvider?.isConfigured),
+        cloudflareModel: env.CLOUDFLARE_AI_MODEL,
+        commentaryBatchSize: env.AI_COMMENTARY_BATCH_SIZE,
+        commentaryMaxBatchSize: env.AI_COMMENTARY_MAX_BATCH_SIZE,
+        distributedAiQuota: aiQuotaCoordinator.isDistributed,
+        actualAiCoveragePct: commentaryMetrics?.aiCoveragePct ?? 0,
+        cloudflare: {
+          enabled: env.CLOUDFLARE_AI_ENABLED,
+          configured: Boolean(cloudflareCommentaryProvider?.isConfigured),
+          model: env.CLOUDFLARE_AI_MODEL,
+          requests: cfStats?.invocations ?? 0,
+          successes: cfStats?.successes ?? 0,
+          failures: cfStats?.failures ?? 0,
+          avgLatencyMs:
+            cfStats && cfStats.invocations > 0
+              ? Math.round(cfStats.totalLatencyMs / cfStats.invocations)
+              : 0,
+          maxLatencyMs: Math.round(cfStats?.maxLatencyMs ?? 0),
+          estimatedNeuronsToday: cfNeurons?.usedToday ?? 0,
+          maxNeuronsPerDay: env.CLOUDFLARE_MAX_NEURONS_PER_DAY,
+          remainingNeuronsToday: cfNeurons?.remainingToday ?? env.CLOUDFLARE_MAX_NEURONS_PER_DAY,
+          distributedNeuronQuota: cfNeurons?.isDistributed ?? false,
+          promptTokens: cfNeurons?.promptTokens ?? 0,
+          completionTokens: cfNeurons?.completionTokens ?? 0,
+          totalTokens: cfNeurons?.totalTokens ?? 0,
+          usageReportedResponses: cfNeurons?.usageReportedResponses ?? 0,
+          usageEstimatedResponses: cfNeurons?.usageEstimatedResponses ?? 0,
+          quotaExhaustions: routerTelemetry.tertiaryQuotaExhaustions,
+          neuronExhaustions: routerTelemetry.tertiaryNeuronExhaustions,
+        },
+        commentary: commentaryMetrics,
+        router: routerTelemetry,
+      };
+    },
   },
 });
 
@@ -378,6 +453,8 @@ function shutdown(signal: NodeJS.Signals): void {
     chatRateLimiter.close ? chatRateLimiter.close() : Promise.resolve(),
     aiQuotaCoordinator.close(),
     secondaryQuotaCoordinator ? secondaryQuotaCoordinator.close() : Promise.resolve(),
+    cloudflareQuotaCoordinator ? cloudflareQuotaCoordinator.close() : Promise.resolve(),
+    cloudflareNeuronBudget ? cloudflareNeuronBudget.close() : Promise.resolve(),
     redisBridge.close(),
     realtimeHub.close(),
   ]);

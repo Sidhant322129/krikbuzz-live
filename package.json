@@ -29,6 +29,7 @@
     "test:e2e:live": "playwright test --config=playwright.live.config.ts",
     "benchmark:ws": "node scripts/benchmark-ws.mjs",
     "ai:preflight": "node scripts/ai-preflight.mjs",
+    "ai:cloudflare:preflight": "node scripts/cloudflare-preflight.mjs",
     "deploy:preflight": "node scripts/deploy-preflight.mjs"
   },
   "devDependencies": {

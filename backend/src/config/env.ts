@@ -67,7 +67,9 @@ const envSchema = z.object({
     .default(true),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5000),
   AI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(2),
-  AI_ROUTING_MODE: z.enum(['primary_only', 'failover', 'secondary_only']).default('primary_only'),
+  AI_ROUTING_MODE: z
+    .enum(['primary_only', 'failover', 'secondary_only', 'cloudflare_only'])
+    .default('primary_only'),
   AI_SECONDARY_ENABLED: z
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
@@ -78,6 +80,21 @@ const envSchema = z.object({
   AI_SECONDARY_MODEL: z.string().min(1).optional(),
   AI_SECONDARY_RPM: z.coerce.number().int().min(1).max(10_000).default(15),
   AI_SECONDARY_RPD: z.coerce.number().int().min(1).max(1_000_000).default(500),
+  CLOUDFLARE_AI_ENABLED: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .default(false),
+  CLOUDFLARE_ACCOUNT_ID: z.string().min(1).optional(),
+  CLOUDFLARE_API_TOKEN: z.string().min(1).optional(),
+  CLOUDFLARE_AI_MODEL: z.string().min(1).default('@cf/ibm-granite/granite-4.0-h-micro'),
+  CLOUDFLARE_AI_RPM: z.coerce.number().int().min(1).max(10_000).default(10),
+  CLOUDFLARE_AI_RPD: z.coerce.number().int().min(1).max(1_000_000).default(1000),
+  // Hard-capped at 10,000 neurons/day (Cloudflare free allocation) so configuration cannot exceed free tier.
+  CLOUDFLARE_MAX_NEURONS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(8500),
+  CLOUDFLARE_INPUT_NEURONS_PER_1M: z.coerce.number().positive().max(1_000_000).default(1542),
+  CLOUDFLARE_OUTPUT_NEURONS_PER_1M: z.coerce.number().positive().max(1_000_000).default(10_158),
+  CLOUDFLARE_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(32).max(1024).default(320),
+  CLOUDFLARE_AI_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(10_000),
   AI_PROVIDER_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
   AI_PROVIDER_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
   AI_MODERATION_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
@@ -128,6 +145,9 @@ export function loadEnv(source?: NodeJS.ProcessEnv): AppEnv {
   if (normalized.AI_SECONDARY_BASE_URL === '') delete normalized.AI_SECONDARY_BASE_URL;
   if (normalized.AI_SECONDARY_API_KEY === '') delete normalized.AI_SECONDARY_API_KEY;
   if (normalized.AI_SECONDARY_MODEL === '') delete normalized.AI_SECONDARY_MODEL;
+  if (normalized.CLOUDFLARE_ACCOUNT_ID === '') delete normalized.CLOUDFLARE_ACCOUNT_ID;
+  if (normalized.CLOUDFLARE_API_TOKEN === '') delete normalized.CLOUDFLARE_API_TOKEN;
+  if (normalized.CLOUDFLARE_AI_MODEL === '') delete normalized.CLOUDFLARE_AI_MODEL;
 
   const result = envSchema.safeParse(normalized);
   if (!result.success) {
