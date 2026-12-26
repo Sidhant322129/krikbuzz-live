@@ -164,6 +164,9 @@ export function estimateDailyCloudflareCoverage({
   promptTokens,
   completionTokens,
   batchSize = 6,
+  acceptedCount = batchSize,
+  rpm = 10,
+  rpd = 1000,
   simIntervalMs = 2500,
   maxNeuronsPerDay = 8500,
   inputNeuronsPer1M = 1542,
@@ -177,10 +180,19 @@ export function estimateDailyCloudflareCoverage({
     ).toFixed(6),
   );
   const neuronsPerBall = Number((neuronsPerBatch / batchSize).toFixed(6));
-  const safeMaxBatchesPerDay =
-    neuronsPerBatch > 0 ? Math.floor(maxNeuronsPerDay / neuronsPerBatch) : 0;
+  // Redis charges whole thousandths rounded up. Include request limits and
+  // observed validation losses rather than treating every answer as usable.
+  const charged = Math.ceil(neuronsPerBatch * 1000) / 1000;
+  const neuronLimited = charged > 0 ? Math.floor(Math.min(10000, maxNeuronsPerDay) / charged) : 0;
+  const safeMaxBatchesPerDay = Math.min(
+    neuronLimited,
+    rpd,
+    rpm * 1440,
+    Math.ceil(deliveriesPerDay / batchSize),
+  );
+  const projectedAcceptedBalls = Math.min(deliveriesPerDay, safeMaxBatchesPerDay * acceptedCount);
   const fullTierMaxBatchesPerDay = neuronsPerBatch > 0 ? Math.floor(10_000 / neuronsPerBatch) : 0;
-  const safeBallsPerDay = safeMaxBatchesPerDay * batchSize;
+  const safeBallsPerDay = Math.min(deliveriesPerDay, safeMaxBatchesPerDay * batchSize);
   const fullTierBallsPerDay = fullTierMaxBatchesPerDay * batchSize;
   return {
     batchSize,
@@ -190,6 +202,11 @@ export function estimateDailyCloudflareCoverage({
     inputNeuronsPer1M,
     outputNeuronsPer1M,
     maxNeuronsPerDay,
+    rpm,
+    rpd,
+    neuronLimited,
+    projectedAcceptedBalls,
+    projectedAcceptedPct: Number(((projectedAcceptedBalls * 100) / deliveriesPerDay).toFixed(2)),
     safeMaxBatchesPerDay,
     safeBallsPerDay,
     safeCoveragePct: Number(Math.min(100, (safeBallsPerDay * 100) / deliveriesPerDay).toFixed(2)),
@@ -203,6 +220,7 @@ export function estimateDailyCloudflareCoverage({
 
 async function runSelfTest() {
   const est = estimateDailyCloudflareCoverage({
+    rpd: 4200,
     promptTokens: 250,
     completionTokens: 160,
     batchSize: 6,
@@ -214,6 +232,16 @@ async function runSelfTest() {
   assert.ok(est.neuronsPerBatch > 2 && est.neuronsPerBatch < 2.1);
   assert.ok(est.safeMaxBatchesPerDay > 4000);
   assert.ok(est.safeCoveragePct > 65);
+  const sample = { promptTokens: 342, completionTokens: 147, acceptedCount: 5 };
+  assert.equal(estimateDailyCloudflareCoverage(sample).safeMaxBatchesPerDay, 1000);
+  const capped = estimateDailyCloudflareCoverage({ ...sample, rpd: 4200, rpm: 6 });
+  assert.equal(capped.safeMaxBatchesPerDay, 4200);
+  assert.equal(capped.projectedAcceptedBalls, 21000);
+  assert.equal(capped.projectedAcceptedPct, 60.76);
+  assert.equal(
+    estimateDailyCloudflareCoverage({ ...sample, rpd: 4200, rpm: 1 }).safeMaxBatchesPerDay,
+    1440,
+  );
   assert.equal(
     redactStrings('err acct123456 tok987654', ['acct123456', 'tok987654']),
     'err [REDACTED] [REDACTED]',
@@ -259,7 +287,8 @@ async function main() {
       JSON.stringify(
         {
           scope: 'cloudflare-preflight',
-          authOk: false,
+          liveRequestCount: 0,
+          authOk: null,
           hasAccountId: Boolean(accountId),
           hasApiToken: Boolean(apiToken),
           model,
@@ -274,9 +303,9 @@ async function main() {
     return;
   }
 
-  const { createCloudflareProvider } =
+  const { createCloudflareProvider, cloudflareBatchFormat } =
     await import('../backend/dist/services/ai/cloudflare.client.js');
-  const { BATCH_COMMENTARY_SYSTEM_INSTRUCTION, compactDeliveryPayload, validateCommentaryText } =
+  const { validateCommentaryText, batchCommentaryOutputSchema } =
     await import('../backend/dist/services/ai/commentary.service.js');
 
   const provider = createCloudflareProvider({
@@ -289,70 +318,52 @@ async function main() {
     outputNeuronsPer1M,
   });
 
-  const systemInstruction = BATCH_COMMENTARY_SYSTEM_INSTRUCTION;
-  const prompt = JSON.stringify({
-    deliveries: SAMPLE_BATCH.map((ctx) => compactDeliveryPayload(ctx, true)),
-  });
-  const jsonSchema = {
-    type: 'object',
-    properties: {
-      items: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            seq: { type: 'integer' },
-            text: { type: 'string' },
-          },
-          required: ['seq', 'text'],
-        },
-      },
-    },
-    required: ['items'],
+  const { systemInstruction, prompt, jsonSchema } = cloudflareBatchFormat(SAMPLE_BATCH);
+  const timeoutMs = Math.min(
+    30000,
+    Math.max(500, posInt(getEnv(fileMap, 'CLOUDFLARE_AI_TIMEOUT_MS'), 10000)),
+  );
+  const request = {
+    systemInstruction,
+    prompt,
+    timeoutMs,
+    jsonSchema,
+    commentaryBatch: SAMPLE_BATCH,
   };
-
+  if (provider.estimateRequestNeurons(request) > maxNeuronsPerDay) {
+    console.error('Cloudflare preflight skipped: one reservation exceeds daily cap.');
+    process.exitCode = 1;
+    return;
+  }
   try {
     // Exactly ONE bounded live request (zero retries).
-    const response = await provider.generateStructuredJson({
-      systemInstruction,
-      prompt,
-      timeoutMs: 12_000,
-      jsonSchema,
-    });
+    const response = await provider.generateStructuredJson(request);
 
     let schemaValid = false;
     let acceptedCount = 0;
+    let returnedCount = 0;
     const errorCodes = [];
-    let sampleItems = [];
-
     try {
-      const parsed = JSON.parse(response.rawText);
-      const items = Array.isArray(parsed?.items) ? parsed.items : null;
-      if (items) {
-        schemaValid = items.length === SAMPLE_BATCH.length;
-        const bySeq = new Map();
-        for (const it of items) {
-          if (typeof it?.seq === 'number' && typeof it?.text === 'string') {
-            bySeq.set(it.seq, it.text.trim());
-          }
-        }
+      const parsed = batchCommentaryOutputSchema.safeParse(JSON.parse(response.rawText));
+      if (!parsed.success) {
+        errorCodes.push('invalid_schema');
+      } else {
+        const items = parsed.data.items;
+        returnedCount = items.length;
+        const unknown = items.some((item) => !SAMPLE_BATCH.some((ctx) => ctx.seq === item.seq));
+        if (unknown) errorCodes.push('unexpected_batch_seq');
+        schemaValid = !unknown && items.length === SAMPLE_BATCH.length;
         for (const ctx of SAMPLE_BATCH) {
-          const text = bySeq.get(ctx.seq);
-          if (!text) {
-            errorCodes.push(`seq_${ctx.seq}:missing`);
+          const matches = items.filter((it) => it.seq === ctx.seq);
+          if (matches.length !== 1) {
+            schemaValid = false;
+            errorCodes.push(`seq_${ctx.seq}:${matches.length ? 'duplicate' : 'missing'}`);
             continue;
           }
-          const rejection = validateCommentaryText(ctx, text);
-          if (rejection) {
-            errorCodes.push(`seq_${ctx.seq}:${rejection}`);
-          } else {
-            acceptedCount += 1;
-          }
+          const rejection = validateCommentaryText(ctx, matches[0].text);
+          if (rejection) errorCodes.push(`seq_${ctx.seq}:${rejection}`);
+          else if (!unknown) acceptedCount++;
         }
-        sampleItems = items.slice(0, 2).map((it) => ({
-          seq: it.seq,
-          text: redactStrings(it.text ?? '', secrets).slice(0, 140),
-        }));
       }
     } catch {
       errorCodes.push('malformed_json');
@@ -364,6 +375,9 @@ async function main() {
           promptTokens: usage.promptTokens,
           completionTokens: usage.completionTokens,
           batchSize: SAMPLE_BATCH.length,
+          acceptedCount,
+          rpm: posInt(getEnv(fileMap, 'CLOUDFLARE_AI_RPM'), 10),
+          rpd: posInt(getEnv(fileMap, 'CLOUDFLARE_AI_RPD'), 1000),
           simIntervalMs,
           maxNeuronsPerDay,
           inputNeuronsPer1M,
@@ -380,19 +394,31 @@ async function main() {
           model: response.model,
           latencyMs: response.latencyMs,
           promptChars: systemInstruction.length + prompt.length,
-          responseChars: response.rawText.length,
+          batchFormat: 'keyed-v2',
+          returnedCount,
+          responseChars: response.responseChars ?? response.rawText.length,
           usage,
           schemaValid,
           acceptedCount,
           totalBalls: SAMPLE_BATCH.length,
           errorCodes,
-          sampleItems,
-          estimatedDailyCoverage: coverage,
+          result:
+            !schemaValid || !acceptedCount
+              ? 'FAIL'
+              : acceptedCount === SAMPLE_BATCH.length
+                ? 'PASS'
+                : 'PARTIAL',
+          estimatedDailyCoverage: schemaValid && acceptedCount > 0 ? coverage : null,
+          coverageNote:
+            schemaValid && acceptedCount > 0
+              ? 'Single sample only. Capacity assumes full batches.'
+              : 'Unusable or incomplete sample. No sustainable coverage estimate.',
         },
         null,
         2,
       ),
     );
+    if (!schemaValid || !acceptedCount) process.exitCode = 1;
   } catch (err) {
     const safeErr = redactStrings(err instanceof Error ? err.message : 'Unknown error', secrets);
     console.error(
@@ -400,7 +426,7 @@ async function main() {
         {
           scope: 'cloudflare-preflight',
           liveRequestCount: 1,
-          authOk: false,
+          authOk: /HTTP (401|403)/.test(safeErr) ? false : null,
           model,
           errorCode: err && typeof err === 'object' && 'code' in err ? err.code : 'UNKNOWN',
           error: safeErr,
@@ -415,5 +441,12 @@ async function main() {
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  await main();
+  try {
+    await main();
+  } catch {
+    console.error(
+      'Cloudflare preflight could not start. Check configuration and run npm run build.',
+    );
+    process.exitCode = 1;
+  }
 }

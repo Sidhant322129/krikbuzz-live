@@ -39,6 +39,7 @@ export interface CommentaryWorkerMetrics {
   totalClaimed: number;
   totalPersisted: number;
   totalGenerated: number;
+  cloudflareGenerated: number;
   totalFallback: number;
   pendingDeliveries: number;
   failedDeliveries: number;
@@ -131,6 +132,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   let totalClaimed = 0;
   let totalPersisted = 0;
   let totalGenerated = 0;
+  let cloudflareGenerated = 0;
   let totalFallback = 0;
   let pendingDeliveries = 0;
   let failedDeliveries = 0;
@@ -196,8 +198,10 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       if (saved) {
         persistedCount += 1;
         totalPersisted += 1;
-        if (generated.source === 'ai') totalGenerated += 1;
-        else totalFallback += 1;
+        if (generated.source === 'ai') {
+          totalGenerated += 1;
+          if (generated.modelName?.startsWith('cloudflare:')) cloudflareGenerated += 1;
+        } else totalFallback += 1;
         const bowledMs =
           row.bowled_at instanceof Date
             ? row.bowled_at.getTime()
@@ -383,6 +387,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         totalClaimed,
         totalPersisted,
         totalGenerated,
+        cloudflareGenerated,
         totalFallback,
         pendingDeliveries,
         failedDeliveries,

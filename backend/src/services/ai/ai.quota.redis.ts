@@ -67,6 +67,8 @@ export async function createRedisAiQuotaCoordinator(options: {
   redisUrl?: string;
   keyPrefix?: string;
   config?: AiQuotaConfig;
+  /** Skip this provider while a configured shared quota store is unavailable. */
+  requireSharedQuota?: boolean;
   logger: Logger;
 }): Promise<DistributedAiQuotaCoordinator> {
   const config = options.config ?? loadAiQuotaConfigFromEnv();
@@ -87,44 +89,44 @@ export async function createRedisAiQuotaCoordinator(options: {
   }
 
   let connected = false;
-  const client = createClient({ url: options.redisUrl });
+  const client = createClient({
+    url: options.redisUrl,
+    ...(options.requireSharedQuota
+      ? { disableOfflineQueue: true, commandOptions: { timeout: 1500 } }
+      : {}),
+  });
   client.on('ready', () => {
     connected = true;
     options.logger.info('Redis distributed AI quota coordinator ready', { keyPrefix });
   });
-  client.on('error', (err) => {
+  client.on('error', () => {
     connected = false;
-    options.logger.warn('Redis AI quota coordinator error; using local quota guard', {
-      error: err instanceof Error ? err.message : 'Unknown error',
-    });
+    options.logger.warn(
+      options.requireSharedQuota
+        ? 'Shared AI quota unavailable, skipping provider'
+        : 'Redis AI quota coordinator error, using local quota guard',
+    );
   });
 
-  try {
-    await client.connect();
-    connected = true;
-    options.logger.info('Redis distributed AI quota coordinator connected', { keyPrefix });
-  } catch (err) {
-    options.logger.warn('Redis AI quota coordinator unavailable; using local quota guard', {
-      error: err instanceof Error ? err.message : 'Unknown error',
-    });
-    if (client.isOpen) await client.quit().catch(() => undefined);
-    return {
-      local,
-      isDistributed: false,
-      async tryConsumeDistributed(workload, nowMs) {
-        return local.tryConsume(workload, nowMs);
-      },
-      async close() {
-        // no-op
-      },
-    };
+  const connection = client.connect().catch(() => {
+    connected = false;
+    options.logger.warn('Redis AI quota coordinator unavailable');
+  });
+  if (options.requireSharedQuota) {
+    await Promise.race([
+      connection,
+      new Promise<void>((resolve) => setTimeout(resolve, 1500).unref()),
+    ]);
+  } else {
+    await connection;
   }
 
   const tryConsumeDistributed = async (
     workload: AiWorkload,
     nowMs: number = Date.now(),
   ): Promise<boolean> => {
-    if (!connected || !client.isOpen) {
+    if (!connected || !client.isReady) {
+      if (options.requireSharedQuota) return false;
       return local.tryConsume(workload, nowMs);
     }
     const wl = config.budgets[workload] ?? { maxPerMinute: 2, maxPerDay: 40 };
@@ -153,6 +155,7 @@ export async function createRedisAiQuotaCoordinator(options: {
       local.recordDistributedDecision(workload, ok, nowMs);
       return ok;
     } catch (err) {
+      if (options.requireSharedQuota) return false;
       options.logger.warn('Redis AI quota eval failed; falling back to local budget', {
         error: err instanceof Error ? err.message : 'Unknown error',
       });
@@ -171,6 +174,10 @@ export async function createRedisAiQuotaCoordinator(options: {
     async close(): Promise<void> {
       connected = false;
       if (client.isOpen) {
+        if (options.requireSharedQuota) {
+          client.destroy();
+          return;
+        }
         await client.quit().catch(() => undefined);
       }
     },

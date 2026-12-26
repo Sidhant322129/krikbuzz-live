@@ -47,7 +47,7 @@ const commentaryOutputSchema = z.strictObject({
     .refine((s) => s.length >= 6 && s.length <= 240, 'Commentary length out of range'),
 });
 
-const batchCommentaryJsonSchema = {
+export const batchCommentaryJsonSchema = {
   type: 'object',
   properties: {
     items: {
@@ -65,7 +65,7 @@ const batchCommentaryJsonSchema = {
   required: ['items'],
 };
 
-const batchCommentaryOutputSchema = z.strictObject({
+export const batchCommentaryOutputSchema = z.strictObject({
   items: z.array(
     z.strictObject({
       seq: z.number().int().positive(),
@@ -77,7 +77,9 @@ const batchCommentaryOutputSchema = z.strictObject({
   ),
 });
 
-export const BATCH_COMMENTARY_SYSTEM_INSTRUCTION = `Cricket commentator. For each ball write 1 factual sentence (max 14 words) using only its fields (ov=over.ball e.g. 0.2 means over 0 ball 2, not 2nd over; batter, bowler, runs=batterRuns, tot=totalRuns, ext=extraType, extR=extraRuns, b=four|six, w=wicketType, out=dismissed, fh=1 free hit). Only say out/bowled/wicket if w is present. Return JSON {"items":[{"seq":<seq>,"text":"..."}]} with every seq once. Never invent names, speed, shot direction, pitch, weather, crowd, milestones, or future events.`;
+const BALL_RULES = `Cricket. Max 14 words per ball, only supplied names and facts. runs=bat, tot=total, ext/extR=extra/runs, b=boundary, fh=free hit. Only mention a dismissal when w (type) and out (player) exist. Omit overs, other stats, shot details, speed, weather and milestones.`;
+export const BATCH_COMMENTARY_SYSTEM_INSTRUCTION =
+  BALL_RULES + ' JSON {"items":[{"seq":1,"text":"..."}]} once per input seq.';
 
 const FORBIDDEN_HALLUCINATIONS =
   /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain(?:ing|y)?|drizzle|overcast|humid(?:ity)?|wind(?:y)?|dew|crowd\s+(?:roars?|cheers?|erupts?|goes\s+wild)|pitch\s+is\s+(?:turning|crumbling|flat|green))\b/i;
@@ -351,12 +353,28 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   }
   const lower = text.toLowerCase();
 
+  // Over labels belong to the UI. Do not interpret a ball index as an ordinal over.
+  if (
+    /\b(?:overs?\s+\d+|(?:\d+(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth)\s+overs?|\d+\.\d+|\d+(?:st|nd|rd|th)\s+ball)\b/i.test(
+      text,
+    )
+  )
+    return 'unsupported_over';
+
   // Wicket checks (check attribution before generic missing-wicket keyword so run-out errors report accurately)
   const claimsWicket =
     /\b(wicket|dismiss(?:ed|es|al)?|bowled\s+out|clean\s+bowled|caught\s+out|run\s+out|lbw|stumped|hat[- ]?trick|pavilion|depart(?:s|ed)?|gone\s*!|(?:\b(?:is|was|gets?|got|given|sent|headed|walks?)\s+out\b))\b/i.test(
       text,
     );
-  if (!ctx.isWicket && claimsWicket) {
+  const namedDismissal = [ctx.batterName, ctx.batterName.trim().split(/\s+/).at(-1)!].some(
+    (name) =>
+      name &&
+      new RegExp(
+        '\\b' + escapeRegExp(name) + '\\s+(?:(?:is|was|gets)\\s+)?(?:bowled|caught|out|gone)\\b',
+        'i',
+      ).test(text),
+  );
+  if (!ctx.isWicket && (claimsWicket || namedDismissal)) {
     return 'contradicted_wicket';
   }
   if (
@@ -416,6 +434,17 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     }
   }
 
+  // Reject stray scores and unmatched numbers even when no scoring verb is present.
+  if (
+    /\b\d+\s*[/–-]\s*\d+\b/.test(text) ||
+    [...text.matchAll(/\b\d+\b/g)].some(
+      ([n]) => ![ctx.batterRuns, ctx.extraRuns, ctx.totalRuns].includes(Number(n)),
+    )
+  ) {
+    return 'unsupported_stat';
+  }
+  if (!ctx.freeHitDelivery && /\bfree[- ]hit\b/i.test(text)) return 'unsupported_free_hit';
+
   // Extras checks
   const mentionsWide = /\bwide\b/i.test(text);
   const mentionsNoBall = /\bno[- ]?ball\b/i.test(text);
@@ -450,7 +479,7 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   return null;
 }
 
-const COMMENTARY_SYSTEM_INSTRUCTION = `Cricket commentator. Write 1 factual sentence (max 14 words) using only input fields (ov=over.ball e.g. 0.2 means over 0 ball 2, not 2nd over; batter, bowler, runs=batterRuns, tot=totalRuns, ext=extraType, extR=extraRuns, b=four|six, w=wicketType, out=dismissed, fh=1 free hit). Only say out/bowled/wicket if w is present. Never invent names, speed, shot direction, pitch, weather, crowd, milestones, or future events. Return JSON {"text":"..."}.`;
+const COMMENTARY_SYSTEM_INSTRUCTION = BALL_RULES + ' JSON {"text":"..."}.';
 
 export function compactDeliveryPayload(
   ctx: CommentaryContext,
@@ -624,6 +653,10 @@ export function createCommentaryService(options: {
               prompt,
               timeoutMs,
               jsonSchema: commentaryJsonSchema,
+              isUsable: (value) => {
+                const line = commentaryOutputSchema.safeParse(value);
+                return line.success && validateCommentaryText(ctx, line.data.text) === null;
+              },
             });
             break;
           } catch (retryErr) {
@@ -788,6 +821,20 @@ export function createCommentaryService(options: {
               prompt,
               timeoutMs,
               jsonSchema: batchCommentaryJsonSchema,
+              commentaryBatch: contexts,
+              isUsable: (value) => {
+                const batch = batchCommentaryOutputSchema.safeParse(value);
+                if (!batch.success) return false;
+                const items = batch.data.items;
+                if (items.some((item) => !contexts.some((ctx) => ctx.seq === item.seq)))
+                  return false;
+                return contexts.some((ctx) => {
+                  const matches = items.filter((item) => item.seq === ctx.seq);
+                  return (
+                    matches.length === 1 && validateCommentaryText(ctx, matches[0]!.text) === null
+                  );
+                });
+              },
             });
             break;
           } catch (retryErr) {

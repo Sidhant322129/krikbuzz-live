@@ -1,9 +1,14 @@
+import type { CommentaryContext } from './commentary.service.js';
 import type { ModerationDecision } from '@krikbuzz/shared';
 
 export interface AiStructuredRequest {
   readonly systemInstruction: string;
   readonly prompt: string;
   readonly timeoutMs: number;
+  /** Local check only. Never transmitted to a model. */
+  readonly isUsable?: (value: unknown) => boolean;
+  /** Optional local context for providers with a keyed commentary format. */
+  readonly commentaryBatch?: readonly CommentaryContext[];
   readonly jsonSchema?: Record<string, unknown>;
 }
 
@@ -20,6 +25,7 @@ export interface AiStructuredResponse {
   readonly model: string;
   readonly latencyMs: number;
   readonly usage?: AiTokenUsage;
+  readonly responseChars?: number;
 }
 
 export interface ProviderInvocationStats {
@@ -71,6 +77,10 @@ export class AiCircuitBreaker {
       return true;
     }
     return false;
+  }
+
+  cancelProbe(): void {
+    this.probeInFlight = false;
   }
 
   recordSuccess(): void {
