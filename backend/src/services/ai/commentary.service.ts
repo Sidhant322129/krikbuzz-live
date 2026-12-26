@@ -1,8 +1,16 @@
 import { z } from 'zod';
 import type { BoundaryType, CommentarySource, ExtraType, WicketType } from '@krikbuzz/shared';
 import type { Logger } from '../../utils/logger.js';
+import { AiServiceError } from './ai.errors.js';
 import { AiCircuitBreaker, type AiProvider } from './ai.provider.js';
 import { AiQuotaManager } from './ai.quota.js';
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    t.unref?.();
+  });
+}
 
 export interface CommentaryContext {
   readonly matchId: string;
@@ -521,10 +529,22 @@ export function createCommentaryService(options: {
   quotaManager: AiQuotaManager;
   logger: Logger;
   timeoutMs?: number;
+  maxRetries?: number;
+  /** Set false when wrapping a RoutedAiProvider that enforces per-provider quotas internally. */
+  enforceServiceQuota?: boolean;
   circuitBreaker?: AiCircuitBreaker;
 }): CommentaryService {
   const timeoutMs = options.timeoutMs ?? 5000;
+  const maxRetries = Math.min(Math.max(0, Math.floor(options.maxRetries ?? 0)), 2);
+  const enforceServiceQuota = options.enforceServiceQuota ?? true;
   const breaker = options.circuitBreaker ?? new AiCircuitBreaker();
+
+  const tryConsumeServiceQuota = async (): Promise<boolean> => {
+    if (!enforceServiceQuota) return true;
+    return options.quotaManager.tryConsumeAsync
+      ? options.quotaManager.tryConsumeAsync('commentary')
+      : options.quotaManager.tryConsume('commentary');
+  };
 
   return {
     async generateForDelivery(ctx: CommentaryContext): Promise<GeneratedCommentaryResult> {
@@ -557,14 +577,10 @@ export function createCommentaryService(options: {
       if (!options.provider.isConfigured) {
         return fallback('provider_disabled');
       }
-      if (
-        !(await (options.quotaManager.tryConsumeAsync
-          ? options.quotaManager.tryConsumeAsync('commentary')
-          : options.quotaManager.tryConsume('commentary')))
-      ) {
+      if (!(await tryConsumeServiceQuota())) {
         return fallback('quota_exhausted', { quotaRejected: true });
       }
-      if (!breaker.canRequest()) {
+      if (enforceServiceQuota && !breaker.canRequest()) {
         return fallback('circuit_open');
       }
 
@@ -588,13 +604,42 @@ export function createCommentaryService(options: {
           freeHit: ctx.freeHitDelivery,
         });
 
-        attempts += 1;
-        const response = await options.provider.generateStructuredJson({
-          systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
-          prompt,
-          timeoutMs,
-          jsonSchema: commentaryJsonSchema,
-        });
+        let response: Awaited<ReturnType<AiProvider['generateStructuredJson']>> | null = null;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          if (attempt > 0 && !(await tryConsumeServiceQuota())) {
+            return fallback('quota_exhausted', {
+              providerInvoked: attempts > 0,
+              providerAttempts: attempts,
+              providerSucceeded,
+              providerLatencyMs: Math.max(0, Math.round(performance.now() - callStart)),
+              quotaRejected: true,
+            });
+          }
+          try {
+            attempts += 1;
+            response = await options.provider.generateStructuredJson({
+              systemInstruction: COMMENTARY_SYSTEM_INSTRUCTION,
+              prompt,
+              timeoutMs,
+              jsonSchema: commentaryJsonSchema,
+            });
+            break;
+          } catch (retryErr) {
+            const aiErr = retryErr instanceof AiServiceError ? retryErr : null;
+            if (aiErr?.retryable && attempt < maxRetries) {
+              const backoff =
+                aiErr.retryAfterMs !== undefined
+                  ? Math.min(aiErr.retryAfterMs, 2000)
+                  : Math.min(2000, 150 * 2 ** attempt + Math.floor(Math.random() * 100));
+              await sleep(backoff);
+              continue;
+            }
+            throw retryErr;
+          }
+        }
+        if (!response) {
+          throw new AiServiceError('AI_PROVIDER_ERROR', 'No response returned', false);
+        }
         providerSucceeded = true;
         const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
 
@@ -645,19 +690,28 @@ export function createCommentaryService(options: {
           quotaRejected: false,
         };
       } catch (err) {
-        breaker.recordFailure();
+        if (enforceServiceQuota) breaker.recordFailure();
+        const isQuota = err instanceof AiServiceError && err.code === 'AI_RATE_LIMITED';
+        const isCircuit = err instanceof AiServiceError && err.code === 'AI_CIRCUIT_OPEN';
         const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
         options.logger.warn('Commentary AI failed; using explicit fallback', {
           matchId: ctx.matchId,
           seq: ctx.seq,
           error: err instanceof Error ? err.message : 'Unknown error',
         });
-        return fallback('provider_error', {
-          providerInvoked: attempts > 0,
-          providerAttempts: attempts,
-          providerSucceeded,
-          providerLatencyMs,
-        });
+        return fallback(
+          isQuota ? 'quota_exhausted' : isCircuit ? 'circuit_open' : 'provider_error',
+          {
+            providerInvoked: attempts > 0 && !isCircuit,
+            providerAttempts:
+              isQuota || isCircuit
+                ? Math.max(0, attempts - (enforceServiceQuota ? 0 : 1))
+                : attempts,
+            providerSucceeded,
+            providerLatencyMs,
+            quotaRejected: isQuota,
+          },
+        );
       }
     },
 
@@ -699,14 +753,10 @@ export function createCommentaryService(options: {
       if (!options.provider.isConfigured) {
         return fillAllFallback('provider_disabled');
       }
-      if (
-        !(await (options.quotaManager.tryConsumeAsync
-          ? options.quotaManager.tryConsumeAsync('commentary')
-          : options.quotaManager.tryConsume('commentary')))
-      ) {
+      if (!(await tryConsumeServiceQuota())) {
         return fillAllFallback('quota_exhausted', { quotaRejected: true });
       }
-      if (!breaker.canRequest()) {
+      if (enforceServiceQuota && !breaker.canRequest()) {
         return fillAllFallback('circuit_open');
       }
 
@@ -733,13 +783,42 @@ export function createCommentaryService(options: {
           })),
         });
 
-        attempts += 1;
-        const response = await options.provider.generateStructuredJson({
-          systemInstruction: BATCH_COMMENTARY_SYSTEM_INSTRUCTION,
-          prompt,
-          timeoutMs,
-          jsonSchema: batchCommentaryJsonSchema,
-        });
+        let response: Awaited<ReturnType<AiProvider['generateStructuredJson']>> | null = null;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          if (attempt > 0 && !(await tryConsumeServiceQuota())) {
+            return fillAllFallback('quota_exhausted', {
+              providerInvoked: attempts > 0,
+              providerAttempts: attempts,
+              providerSucceeded,
+              providerLatencyMs: Math.max(0, Math.round(performance.now() - callStart)),
+              quotaRejected: true,
+            });
+          }
+          try {
+            attempts += 1;
+            response = await options.provider.generateStructuredJson({
+              systemInstruction: BATCH_COMMENTARY_SYSTEM_INSTRUCTION,
+              prompt,
+              timeoutMs,
+              jsonSchema: batchCommentaryJsonSchema,
+            });
+            break;
+          } catch (retryErr) {
+            const aiErr = retryErr instanceof AiServiceError ? retryErr : null;
+            if (aiErr?.retryable && attempt < maxRetries) {
+              const backoff =
+                aiErr.retryAfterMs !== undefined
+                  ? Math.min(aiErr.retryAfterMs, 2000)
+                  : Math.min(2000, 150 * 2 ** attempt + Math.floor(Math.random() * 100));
+              await sleep(backoff);
+              continue;
+            }
+            throw retryErr;
+          }
+        }
+        if (!response) {
+          throw new AiServiceError('AI_PROVIDER_ERROR', 'No batch response returned', false);
+        }
         providerSucceeded = true;
         const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
         const batchMeta = {
@@ -844,18 +923,27 @@ export function createCommentaryService(options: {
 
         return results;
       } catch (err) {
-        breaker.recordFailure();
+        if (enforceServiceQuota) breaker.recordFailure();
+        const isQuota = err instanceof AiServiceError && err.code === 'AI_RATE_LIMITED';
+        const isCircuit = err instanceof AiServiceError && err.code === 'AI_CIRCUIT_OPEN';
         const providerLatencyMs = Math.max(0, Math.round(performance.now() - callStart));
         options.logger.warn('Batched commentary AI failed; using explicit fallbacks', {
           count: contexts.length,
           error: err instanceof Error ? err.message : 'Unknown error',
         });
-        return fillAllFallback('provider_error', {
-          providerInvoked: attempts > 0,
-          providerAttempts: attempts,
-          providerSucceeded,
-          providerLatencyMs,
-        });
+        return fillAllFallback(
+          isQuota ? 'quota_exhausted' : isCircuit ? 'circuit_open' : 'provider_error',
+          {
+            providerInvoked: attempts > 0 && !isCircuit,
+            providerAttempts:
+              isQuota || isCircuit
+                ? Math.max(0, attempts - (enforceServiceQuota ? 0 : 1))
+                : attempts,
+            providerSucceeded,
+            providerLatencyMs,
+            quotaRejected: isQuota,
+          },
+        );
       }
     },
   };

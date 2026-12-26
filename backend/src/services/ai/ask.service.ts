@@ -833,7 +833,7 @@ function buildOverDetailsFromRows(
 }
 
 async function loadMatchSnapshot(
-  pool: PgPool,
+  pool: Pick<PgPool, 'query'>,
   matchId: string,
   requestedInnings: 1 | 2 | null,
   asOfSeq?: number,
@@ -1174,7 +1174,27 @@ export function createAskService(options: {
       const scope = parseQuestionScope(question);
       const asOfSeq = askOptions?.asOfSeq;
 
-      const loaded = await loadMatchSnapshot(options.pool, matchId, scope.inningsNumber, asOfSeq);
+      const loadConsistent = async (): Promise<
+        AskSnapshotData | { unavailableReason: string } | null
+      > => {
+        if (typeof options.pool.connect !== 'function') {
+          return loadMatchSnapshot(options.pool, matchId, scope.inningsNumber, asOfSeq);
+        }
+        const client = await options.pool.connect();
+        try {
+          await client.query('BEGIN READ ONLY ISOLATION LEVEL REPEATABLE READ');
+          const snapData = await loadMatchSnapshot(client, matchId, scope.inningsNumber, asOfSeq);
+          await client.query('COMMIT');
+          return snapData;
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw err;
+        } finally {
+          client.release();
+        }
+      };
+
+      const loaded = await loadConsistent();
       if (loaded === null) {
         throw new Error(`MATCH_NOT_FOUND:${matchId}`);
       }

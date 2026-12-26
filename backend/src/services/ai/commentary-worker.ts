@@ -15,6 +15,8 @@ export interface CommentaryWorkerOptions {
   onCommentaryReady?: (msg: CommentaryReadyWsMessage) => void;
   /** Number of pending balls claimed per model request (1 = reversible single-delivery mode). */
   batchSize?: number;
+  /** Optional adaptive ceiling when durable backlog grows during recovery (default = batchSize, max 12). */
+  maxBatchSize?: number;
   /**
    * Maximum time to wait for a partial batch before flushing immediately.
    * Defaults to 16,000ms so 6 deliveries at 2,500ms cadence (12.5s span) form one full batch.
@@ -27,6 +29,8 @@ export interface CommentaryWorkerOptions {
 export interface CommentaryWorkerMetrics {
   batchesProcessed: number;
   batchSizes: number[];
+  effectiveBatchSize: number;
+  adaptiveScaleUps: number;
   /** Actual provider invocation attempts made inside the provider path (including retries). */
   providerRequests: number;
   /** Alias equal to providerRequests (kept for compatibility with existing callers/tests). */
@@ -102,6 +106,10 @@ function rowToContext(row: CommentaryRow): CommentaryContext {
  */
 export function createCommentaryWorker(options: CommentaryWorkerOptions): CommentaryWorker {
   const batchSize = Math.min(Math.max(1, Math.floor(options.batchSize ?? 6)), 12);
+  const maxBatchSize = Math.min(
+    Math.max(batchSize, Math.floor(options.maxBatchSize ?? batchSize)),
+    12,
+  );
   const maxWaitMs = Math.max(200, Math.floor(options.maxWaitMs ?? 16_000));
   const pollIntervalMs = Math.max(250, Math.floor(options.pollIntervalMs ?? 1000));
 
@@ -113,6 +121,8 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   let pendingSignals = 0;
   let firstSignalAt = 0;
   let consecutiveErrors = 0;
+  let effectiveBatchSize = batchSize;
+  let adaptiveScaleUps = 0;
 
   let batchesProcessed = 0;
   const batchSizes: number[] = [];
@@ -229,6 +239,12 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       if (backlog.oldestPendingAgeMs > maxBacklogAgeMs) {
         maxBacklogAgeMs = backlog.oldestPendingAgeMs;
       }
+      if (backlog.pendingCount >= batchSize * 2 && maxBatchSize > batchSize) {
+        effectiveBatchSize = Math.min(maxBatchSize, backlog.pendingCount);
+        adaptiveScaleUps += 1;
+      } else {
+        effectiveBatchSize = batchSize;
+      }
       if (backlog.pendingCount >= batchSize) return true;
       if (backlog.pendingCount > 0 && backlog.oldestPendingAgeMs >= maxWaitMs) return true;
       return false;
@@ -257,9 +273,10 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       }
 
       const leaseToken = crypto.randomBytes(6).toString('hex');
+      const claimLimit = forceFlush ? batchSize : effectiveBatchSize;
       const claimed = await options.repository.claimPendingCommentary(
         options.matchId,
-        batchSize,
+        claimLimit,
         leaseToken,
       );
       if (claimed.length === 0) {
@@ -358,6 +375,8 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       return {
         batchesProcessed,
         batchSizes: [...batchSizes],
+        effectiveBatchSize,
+        adaptiveScaleUps,
         providerRequests,
         providerAttempts: providerRequests,
         providerSuccesses,
