@@ -82,6 +82,36 @@ describe('MatchSimulatorService lifecycle & reliability', () => {
 
     expect(attempts).toBeGreaterThanOrEqual(2);
     expect(sim.getConsecutiveFailures()).toBe(0);
+    const status = sim.getStatus();
+    expect(status.totalCommitted).toBeGreaterThanOrEqual(1);
+    expect(status.lastSuccessAt).not.toBeNull();
+    expect(status.lastCommittedSeq).toBeGreaterThanOrEqual(2);
+    expect(status.stalled).toBe(false);
+  });
+
+  it('tracks freshness degradation and gaps above threshold in getStatus()', async () => {
+    let seq = 0;
+    const sim = createMatchSimulatorService({
+      enabled: true,
+      intervalMs: 40,
+      stallThresholdMs: 120,
+      gapThresholdMs: 25,
+      matchId: 'demo',
+      logger: silentLogger,
+      runTick: async () => {
+        seq += 1;
+        return { applied: true, seq };
+      },
+    });
+
+    await sim.triggerManual('demo');
+    await new Promise((r) => setTimeout(r, 45));
+    await sim.triggerManual('demo');
+
+    const status = sim.getStatus();
+    expect(status.totalCommitted).toBe(2);
+    expect(status.gapsOverThreshold).toBeGreaterThanOrEqual(1);
+    expect(status.maxObservedGapMs).toBeGreaterThanOrEqual(25);
   });
 });
 

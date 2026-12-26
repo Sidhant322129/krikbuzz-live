@@ -187,9 +187,17 @@ export interface CommittedBallNotification extends SimulatorTickResult {
 export function createDemoSimulatorRunner(pool: PgPool) {
   // Immutable team rosters and active cycle/innings IDs cached in memory to avoid
   // redundant remote DB round-trips inside the SELECT ... FOR UPDATE transaction.
+  const MAX_CACHE_ENTRIES = 64;
   const rosterCache = new Map<string, string[]>();
   const cycleCache = new Map<string, number>();
   const inningsCache = new Map<string, string>();
+  const setBounded = <V>(map: Map<string, V>, key: string, value: V) => {
+    if (map.size >= MAX_CACHE_ENTRIES && !map.has(key)) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(key, value);
+  };
 
   return async function runTick(
     matchId: string,
@@ -246,7 +254,7 @@ export function createDemoSimulatorRunner(pool: PgPool) {
           );
           if (cRes.rows[0]) {
             cycleNumber = cRes.rows[0].cycle_number;
-            cycleCache.set(cycleId, cycleNumber);
+            setBounded(cycleCache, cycleId, cycleNumber);
           } else {
             cycleId = null;
           }
@@ -261,7 +269,7 @@ export function createDemoSimulatorRunner(pool: PgPool) {
         );
         cycleId = cIns.rows[0]!.id;
         cycleNumber = cIns.rows[0]!.cycle_number;
-        cycleCache.set(cycleId, cycleNumber);
+        setBounded(cycleCache, cycleId, cycleNumber);
       }
 
       // Restore validated snapshot, or deterministically replay the current cycle if snapshot is missing/invalid
@@ -300,7 +308,7 @@ export function createDemoSimulatorRunner(pool: PgPool) {
           );
           activeInningsId = insInn.rows[0]!.id;
         }
-        inningsCache.set(inningsCacheKey, activeInningsId);
+        setBounded(inningsCache, inningsCacheKey, activeInningsId);
       }
 
       const isLegal = isLegalExtra(delivery.extraType);
@@ -512,7 +520,7 @@ export function createDemoSimulatorRunner(pool: PgPool) {
           [match.id],
         );
         nextCycleId = nextCycleRes.rows[0]!.id;
-        cycleCache.set(nextCycleId, nextCycleRes.rows[0]!.cycle_number);
+        setBounded(cycleCache, nextCycleId, nextCycleRes.rows[0]!.cycle_number);
 
         const freshState = await createFreshMatchStateFromDb(client, match, rosterCache);
         persistedState = { ...freshState, lastSeq: nextSeq };

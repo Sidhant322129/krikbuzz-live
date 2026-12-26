@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
-import { createHealthRouter } from './routes/health.routes.js';
+import { createHealthRouter, type OperationalStatusProvider } from './routes/health.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createMatchRouter, type SimulateHandler } from './routes/match.routes.js';
 import { createPushRouter } from './routes/push.routes.js';
@@ -77,6 +77,8 @@ export interface CreateAppOptions {
   tokenConfig?: TokenConfig;
   bcryptSaltRounds?: number;
   authRateLimit?: AuthRateLimitOptions;
+  /** Optional bounded operational status provider for GET /api/health/status. */
+  operationalStatus?: OperationalStatusProvider;
   /** Optional hook for test suites to register isolated routes (e.g. RBAC/error tests). */
   registerTestRoutes?: (app: Express, deps: { authenticate: RequestHandler }) => void;
 }
@@ -137,7 +139,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(express.json({ limit: '100kb' }));
 
   // Mount API routes
-  app.use('/api', createHealthRouter(options.dbPool ?? null));
+  app.use('/api', createHealthRouter(options.dbPool ?? null, options.operationalStatus));
 
   const userRepository =
     options.userRepository !== undefined

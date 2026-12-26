@@ -60,10 +60,19 @@ export function attachWebSocketServer(options: AttachWebSocketOptions): Realtime
       return;
     }
 
-    // Optional Origin check; preserves compatibility with CLI/evaluator clients omitting Origin.
+    // Origin check: always permit same-origin upgrades and explicitly configured allowedOrigins,
+    // reject unrelated cross-origin browser upgrades with 403, and allow CLI clients omitting Origin.
     const origin = req.headers.origin;
     if (origin && options.allowedOrigins && options.allowedOrigins.length > 0) {
-      if (!options.allowedOrigins.includes(origin)) {
+      let isSameOrigin = false;
+      try {
+        const parsedOrigin = new URL(origin);
+        const hostHeader = (req.headers.host ?? '').toLowerCase();
+        isSameOrigin = Boolean(hostHeader) && parsedOrigin.host.toLowerCase() === hostHeader;
+      } catch {
+        isSameOrigin = false;
+      }
+      if (!isSameOrigin && !options.allowedOrigins.includes(origin)) {
         rejectUpgrade(socket, 403, 'Forbidden');
         return;
       }

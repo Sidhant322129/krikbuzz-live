@@ -66,6 +66,10 @@ export async function createRedisSimulatorLease(options: {
   let connected = false;
   let held = false;
   const client = createClient({ url: options.redisUrl });
+  client.on('ready', () => {
+    connected = true;
+    options.logger.info('Redis simulator lease ready', { matchId: options.matchId });
+  });
   client.on('error', (err) => {
     connected = false;
     held = false;

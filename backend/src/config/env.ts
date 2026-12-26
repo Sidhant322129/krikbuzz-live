@@ -54,6 +54,8 @@ const envSchema = z.object({
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(60_000).default(2500),
   DEMO_MATCH_ID: z.string().min(1).max(64).default('demo'),
   REDIS_URL: z.string().min(1).optional(),
+  REDIS_KEY_PREFIX: z.string().min(1).max(64).default('krikbuzz:'),
+  APP_ORIGIN: z.string().min(1).optional(),
   VAPID_PUBLIC_KEY: z.string().min(1).optional(),
   VAPID_PRIVATE_KEY: z.string().min(1).optional(),
   VAPID_SUBJECT: z.string().min(1).optional(),
@@ -65,6 +67,17 @@ const envSchema = z.object({
     .default(true),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5000),
   AI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(2),
+  AI_ROUTING_MODE: z.enum(['primary_only', 'failover', 'secondary_only']).default('primary_only'),
+  AI_SECONDARY_ENABLED: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .default(false),
+  AI_SECONDARY_PROVIDER_NAME: z.string().min(1).max(64).default('openai_compatible'),
+  AI_SECONDARY_BASE_URL: z.string().min(1).optional(),
+  AI_SECONDARY_API_KEY: z.string().min(1).optional(),
+  AI_SECONDARY_MODEL: z.string().min(1).optional(),
+  AI_SECONDARY_RPM: z.coerce.number().int().min(1).max(10_000).default(15),
+  AI_SECONDARY_RPD: z.coerce.number().int().min(1).max(1_000_000).default(500),
   AI_PROVIDER_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
   AI_PROVIDER_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
   AI_MODERATION_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
@@ -76,8 +89,10 @@ const envSchema = z.object({
   AI_SUMMARY_RPM: z.coerce.number().int().min(1).max(10_000).optional(),
   AI_SUMMARY_RPD: z.coerce.number().int().min(1).max(1_000_000).optional(),
   AI_COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(12).default(6),
+  AI_COMMENTARY_MAX_BATCH_SIZE: z.coerce.number().int().min(1).max(12).default(12),
   AI_COMMENTARY_BATCH_WAIT_MS: z.coerce.number().int().min(200).max(60_000).default(16_000),
   AI_COMMENTARY_POLL_MS: z.coerce.number().int().min(250).max(30_000).default(1000),
+  SIMULATOR_STALL_THRESHOLD_MS: z.coerce.number().int().min(5000).max(120_000).default(15_000),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
@@ -105,9 +120,14 @@ export function loadEnv(source?: NodeJS.ProcessEnv): AppEnv {
   if (normalized.GEMINI_API_KEY === '') delete normalized.GEMINI_API_KEY;
   if (normalized.GEMINI_MODEL === '') delete normalized.GEMINI_MODEL;
   if (normalized.REDIS_URL === '') delete normalized.REDIS_URL;
+  if (normalized.REDIS_KEY_PREFIX === '') delete normalized.REDIS_KEY_PREFIX;
+  if (normalized.APP_ORIGIN === '') delete normalized.APP_ORIGIN;
   if (normalized.VAPID_PUBLIC_KEY === '') delete normalized.VAPID_PUBLIC_KEY;
   if (normalized.VAPID_PRIVATE_KEY === '') delete normalized.VAPID_PRIVATE_KEY;
   if (normalized.VAPID_SUBJECT === '') delete normalized.VAPID_SUBJECT;
+  if (normalized.AI_SECONDARY_BASE_URL === '') delete normalized.AI_SECONDARY_BASE_URL;
+  if (normalized.AI_SECONDARY_API_KEY === '') delete normalized.AI_SECONDARY_API_KEY;
+  if (normalized.AI_SECONDARY_MODEL === '') delete normalized.AI_SECONDARY_MODEL;
 
   const result = envSchema.safeParse(normalized);
   if (!result.success) {

@@ -89,4 +89,51 @@ describe('Backend foundation API', () => {
     expect(res.body.stack).toBeUndefined();
     expect(JSON.stringify(res.body)).not.toContain('Sensitive DB detail');
   });
+
+  it('GET /api/health/status returns bounded operational freshness without secrets', async () => {
+    const statusApp = createApp({
+      nodeEnv: 'test',
+      logger: silentLogger,
+      dbPool: {
+        query: async () => ({ rows: [{ '?column?': 1 }] }),
+      } as never,
+      operationalStatus: {
+        getRedisConnected: () => false,
+        getSimulatorStatus: () => ({
+          enabled: true,
+          running: true,
+          tickInFlight: false,
+          intervalMs: 2500,
+          stallThresholdMs: 15_000,
+          stalled: true,
+          lastAttemptAt: '2026-12-26T10:00:00.000Z',
+          lastSuccessAt: '2026-12-26T09:59:00.000Z',
+          lastCommittedSeq: 42,
+          lastBallAgeMs: 60_000,
+          lastGapMs: 2510,
+          maxObservedGapMs: 3200,
+          gapsOverThreshold: 1,
+          gapThresholdMs: 3000,
+          totalTicks: 10,
+          totalCommitted: 9,
+          consecutiveFailures: 0,
+          lastErrorCode: null,
+          inFlightDurationMs: null,
+        }),
+        getAiStatus: () => ({
+          aiEnabled: true,
+          routingMode: 'primary_only',
+          secondaryEnabled: false,
+        }),
+      },
+    });
+
+    const res = await request(statusApp).get('/api/health/status');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('degraded');
+    expect(res.body.dbReady).toBe(true);
+    expect(res.body.simulator.lastCommittedSeq).toBe(42);
+    expect(res.body.simulator.stalled).toBe(true);
+    expect(JSON.stringify(res.body)).not.toMatch(/secret|api_key|database_url|password/i);
+  });
 });

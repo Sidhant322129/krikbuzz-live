@@ -60,6 +60,8 @@ export function buildPoolConfig(options: BuildPoolConfigOptions): pg.PoolConfig 
     max: options.max ?? 5,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 5000,
     idleTimeoutMillis: options.idleTimeoutMillis ?? 30_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
     ...(ssl ? { ssl } : {}),
   };
 }

@@ -81,19 +81,33 @@ export async function createRedisRealtimeBridge(
     };
   }
 
-  let connected = false;
+  let pubReady = false;
+  let subReady = false;
   const pubClient = createClient({ url: options.redisUrl });
   const subClient = pubClient.duplicate();
 
+  pubClient.on('ready', () => {
+    pubReady = true;
+    if (subReady) {
+      options.logger.info('Redis Pub/Sub realtime bridge recovered', { channel, instanceId });
+    }
+  });
+  subClient.on('ready', () => {
+    subReady = true;
+    if (pubReady) {
+      options.logger.info('Redis Pub/Sub realtime bridge recovered', { channel, instanceId });
+    }
+  });
+
   pubClient.on('error', (err) => {
-    connected = false;
+    pubReady = false;
     options.logger.warn('Redis publisher error; continuing in degraded mode', {
       error: err instanceof Error ? err.message : 'Unknown error',
     });
   });
 
   subClient.on('error', (err) => {
-    connected = false;
+    subReady = false;
     options.logger.warn('Redis subscriber error; continuing in degraded mode', {
       error: err instanceof Error ? err.message : 'Unknown error',
     });
@@ -110,12 +124,15 @@ export async function createRedisRealtimeBridge(
         options.onRemoteMatchEvent(env.payload as NonBallBroadcastMessage);
       }
     });
-    connected = true;
+    pubReady = pubClient.isReady;
+    subReady = subClient.isReady;
     options.logger.info('Redis Pub/Sub realtime bridge connected', {
       channel,
       instanceId,
     });
   } catch (err) {
+    pubReady = false;
+    subReady = false;
     options.logger.warn('Redis unavailable at startup; continuing in single-instance mode', {
       error: err instanceof Error ? err.message : 'Unknown error',
     });
@@ -128,10 +145,10 @@ export async function createRedisRealtimeBridge(
   return {
     instanceId,
     get isConnected() {
-      return connected && pubClient.isOpen;
+      return pubReady && subReady && pubClient.isOpen && subClient.isOpen;
     },
     async publishBall(message: BallWsMessage): Promise<void> {
-      if (!connected || !pubClient.isOpen) return;
+      if (!pubReady || !pubClient.isOpen) return;
       const envelope: RedisEnvelope = {
         version: REDIS_ENVELOPE_VERSION,
         originInstanceId: instanceId,
@@ -147,7 +164,7 @@ export async function createRedisRealtimeBridge(
       }
     },
     async publishMatchEvent(message: NonBallBroadcastMessage): Promise<void> {
-      if (!connected || !pubClient.isOpen) return;
+      if (!pubReady || !pubClient.isOpen) return;
       const envelope: RedisEnvelope = {
         version: REDIS_ENVELOPE_VERSION,
         originInstanceId: instanceId,
@@ -163,7 +180,8 @@ export async function createRedisRealtimeBridge(
       }
     },
     async close(): Promise<void> {
-      connected = false;
+      pubReady = false;
+      subReady = false;
       await Promise.allSettled([
         subClient.isOpen
           ? subClient.unsubscribe(channel).then(() => subClient.quit())

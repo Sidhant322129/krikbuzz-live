@@ -118,7 +118,7 @@ describe('Phase 3.2 Native WebSocket Server & Resilient Replay', () => {
 
   async function startHub(
     repo: MatchRepository,
-    opts?: { replayPageSize?: number },
+    opts?: { replayPageSize?: number; allowedOrigins?: string[] },
   ): Promise<string> {
     server = http.createServer();
     hub = attachWebSocketServer({
@@ -127,6 +127,7 @@ describe('Phase 3.2 Native WebSocket Server & Resilient Replay', () => {
       logger: silentLogger,
       heartbeatIntervalMs: 60_000,
       replayPageSize: opts?.replayPageSize ?? 200,
+      ...(opts?.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
     });
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as AddressInfo).port;
@@ -282,5 +283,44 @@ describe('Phase 3.2 Native WebSocket Server & Resilient Replay', () => {
         replayed: true,
       }),
     );
+  });
+
+  it('allows same-origin upgrades and CLI clients while rejecting foreign cross-origin browsers', async () => {
+    const { repo } = createInMemoryMatchRepo({ demo: [] });
+    const baseUrl = await startHub(repo, { allowedOrigins: ['http://localhost:5173'] });
+    const port = new URL(baseUrl).port;
+
+    // Same-origin header allowed even when APP_ORIGIN names dev port 5173
+    const sameOriginWs = new WebSocket(`${baseUrl}/ws?matchId=demo&since=0`, {
+      headers: { origin: `http://127.0.0.1:${port}` },
+    });
+    await new Promise<void>((resolve, reject) => {
+      sameOriginWs.once('open', () => resolve());
+      sameOriginWs.once('error', reject);
+    });
+    sameOriginWs.close();
+
+    // Explicitly allowed dev origin permitted
+    const allowedWs = new WebSocket(`${baseUrl}/ws?matchId=demo&since=0`, {
+      headers: { origin: 'http://localhost:5173' },
+    });
+    await new Promise<void>((resolve, reject) => {
+      allowedWs.once('open', () => resolve());
+      allowedWs.once('error', reject);
+    });
+    allowedWs.close();
+
+    // Foreign cross-origin browser rejected with 403
+    const status = await new Promise<number>((resolve, reject) => {
+      const evilWs = new WebSocket(`${baseUrl}/ws?matchId=demo&since=0`, {
+        headers: { origin: 'https://evil.example.com' },
+      });
+      evilWs.once('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+      evilWs.once('open', () => {
+        evilWs.close();
+        reject(new Error('Foreign origin should have been rejected'));
+      });
+    });
+    expect(status).toBe(403);
   });
 });

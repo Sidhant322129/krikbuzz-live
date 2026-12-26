@@ -143,6 +143,10 @@ export async function createRedisSlidingWindowRateLimiter(options: {
 
   let connected = false;
   const client = createClient({ url: options.redisUrl });
+  client.on('ready', () => {
+    connected = true;
+    options.logger.info('Redis shared chat rate limiter ready', { keyPrefix });
+  });
   client.on('error', (err) => {
     connected = false;
     options.logger.warn('Redis rate-limiter error; using local fallback window', {

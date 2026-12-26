@@ -17,6 +17,8 @@ import { createCommentaryService } from './services/ai/commentary.service.js';
 import { createCommentaryWorker } from './services/ai/commentary-worker.js';
 import { createSummaryService } from './services/ai/summary.service.js';
 import { createGeminiProvider } from './services/ai/gemini.client.js';
+import { createOpenAiCompatibleProvider } from './services/ai/openai-compatible.client.js';
+import { createRoutedAiProvider } from './services/ai/ai.router.js';
 import { createModerationService } from './services/ai/moderation.service.js';
 import type {
   ChatWsMessage,
@@ -48,7 +50,7 @@ let broadcastMatchEvent:
     ) => void)
   | null = null;
 
-const redisPrefix = process.env.REDIS_KEY_PREFIX || 'krikbuzz:';
+const redisPrefix = env.REDIS_KEY_PREFIX;
 
 const aiQuotaCoordinator = await createRedisAiQuotaCoordinator({
   redisUrl: env.REDIS_URL,
@@ -60,6 +62,43 @@ const geminiProvider = createGeminiProvider({
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_MODEL,
   enabled: env.AI_ENABLED,
+});
+// Optional disabled-by-default secondary LLM adapter STRICTLY for allowlisted ball-fact commentary.
+// Never receives chat messages, user IDs, or Ask questions.
+const secondaryCommentaryProvider = env.AI_SECONDARY_ENABLED
+  ? createOpenAiCompatibleProvider({
+      name: env.AI_SECONDARY_PROVIDER_NAME,
+      baseUrl: env.AI_SECONDARY_BASE_URL,
+      apiKey: env.AI_SECONDARY_API_KEY,
+      model: env.AI_SECONDARY_MODEL,
+      enabled: env.AI_ENABLED && env.AI_SECONDARY_ENABLED,
+      allowLoopbackHttp: env.NODE_ENV !== 'production',
+    })
+  : null;
+const secondaryQuotaCoordinator = secondaryCommentaryProvider?.isConfigured
+  ? await createRedisAiQuotaCoordinator({
+      redisUrl: env.REDIS_URL,
+      keyPrefix: `${redisPrefix}aiquota:secondary:`,
+      config: {
+        budgets: {
+          moderation: { maxPerMinute: 1, maxPerDay: 1 },
+          ask: { maxPerMinute: 1, maxPerDay: 1 },
+          summary: { maxPerMinute: 1, maxPerDay: 1 },
+          commentary: { maxPerMinute: env.AI_SECONDARY_RPM, maxPerDay: env.AI_SECONDARY_RPD },
+        },
+        providerCap: { maxPerMinute: env.AI_SECONDARY_RPM, maxPerDay: env.AI_SECONDARY_RPD },
+      },
+      logger,
+    })
+  : null;
+const routedCommentaryProvider = createRoutedAiProvider({
+  primary: geminiProvider,
+  secondary: secondaryCommentaryProvider,
+  routingMode: env.AI_ROUTING_MODE,
+  workload: 'commentary',
+  primaryQuotaManager: quotaManager,
+  secondaryQuotaManager: secondaryQuotaCoordinator?.local,
+  logger,
 });
 const moderationService = createModerationService({
   provider: geminiProvider,
@@ -84,10 +123,12 @@ const pushService = createPushService({
   logger,
 });
 const commentaryService = createCommentaryService({
-  provider: geminiProvider,
+  provider: routedCommentaryProvider,
   quotaManager,
   logger,
   timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
+  maxRetries: Math.min(env.AI_MAX_RETRIES, 1),
+  enforceServiceQuota: false, // Per-provider quotas enforced inside routedCommentaryProvider.
 });
 const summaryService = dbPool
   ? createSummaryService(dbPool, {
@@ -106,6 +147,7 @@ const commentaryWorker = commentaryRepository
       service: commentaryService,
       logger,
       batchSize: env.AI_COMMENTARY_BATCH_SIZE,
+      maxBatchSize: env.AI_COMMENTARY_MAX_BATCH_SIZE,
       maxWaitMs: env.AI_COMMENTARY_BATCH_WAIT_MS,
       pollIntervalMs: env.AI_COMMENTARY_POLL_MS,
       onCommentaryReady: (event) => {
@@ -140,6 +182,7 @@ const simulator =
     ? createMatchSimulatorService({
         enabled: env.SIMULATOR_ENABLED,
         intervalMs: env.SIMULATOR_INTERVAL_MS,
+        stallThresholdMs: env.SIMULATOR_STALL_THRESHOLD_MS,
         matchId: env.DEMO_MATCH_ID,
         logger,
         runTick: async (matchId, opts) => {
@@ -263,14 +306,36 @@ const app = createApp({
     issuer: env.JWT_ISSUER,
     audience: env.JWT_AUDIENCE,
   },
+  operationalStatus: {
+    getSimulatorStatus: () => simulator?.getStatus() ?? null,
+    getRedisConnected: () => redisBridge.isConnected,
+    getAiStatus: () => ({
+      aiEnabled: env.AI_ENABLED,
+      routingMode: env.AI_ROUTING_MODE,
+      secondaryEnabled: env.AI_SECONDARY_ENABLED,
+      secondaryConfigured: Boolean(secondaryCommentaryProvider?.isConfigured),
+      commentaryBatchSize: env.AI_COMMENTARY_BATCH_SIZE,
+      commentaryMaxBatchSize: env.AI_COMMENTARY_MAX_BATCH_SIZE,
+      distributedAiQuota: aiQuotaCoordinator.isDistributed,
+      commentary: commentaryWorker?.getMetrics() ?? null,
+      router: routedCommentaryProvider.getTelemetry(),
+    }),
+  },
 });
 
 // Single HTTP server serving REST (/api/*), compiled SPA, and native WebSocket (/ws)
 const server = http.createServer(app);
+const allowedWsOrigins = env.APP_ORIGIN
+  ? env.APP_ORIGIN.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : undefined;
+
 const realtimeHub = attachWebSocketServer({
   server,
   matchRepository,
   logger,
+  ...(allowedWsOrigins && allowedWsOrigins.length > 0 ? { allowedOrigins: allowedWsOrigins } : {}),
 });
 
 // Optional Redis Pub/Sub bridge for horizontal cross-instance WebSocket fan-out (G1).
@@ -312,6 +377,7 @@ function shutdown(signal: NodeJS.Signals): void {
     simulatorLease ? simulatorLease.close() : Promise.resolve(),
     chatRateLimiter.close ? chatRateLimiter.close() : Promise.resolve(),
     aiQuotaCoordinator.close(),
+    secondaryQuotaCoordinator ? secondaryQuotaCoordinator.close() : Promise.resolve(),
     redisBridge.close(),
     realtimeHub.close(),
   ]);

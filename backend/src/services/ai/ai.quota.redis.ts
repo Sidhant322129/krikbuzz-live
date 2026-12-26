@@ -88,6 +88,10 @@ export async function createRedisAiQuotaCoordinator(options: {
 
   let connected = false;
   const client = createClient({ url: options.redisUrl });
+  client.on('ready', () => {
+    connected = true;
+    options.logger.info('Redis distributed AI quota coordinator ready', { keyPrefix });
+  });
   client.on('error', (err) => {
     connected = false;
     options.logger.warn('Redis AI quota coordinator error; using local quota guard', {
