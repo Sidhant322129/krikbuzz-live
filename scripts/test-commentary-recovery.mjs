@@ -1,25 +1,17 @@
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { createCommentaryRepository } from '../backend/dist/repositories/commentary.repository.js';
+import { assertConnectedDatabaseIsTest, assertSafeLocalTestDbUrl } from './assert-test-db.mjs';
 
 const { Pool } = pg;
 
-const dbUrl =
-  process.env.TEST_DATABASE_URL ||
-  'postgresql://krikbuzz_test:krikbuzz_local_test_pw_only@127.0.0.1:55432/krikbuzz_test';
-const parsed = new URL(dbUrl);
-if (
-  !new Set(['127.0.0.1', 'localhost', '::1']).has(parsed.hostname) ||
-  (parsed.port || '5432') !== '55432' ||
-  parsed.pathname.replace(/^\//, '') !== 'krikbuzz_test'
-) {
-  throw new Error('SAFETY GUARD ABORT: Only loopback:55432/krikbuzz_test is allowed.');
-}
+const dbUrl = assertSafeLocalTestDbUrl(process.env.TEST_DATABASE_URL, 'TEST_DATABASE_URL');
 
 const pool = new Pool({ connectionString: dbUrl, max: 10 });
 const repo = createCommentaryRepository(pool);
 
 try {
+  await assertConnectedDatabaseIsTest(pool);
   // Ensure any existing balls in demo have pending rows for the concurrency claim test
   await pool.query(
     `UPDATE ball_commentary bc

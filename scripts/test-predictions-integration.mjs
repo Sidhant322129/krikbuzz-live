@@ -14,22 +14,12 @@ import {
 import { createDemoSimulatorRunner } from '../backend/dist/services/demo-simulator-runner.js';
 import { createModerationService } from '../backend/dist/services/ai/moderation.service.js';
 import { createLogger } from '../backend/dist/utils/logger.js';
+import { assertConnectedDatabaseIsTest, assertSafeLocalTestDbUrl } from './assert-test-db.mjs';
 
 const { Pool } = pg;
 
 function assertSafeTestDatabaseUrl(rawUrl) {
-  if (!rawUrl) {
-    throw new Error('TEST_DATABASE_URL is required (refusing to fall back to backend/.env).');
-  }
-  const parsed = new URL(rawUrl);
-  const allowedHosts = new Set(['127.0.0.1', 'localhost', '::1']);
-  const dbName = parsed.pathname.replace(/^\//, '');
-  if (!allowedHosts.has(parsed.hostname) || dbName !== 'krikbuzz_test') {
-    throw new Error(
-      `SAFETY GUARD ABORT: Refusing to run integration tests against host="${parsed.hostname}" db="${dbName}". Must be loopback and "krikbuzz_test".`,
-    );
-  }
-  return rawUrl;
+  return assertSafeLocalTestDbUrl(rawUrl, 'TEST_DATABASE_URL');
 }
 
 function percentile(sorted, p) {
@@ -103,6 +93,7 @@ async function run() {
   const results = {};
 
   try {
+    await assertConnectedDatabaseIsTest(pool);
     // Clean only test prediction/ball state in krikbuzz_test so repeated runs are deterministic.
     await pool.query(`UPDATE matches SET current_cycle_id = NULL WHERE id = 'demo'`);
     await pool.query(`DELETE FROM predictions WHERE match_id = 'demo'`);

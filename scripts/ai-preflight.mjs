@@ -73,13 +73,37 @@ export function computeAiCapacityPlan(input) {
     rpd: posInt(input.providerRpd, 500),
   };
 
+  const routingMode = input.routingMode ?? 'primary_only';
+  const secondaryEnabled = Boolean(input.secondaryEnabled);
+  const secondaryConfigured = Boolean(
+    secondaryEnabled &&
+    input.hasSecondaryBaseUrl &&
+    input.hasSecondaryApiKey &&
+    input.secondaryModel,
+  );
+  const secondaryCap = secondaryConfigured
+    ? {
+        rpm: posInt(input.secondaryRpm, 15),
+        rpd: posInt(input.secondaryRpd, 500),
+      }
+    : { rpm: 0, rpd: 0 };
+
   const sumWorkloadRpm =
     budgets.moderation.rpm + budgets.ask.rpm + budgets.commentary.rpm + budgets.summary.rpm;
   const sumWorkloadRpd =
     budgets.moderation.rpd + budgets.ask.rpd + budgets.commentary.rpd + budgets.summary.rpd;
 
-  const effectiveCommentaryRpd = Math.min(budgets.commentary.rpd, providerCap.rpd);
-  const effectiveCommentaryRpm = Math.min(budgets.commentary.rpm, providerCap.rpm);
+  const primaryCommentaryRpd =
+    routingMode === 'secondary_only' ? 0 : Math.min(budgets.commentary.rpd, providerCap.rpd);
+  const primaryCommentaryRpm =
+    routingMode === 'secondary_only' ? 0 : Math.min(budgets.commentary.rpm, providerCap.rpm);
+  const secondaryCommentaryRpd = routingMode === 'primary_only' ? 0 : secondaryCap.rpd;
+  const secondaryCommentaryRpm = routingMode === 'primary_only' ? 0 : secondaryCap.rpm;
+
+  const effectiveCommentaryRpd = primaryCommentaryRpd + secondaryCommentaryRpd;
+  const effectiveCommentaryRpm = primaryCommentaryRpm + secondaryCommentaryRpm;
+  const remainingGapRpd = Math.max(0, requiredCommentaryRpd - effectiveCommentaryRpd);
+  const remainingGapRpm = Math.max(0, requiredCommentaryRpm - effectiveCommentaryRpm);
 
   const theoreticalDailyCoveragePct = Math.min(
     100,
@@ -141,11 +165,23 @@ export function computeAiCapacityPlan(input) {
       unbatchedCommentaryRpd,
       requiredCommentaryRpm,
       requiredCommentaryRpd,
+      remainingGapRpm,
+      remainingGapRpd,
       note: 'Lower bounds before retries, partial flushes, moderation, Ask, and innings summaries.',
     },
     configuredBudgets: {
       ...budgets,
       providerCap,
+      secondaryCap: {
+        routingMode,
+        enabled: secondaryEnabled,
+        configured: secondaryConfigured,
+        ...secondaryCap,
+      },
+      effectiveCombinedCommentary: {
+        rpm: effectiveCommentaryRpm,
+        rpd: effectiveCommentaryRpd,
+      },
       sumWorkloadRpm,
       sumWorkloadRpd,
     },
@@ -194,6 +230,26 @@ function runSelfTest() {
     batchWaitMs: 3000,
   });
   assert.ok(shortWait.warnings.some((w) => w.code === 'BATCH_WAIT_BELOW_FULL_BATCH_SPAN'));
+
+  const failoverPlan = computeAiCapacityPlan({
+    simIntervalMs: 2500,
+    batchSize: 6,
+    batchWaitMs: 16_000,
+    routingMode: 'failover',
+    secondaryEnabled: true,
+    hasSecondaryBaseUrl: true,
+    hasSecondaryApiKey: true,
+    secondaryModel: 'stub-model',
+    secondaryRpm: 5,
+    secondaryRpd: 6000,
+    commentaryRpm: 3,
+    commentaryRpd: 120,
+    providerRpm: 15,
+    providerRpd: 500,
+  });
+  assert.equal(failoverPlan.configuredBudgets.effectiveCombinedCommentary.rpd, 6120);
+  assert.equal(failoverPlan.budgetSufficientForFullCommentary, true);
+  assert.equal(failoverPlan.requirements.remainingGapRpd, 0);
   console.log('ai-preflight self-test passed.');
 }
 
@@ -377,6 +433,12 @@ async function main() {
   const model = getEnv(fileMap, 'GEMINI_MODEL', 'gemini-3.5-flash-lite');
   const timeoutMs = posInt(getEnv(fileMap, 'AI_REQUEST_TIMEOUT_MS', '5000'), 5000);
   const maxRetries = Math.max(0, Number(getEnv(fileMap, 'AI_MAX_RETRIES', '2')) || 0);
+  const routingMode = getEnv(fileMap, 'AI_ROUTING_MODE', 'primary_only');
+  const secondaryEnabled = getEnv(fileMap, 'AI_SECONDARY_ENABLED', 'false') === 'true';
+  const secondaryProviderName = getEnv(fileMap, 'AI_SECONDARY_PROVIDER_NAME', 'openai_compatible');
+  const hasSecondaryBaseUrl = Boolean(getEnv(fileMap, 'AI_SECONDARY_BASE_URL', ''));
+  const hasSecondaryApiKey = Boolean(getEnv(fileMap, 'AI_SECONDARY_API_KEY', ''));
+  const secondaryModel = getEnv(fileMap, 'AI_SECONDARY_MODEL', '');
 
   const plan = computeAiCapacityPlan({
     simIntervalMs: getEnv(fileMap, 'SIMULATOR_INTERVAL_MS', '2500'),
@@ -393,6 +455,13 @@ async function main() {
     askRpd: getEnv(fileMap, 'AI_ASK_RPD', '160'),
     summaryRpm: getEnv(fileMap, 'AI_SUMMARY_RPM', '2'),
     summaryRpd: getEnv(fileMap, 'AI_SUMMARY_RPD', '40'),
+    routingMode,
+    secondaryEnabled,
+    hasSecondaryBaseUrl,
+    hasSecondaryApiKey,
+    secondaryModel,
+    secondaryRpm: getEnv(fileMap, 'AI_SECONDARY_RPM', '15'),
+    secondaryRpd: getEnv(fileMap, 'AI_SECONDARY_RPD', '500'),
   });
 
   const optInLive = process.argv.includes('--live') || process.env.AI_PREFLIGHT_LIVE === 'true';
@@ -421,6 +490,12 @@ async function main() {
           aiEnabled,
           hasGeminiApiKey: Boolean(apiKey),
           geminiModel: model,
+          routingMode,
+          secondaryEnabled,
+          secondaryProviderName,
+          hasSecondaryBaseUrl,
+          hasSecondaryApiKey,
+          secondaryModel: secondaryModel || null,
           requestTimeoutMs: timeoutMs,
           maxRetries,
         },

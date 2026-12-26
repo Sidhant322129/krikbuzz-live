@@ -4,19 +4,10 @@ import { createScorecardRepository } from '../backend/dist/repositories/scorecar
 import { createSnapshotRepository } from '../backend/dist/repositories/snapshot.repository.js';
 import { createAskService } from '../backend/dist/services/ai/ask.service.js';
 import { createDemoSimulatorRunner } from '../backend/dist/services/demo-simulator-runner.js';
+import { assertConnectedDatabaseIsTest, assertSafeLocalTestDbUrl } from './assert-test-db.mjs';
 
 const { Pool } = pg;
-const DB_URL =
-  process.env.TEST_DATABASE_URL ||
-  'postgresql://krikbuzz_test:krikbuzz_local_test_pw_only@127.0.0.1:55432/krikbuzz_test';
-const parsed = new URL(DB_URL);
-if (
-  !new Set(['127.0.0.1', 'localhost', '::1']).has(parsed.hostname) ||
-  (parsed.port || '5432') !== '55432' ||
-  parsed.pathname.replace(/^\//, '') !== 'krikbuzz_test'
-) {
-  throw new Error('SAFETY GUARD ABORT: Only loopback:55432/krikbuzz_test is allowed.');
-}
+const DB_URL = assertSafeLocalTestDbUrl(process.env.TEST_DATABASE_URL, 'TEST_DATABASE_URL');
 
 const pool = new Pool({ connectionString: DB_URL, max: 12 });
 const scorecardRepo = createScorecardRepository(pool);
@@ -25,6 +16,7 @@ const askService = createAskService({ pool, provider: null });
 const runTick = createDemoSimulatorRunner(pool);
 
 try {
+  await assertConnectedDatabaseIsTest(pool);
   // Ensure baseline deliveries exist in krikbuzz_test
   for (let i = 0; i < 6; i++) {
     await runTick('demo', { force: true, nextIntervalMs: 2500 });

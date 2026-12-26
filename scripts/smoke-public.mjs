@@ -275,7 +275,11 @@ async function runLiveSmoke() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(`${origin}${path}`, { ...init, signal: controller.signal });
+      return await fetch(`${origin}${path}`, {
+        ...init,
+        redirect: 'error',
+        signal: controller.signal,
+      });
     } finally {
       clearTimeout(timer);
     }

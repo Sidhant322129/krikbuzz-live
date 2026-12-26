@@ -63,8 +63,8 @@ async function check(name, fn) {
 async function main() {
   const browser = await chromium.launch({ headless: true });
   try {
-    // 1. Mobile & desktop guest navigation + overflow safety
-    for (const width of [320, 390, 768, 1440]) {
+    // 1. Mobile, tablet & desktop guest navigation + overflow safety
+    for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
       await check(`guest_navigation_overflow_${width}px`, async () => {
         const ctx = await browser.newContext({
           viewport: { width, height: 844 },

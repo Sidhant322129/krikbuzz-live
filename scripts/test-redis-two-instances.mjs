@@ -2,22 +2,20 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createClient } from 'redis';
 import WebSocket from 'ws';
+import { assertConnectedDatabaseIsTest, assertSafeLocalTestDbUrl } from './assert-test-db.mjs';
 
 const PORT_A = Number(process.env.TEST_PORT_A ?? 3021);
 const PORT_B = Number(process.env.TEST_PORT_B ?? 3022);
 const CLIENTS_PER_SERVER = Number(process.env.CLIENTS_PER_SERVER ?? 25);
 const TARGET_DELIVERIES = Number(process.env.TARGET_DELIVERIES ?? 6);
-const DB_URL =
-  process.env.DATABASE_URL ??
-  'postgresql://krikbuzz_test:krikbuzz_local_test_pw_only@127.0.0.1:55432/krikbuzz_test';
+const DB_URL = assertSafeLocalTestDbUrl(
+  process.env.TEST_DATABASE_URL || process.env.DATABASE_URL,
+  'TEST_DATABASE_URL/DATABASE_URL',
+);
 const REDIS_URL = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
 
 function assertSafeLocalDb(urlStr) {
-  const u = new URL(urlStr);
-  const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
-  if (!local || u.pathname !== '/krikbuzz_test') {
-    throw new Error(`Refusing unsafe database target: ${u.hostname}${u.pathname}`);
-  }
+  assertSafeLocalTestDbUrl(urlStr, 'DATABASE_URL');
 }
 
 async function waitForHealth(port, timeoutMs = 15_000) {
@@ -180,6 +178,14 @@ async function verifySharedRedisRateLimitAndLease() {
 
 async function main() {
   assertSafeLocalDb(DB_URL);
+  const pgMod = await import('pg');
+  const Pool = pgMod.default?.Pool ?? pgMod.Pool;
+  const checkPool = new Pool({ connectionString: DB_URL, max: 1 });
+  try {
+    await assertConnectedDatabaseIsTest(checkPool);
+  } finally {
+    await checkPool.end();
+  }
 
   const sharedChecks = await verifySharedRedisRateLimitAndLease();
 
