@@ -246,6 +246,7 @@ export function createRoutedAiProvider(options: CreateRoutedProviderOptions): Ro
         if (quota) {
           const allowed = await consumeAiQuota(quota, options.workload);
           if (!allowed) {
+            breaker.cancelProbe();
             recordQuotaExhaustion(slot);
             lastError = new AiServiceError(
               'AI_RATE_LIMITED',
@@ -263,6 +264,7 @@ export function createRoutedAiProvider(options: CreateRoutedProviderOptions): Ro
           const estimate = target.estimateRequestNeurons?.(request) ?? 1;
           const reservation = await neuronBudget.reserve(estimate);
           if (!reservation.allowed) {
+            breaker.cancelProbe();
             tertiaryNeuronExhaustions += 1;
             lastError = new AiServiceError(
               'AI_RATE_LIMITED',
@@ -282,8 +284,23 @@ export function createRoutedAiProvider(options: CreateRoutedProviderOptions): Ro
               : request;
           const resp = await target.generateStructuredJson(providerRequest);
           if (neuronBudget && reservedNeurons > 0) {
-            const actualNeurons = resp.usage?.estimatedNeurons ?? reservedNeurons;
+            const actualNeurons =
+              resp.usage?.usageSource === 'reported'
+                ? resp.usage.estimatedNeurons
+                : Math.max(reservedNeurons, resp.usage?.estimatedNeurons ?? 0);
             await neuronBudget.settle(reservedNeurons, actualNeurons, reservedDay);
+          }
+          // A 200 with unusable model output should not bypass a healthy backup.
+          // Keep per-delivery fallback for a partially valid batch.
+          if (request.isUsable) {
+            let valid = false;
+            try {
+              valid = request.isUsable(JSON.parse(resp.rawText));
+            } catch {
+              /* invalid JSON */
+            }
+            if (!valid)
+              throw new AiServiceError('AI_MALFORMED_RESPONSE', 'Unusable commentary response');
           }
           breaker.recordSuccess();
           lastUsedProvider = target.name;
@@ -297,15 +314,8 @@ export function createRoutedAiProvider(options: CreateRoutedProviderOptions): Ro
                   err instanceof Error ? err.message : 'Provider failure',
                   true,
                 );
-          if (neuronBudget && reservedNeurons > 0) {
-            // Release reservation only on clear local/auth/rate-limit rejection;
-            // retain conservative half-estimate on timeout/5xx where edge compute may have run.
-            const retain =
-              aiErr.code === 'AI_TIMEOUT' || aiErr.code === 'AI_MALFORMED_RESPONSE'
-                ? reservedNeurons * 0.5
-                : 0;
-            await neuronBudget.settle(reservedNeurons, retain, reservedDay);
-          }
+          // No second settlement on invalid output. If usage is unknown the
+          // reservation remains charged, including timeouts and transport errors.
           breaker.recordFailure();
           lastError = aiErr;
           options.logger.warn('Commentary provider attempt failed', {

@@ -1,3 +1,4 @@
+import type { CommentaryContext } from './commentary.service.js';
 import { AiServiceError } from './ai.errors.js';
 import type {
   AiProvider,
@@ -84,7 +85,8 @@ export function resolveCloudflareRunUrl(options: {
     throw new Error('Cloudflare AI base URL must not contain embedded credentials');
   }
   if (parsed.protocol === 'https:') {
-    // Verified HTTPS endpoint allowed.
+    if (parsed.origin !== 'https://api.cloudflare.com')
+      throw new Error('Unexpected Cloudflare API origin');
   } else if (
     parsed.protocol === 'http:' &&
     options.allowLoopbackHttp &&
@@ -175,13 +177,13 @@ function parseCloudflarePayload(
   const reportedTotal = Number(usageObj?.total_tokens);
 
   if (
-    Number.isFinite(reportedPrompt) &&
-    reportedPrompt >= 0 &&
-    Number.isFinite(reportedCompletion) &&
-    reportedCompletion >= 0
+    Number.isSafeInteger(reportedPrompt) &&
+    reportedPrompt > 0 &&
+    Number.isSafeInteger(reportedCompletion) &&
+    reportedCompletion > 0
   ) {
     const totalTokens =
-      Number.isFinite(reportedTotal) && reportedTotal >= 0
+      Number.isSafeInteger(reportedTotal) && reportedTotal === reportedPrompt + reportedCompletion
         ? reportedTotal
         : reportedPrompt + reportedCompletion;
     return {
@@ -218,6 +220,73 @@ function parseCloudflarePayload(
       usageSource: 'estimated',
     },
   };
+}
+
+/** Stable field names let Granite generate just the prose. Sequence IDs stay on the server. */
+export function cloudflareBatchFormat(batch: readonly CommentaryContext[]) {
+  const keys = batch.map((_, index) => 'b' + (index + 1));
+  const facts = batch.map((ball, index) => {
+    const outcome: string[] = [];
+    if (ball.freeHitDelivery) outcome.push('free hit');
+    if (ball.batterRuns) {
+      outcome.push(ball.boundaryType === 'none' ? ball.batterRuns + ' off bat' : ball.boundaryType);
+    }
+    if (ball.extraType !== 'none') {
+      outcome.push(ball.extraType.replace('_', ' ') + ' (' + ball.extraRuns + ' extra)');
+    }
+    if (ball.isWicket) {
+      outcome.push(
+        'WICKET ' +
+          (ball.dismissedPlayerName || ball.batterName) +
+          ' ' +
+          (ball.wicketType ?? 'out').replace('_', ' '),
+      );
+    } else if (!ball.totalRuns) outcome.push('dot ball');
+    return [keys[index], ball.bowlerName + ' to ' + ball.batterName + ': ' + outcome.join(', ')];
+  });
+  return {
+    keys,
+    systemInstruction:
+      'Write ' +
+      batch.length +
+      ' separate cricket calls. Return a flat JSON object with keys ' +
+      keys.join(', ') +
+      '. For each key write one short sentence (5-10 words) stating only that outcome. Mention a dismissal only for WICKET. No other facts, scores, overs or shot details.',
+    prompt: JSON.stringify(Object.fromEntries(facts)),
+    jsonSchema: {
+      type: 'object',
+      properties: Object.fromEntries(keys.map((key) => [key, { type: 'string' }])),
+      required: keys,
+      additionalProperties: false,
+    },
+  };
+}
+
+// Convert only recognized fields, without synthesizing text or guessing the order.
+// Leave malformed responses billable, but never let them reach the UI as generated lines.
+function unpackBatch(
+  raw: string,
+  batch: readonly CommentaryContext[],
+  keys: readonly string[],
+): string {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'null';
+    const fields = Object.entries(parsed);
+    // The response is flat. Detect repeated JSON members before a last-value-wins
+    // parse could silently hide a duplicate in a text response.
+    const members = raw.match(/"(?:[^"\\]|\\.)*"\s*:/g);
+    if ((members?.length ?? 0) !== fields.length) return 'null';
+    const items = [];
+    for (const [key, text] of fields) {
+      const ball = batch[keys.indexOf(key)];
+      if (!ball || typeof text !== 'string') return 'null';
+      items.push({ seq: ball.seq, text });
+    }
+    return JSON.stringify({ items });
+  } catch {
+    return 'null';
+  }
 }
 
 /**
@@ -279,10 +348,21 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
     },
 
     estimateRequestNeurons(request: AiStructuredRequest): number {
-      const estInput = approxTokens(request.systemInstruction) + approxTokens(request.prompt) + 32;
-      // Reserve conservatively assuming up to ~65% of maxOutputTokens (reconciled to actual usage post-call).
-      const estOutput = Math.min(maxOutputTokens, Math.max(48, Math.round(maxOutputTokens * 0.65)));
-      return calculateCloudflareNeurons(estInput, estOutput, inputNeuronsPer1M, outputNeuronsPer1M);
+      // Hold enough for byte-level tokenization, role overhead and the entire output.
+      const wire = request.commentaryBatch
+        ? cloudflareBatchFormat(request.commentaryBatch)
+        : request;
+      const inputBound =
+        Buffer.byteLength(wire.systemInstruction) +
+        Buffer.byteLength(wire.prompt) +
+        Buffer.byteLength(JSON.stringify(wire.jsonSchema ?? {})) +
+        128;
+      return calculateCloudflareNeurons(
+        inputBound,
+        maxOutputTokens,
+        inputNeuronsPer1M,
+        outputNeuronsPer1M,
+      );
     },
 
     async generateStructuredJson(request: AiStructuredRequest): Promise<AiStructuredResponse> {
@@ -304,15 +384,19 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
       }, request.timeoutMs);
       timer.unref?.();
 
+      const batchFormat = request.commentaryBatch
+        ? cloudflareBatchFormat(request.commentaryBatch)
+        : null;
+      const wire = batchFormat ?? request;
       const payload: Record<string, unknown> = {
         messages: [
-          { role: 'system', content: request.systemInstruction },
-          { role: 'user', content: request.prompt },
+          { role: 'system', content: wire.systemInstruction },
+          { role: 'user', content: wire.prompt },
         ],
         temperature: 0,
         max_tokens: maxOutputTokens,
-        response_format: request.jsonSchema
-          ? { type: 'json_schema', json_schema: request.jsonSchema }
+        response_format: wire.jsonSchema
+          ? { type: 'json_schema', json_schema: wire.jsonSchema }
           : { type: 'json_object' },
       };
 
@@ -328,10 +412,6 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
-
-        const latencyMs = Number((performance.now() - start).toFixed(2));
-        totalLatencyMs += latencyMs;
-        if (latencyMs > maxLatencyMs) maxLatencyMs = latencyMs;
 
         if (res.status === 429) {
           failures += 1;
@@ -364,7 +444,8 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
         let body: Record<string, unknown>;
         try {
           body = (await res.json()) as Record<string, unknown>;
-        } catch {
+        } catch (error) {
+          if (controller.signal.aborted) throw error;
           failures += 1;
           throw new AiServiceError(
             'AI_MALFORMED_RESPONSE',
@@ -373,6 +454,10 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
           );
         }
 
+        if (!body || typeof body !== 'object') {
+          failures += 1;
+          throw new AiServiceError('AI_MALFORMED_RESPONSE', 'Invalid Cloudflare response');
+        }
         if (body.success === false) {
           failures += 1;
           const errArr = Array.isArray(body.errors)
@@ -388,7 +473,7 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
 
         const parsed = parseCloudflarePayload(
           body,
-          request.systemInstruction.length + request.prompt.length,
+          wire.systemInstruction.length + wire.prompt.length,
           inputNeuronsPer1M,
           outputNeuronsPer1M,
         );
@@ -410,17 +495,18 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
         successes += 1;
 
         return {
-          rawText: parsed.rawText,
+          rawText:
+            batchFormat && request.commentaryBatch
+              ? unpackBatch(parsed.rawText, request.commentaryBatch, batchFormat.keys)
+              : parsed.rawText,
           model: `cloudflare:${model}`,
-          latencyMs,
+          latencyMs: Number((performance.now() - start).toFixed(2)),
           usage: parsed.usage,
+          responseChars: parsed.rawText.length,
         };
       } catch (err) {
         if (err instanceof AiServiceError) throw err;
-        const latencyMs = Number((performance.now() - start).toFixed(2));
         failures += 1;
-        totalLatencyMs += latencyMs;
-        if (latencyMs > maxLatencyMs) maxLatencyMs = latencyMs;
         if (timedOut || controller.signal.aborted) {
           throw new AiServiceError(
             'AI_TIMEOUT',
@@ -436,6 +522,9 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
         throw new AiServiceError('AI_PROVIDER_ERROR', safeMsg, true);
       } finally {
         clearTimeout(timer);
+        const latencyMs = Number((performance.now() - start).toFixed(2));
+        totalLatencyMs += latencyMs;
+        maxLatencyMs = Math.max(maxLatencyMs, latencyMs);
       }
     },
   };

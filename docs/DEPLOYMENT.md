@@ -45,7 +45,7 @@ npm run db:seed -w @krikbuzz/backend
 | `SIMULATOR_ENABLED` | `true` |
 | `SIMULATOR_INTERVAL_MS` | `2500` |
 | `DEMO_MATCH_ID` | `demo` |
-| `REDIS_URL` | **Leave unset** on single instance; set for multi-instance G1 Pub/Sub, shared 5/10s chat limiter & simulator leader lease |
+| `REDIS_URL` | Keep configured for shared Cloudflare quota tracking, even on one instance; set for multi-instance G1 Pub/Sub, shared 5/10s chat limiter & simulator leader lease |
 | `GEMINI_API_KEY` | Google Gemini API key (backend-only secret) |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
 | `AI_ENABLED` | `true` (or `false` for deterministic fallback-only mode) |
@@ -67,13 +67,13 @@ npm run db:seed -w @krikbuzz/backend
 | `AI_SECONDARY_ENABLED` | `false` (default). Optional Groq (`https://api.groq.com/openai/v1`) or OpenAI-compatible provider; requires `AI_SECONDARY_BASE_URL`, `AI_SECONDARY_API_KEY`, `AI_SECONDARY_MODEL`, `AI_SECONDARY_RPM`, `AI_SECONDARY_RPD` |
 | `CLOUDFLARE_AI_ENABLED` | `false` (default). Set `true` with `AI_ROUTING_MODE=failover` to enable Workers AI as tertiary commentary provider |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Account ID (backend-only secret; never log or expose in `VITE_*`) |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with Workers AI Read/Run permission (backend-only secret) |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with Workers AI Read and Edit permissions on the target account (backend-only secret) |
 | `CLOUDFLARE_AI_MODEL` | `@cf/ibm-granite/granite-4.0-h-micro` |
-| `CLOUDFLARE_AI_RPM` / `CLOUDFLARE_AI_RPD` | Defaults `10` / `1000` (covers `~6,000` balls/day); to let the `8500` neuron ceiling (`~4,206` batches/day) govern coverage, set `CLOUDFLARE_AI_RPM=6` and `CLOUDFLARE_AI_RPD=4200` |
+| `CLOUDFLARE_AI_RPM` / `CLOUDFLARE_AI_RPD` | Defaults 10 / 1000. On a dedicated Workers Free allocation, consider 6 / 6000 after verifying keyed-v2 locally. Both request and neuron caps apply. See [capacity and safety](AI_COMMENTARY.md). |
 | `CLOUDFLARE_MAX_NEURONS_PER_DAY` | `8500` (hard-capped at `10000` free tier; 15% safety margin) |
 | `CLOUDFLARE_INPUT_NEURONS_PER_1M` / `CLOUDFLARE_OUTPUT_NEURONS_PER_1M` | `1542` / `10158` (published Granite 4.0 H Micro rates) |
 | `CLOUDFLARE_MAX_OUTPUT_TOKENS` | `320` |
-| `CLOUDFLARE_AI_TIMEOUT_MS` | `10000` (sized for ~5.8s observed batch latency) |
+| `CLOUDFLARE_AI_TIMEOUT_MS` | `10000` (observed keyed-v2 latencies of 5.14 and 6.28 seconds) |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional (B2). `web-push@4.0.0` is installed in `@krikbuzz/backend`; live notifications require setting these over HTTPS |
 
 ## 5. Monitoring & Operations Through 31 January 2027

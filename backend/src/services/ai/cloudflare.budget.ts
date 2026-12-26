@@ -41,6 +41,10 @@ return nextVal
 const NEURON_SCALE = 1000;
 const DAY_TTL_MS = 172_800_000; // 48h TTL for safe UTC rollover diagnostics.
 
+function settlementDelta(reserved: number, actual: number): number {
+  return Math.ceil(Math.max(0, actual) * NEURON_SCALE) - Math.round(reserved * NEURON_SCALE);
+}
+
 export function utcDayKey(nowMs: number = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
@@ -69,7 +73,7 @@ export interface CloudflareNeuronBudget {
  * Coordinates Cloudflare Workers AI daily neuron usage (UTC day boundary) with a hard
  * safety ceiling strictly below the 10,000 neurons/day free allocation.
  * Uses atomic Redis Lua reservation+settlement when REDIS_URL is configured and
- * transparently falls back to in-memory accounting when Redis is unavailable.
+ * skips Cloudflare on Redis failure. Only standalone mode uses a local budget.
  */
 export async function createCloudflareNeuronBudget(options: {
   maxNeuronsPerDay: number;
@@ -101,7 +105,8 @@ export async function createCloudflareNeuronBudget(options: {
   };
 
   const settleLocal = (deltaScaled: number, day: string): void => {
-    ensureLocalDay(day);
+    // Never roll the active counter back for a late response from yesterday.
+    if (day !== localDay) return;
     localUsedScaled = Math.max(0, localUsedScaled + deltaScaled);
   };
 
@@ -125,9 +130,7 @@ export async function createCloudflareNeuronBudget(options: {
         return makeResult(reserveLocal(reserveScaled, day), reserveScaled, day);
       },
       async settle(reserved, actualNeurons, utcDay = utcDayKey()) {
-        const deltaScaled = Math.round(
-          (Math.max(0, actualNeurons) - Math.max(0, reserved)) * NEURON_SCALE,
-        );
+        const deltaScaled = settlementDelta(reserved, actualNeurons);
         settleLocal(deltaScaled, utcDay);
       },
       getSnapshot(nowMs = Date.now()) {
@@ -149,40 +152,37 @@ export async function createCloudflareNeuronBudget(options: {
   }
 
   let connected = false;
-  const client = createClient({ url: options.redisUrl });
+  const client = createClient({
+    url: options.redisUrl,
+    disableOfflineQueue: true,
+    commandOptions: { timeout: 1500 },
+  });
   client.on('ready', () => {
     connected = true;
     options.logger.info('Redis Cloudflare neuron budget coordinator ready', { keyPrefix });
   });
-  client.on('error', (err) => {
+  client.on('error', () => {
     connected = false;
-    options.logger.warn('Redis Cloudflare neuron budget error; using local neuron guard', {
-      error: err instanceof Error ? err.message : 'Unknown error',
-    });
+    options.logger.warn('Cloudflare budget unavailable, skipping new reservations');
   });
-
-  try {
-    await client.connect();
-    connected = true;
-    options.logger.info('Redis Cloudflare neuron budget coordinator connected', { keyPrefix });
-  } catch (err) {
-    options.logger.warn('Redis Cloudflare neuron budget unavailable; using local neuron guard', {
-      error: err instanceof Error ? err.message : 'Unknown error',
-    });
-    if (client.isOpen) await client.quit().catch(() => undefined);
-    connected = false;
-  }
+  // Redis reconnects in the background. Never hold up simulator startup.
+  await Promise.race([
+    client.connect().catch(() => {
+      connected = false;
+    }),
+    new Promise<void>((resolve) => setTimeout(resolve, 1500).unref()),
+  ]);
 
   return {
     get isDistributed() {
-      return connected && client.isOpen;
+      return connected && client.isReady;
     },
     maxNeuronsPerDay,
     async reserve(estimatedNeurons, nowMs = Date.now()) {
       const day = utcDayKey(nowMs);
       const reserveScaled = Math.max(1, Math.ceil(Math.max(0, estimatedNeurons) * NEURON_SCALE));
-      if (!connected || !client.isOpen) {
-        return makeResult(reserveLocal(reserveScaled, day), reserveScaled, day);
+      if (!connected || !client.isReady) {
+        return makeResult(false, reserveScaled, day);
       }
       try {
         const raw = (await client.eval(RESERVE_NEURONS_LUA, {
@@ -193,20 +193,16 @@ export async function createCloudflareNeuronBudget(options: {
         ensureLocalDay(day);
         localUsedScaled = Math.max(0, Number(raw[1]) || 0);
         return makeResult(allowed, reserveScaled, day);
-      } catch (err) {
-        options.logger.warn('Redis Cloudflare neuron reserve failed; using local neuron guard', {
-          error: err instanceof Error ? err.message : 'Unknown error',
-        });
-        return makeResult(reserveLocal(reserveScaled, day), reserveScaled, day);
+      } catch {
+        options.logger.warn('Cloudflare budget reserve failed, skipping provider');
+        return makeResult(false, reserveScaled, day);
       }
     },
     async settle(reserved, actualNeurons, utcDay = utcDayKey()) {
-      const deltaScaled = Math.round(
-        (Math.max(0, actualNeurons) - Math.max(0, reserved)) * NEURON_SCALE,
-      );
+      const deltaScaled = settlementDelta(reserved, actualNeurons);
       if (deltaScaled === 0) return;
-      if (!connected || !client.isOpen) {
-        settleLocal(deltaScaled, utcDay);
+      if (!connected || !client.isReady) {
+        // Redis already holds the full reservation.
         return;
       }
       try {
@@ -216,15 +212,12 @@ export async function createCloudflareNeuronBudget(options: {
             arguments: [String(deltaScaled), String(DAY_TTL_MS)],
           }),
         );
-        ensureLocalDay(utcDay);
-        if (Number.isFinite(updated)) {
+        if (utcDay === localDay && Number.isFinite(updated)) {
           localUsedScaled = Math.max(0, updated);
         }
-      } catch (err) {
-        options.logger.warn('Redis Cloudflare neuron settle failed; adjusting local estimate', {
-          error: err instanceof Error ? err.message : 'Unknown error',
-        });
-        settleLocal(deltaScaled, utcDay);
+      } catch {
+        // A timed-out SET may have run. Never retry a non-idempotent adjustment.
+        options.logger.warn('Cloudflare budget settlement unconfirmed');
       }
     },
     getSnapshot(nowMs = Date.now()) {
@@ -235,14 +228,14 @@ export async function createCloudflareNeuronBudget(options: {
         usedToday,
         maxPerDay: maxNeuronsPerDay,
         remainingToday: Number(Math.max(0, maxNeuronsPerDay - usedToday).toFixed(3)),
-        isDistributed: connected && client.isOpen,
+        isDistributed: connected && client.isReady,
         utcDay: day,
       };
     },
     async close() {
       connected = false;
       if (client.isOpen) {
-        await client.quit().catch(() => undefined);
+        client.destroy();
       }
     },
   };

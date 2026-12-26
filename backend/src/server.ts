@@ -108,6 +108,7 @@ const cloudflareQuotaCoordinator = cloudflareCommentaryProvider?.isConfigured
   ? await createRedisAiQuotaCoordinator({
       redisUrl: env.REDIS_URL,
       keyPrefix: `${redisPrefix}aiquota:cloudflare:`,
+      requireSharedQuota: true,
       config: {
         budgets: {
           moderation: { maxPerMinute: 1, maxPerDay: 1 },
@@ -372,6 +373,13 @@ const app = createApp({
           configured: Boolean(cloudflareCommentaryProvider?.isConfigured),
           model: env.CLOUDFLARE_AI_MODEL,
           requests: cfStats?.invocations ?? 0,
+          persistedAiLines: commentaryMetrics?.cloudflareGenerated ?? 0,
+          distributedRequestQuota: cloudflareQuotaCoordinator?.isDistributed ?? false,
+          sharedQuotaUnavailable: Boolean(
+            env.REDIS_URL &&
+            cloudflareCommentaryProvider?.isConfigured &&
+            (!cloudflareQuotaCoordinator?.isDistributed || !cfNeurons?.isDistributed),
+          ),
           successes: cfStats?.successes ?? 0,
           failures: cfStats?.failures ?? 0,
           avgLatencyMs:

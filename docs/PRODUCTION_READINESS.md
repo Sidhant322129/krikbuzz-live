@@ -1,9 +1,9 @@
 # Krikbuzz Live — Production Readiness Report
 
 **Assessment Date:** 26 December 2026
-**Deployed Public Origin:** https://krikbuzz-live-nip0.onrender.com (serving `da6571f`, CI `51759896389` green)
-**Local Working Tree:** `da6571f` + uncommitted reliability, AI-failover router, stale-score/offline/push UX, WS origin fix, and fail-closed test guards (**not yet deployed**)
-**Overall Readiness Verdict:** **CONDITIONAL — LOCAL & READ-ONLY PUBLIC VERIFICATION GREEN; HOSTING SLEEP & AI QUOTA REMAIN OWNER GATES**
+**Render snapshot on 26 December at 15:43:09 UTC** — [Krikbuzz Live](https://krikbuzz-live-nip0.onrender.com) ran `7ff1dda`. PostgreSQL and Redis were connected. Cloudflare was disabled. The worker recorded 416 fallback lines and zero AI lines.
+
+**Local verification** — 197/197 unit and API tests passed. The owner verified the keyed Cloudflare format with two live requests from the local machine. Production failover and sustained availability remain unverified.
 
 ---
 
@@ -30,7 +30,9 @@
 
 ---
 
-## 2. Final Verification Gate Results
+## 2. Earlier verification results before keyed-v2
+
+These are historical checks. See the opening summary for the latest local and Render evidence.
 
 | Gate | Target | Result |
 | --- | --- | --- |
@@ -63,10 +65,10 @@
 From `npm run ai:preflight`:
 - **Delivery cadence:** `2500ms` → `24` balls/min = **`34,560` balls/day**
 - **6-ball batching:** reduces calls by `83.3%` → **`>= 4 RPM / 5,760 RPD`** lower bound *(before retries, partial flushes, moderation, Ask, and summaries)*.
-- **Current local config:** `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500`, `moderation: 6/200`, `ask: 4/140`, `commentary: 4/120`, `summary: 1/40` (`sum == 15/500`, zero contention!).
-- **Remaining gap:** `remainingGapRpm: 0`, **`remainingGapRpd: 5,640`** → **`2.08%` max daily AI coverage** batched (`0.35%` unbatched).
+- **Gemini budget example:** `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500`, `moderation: 6/200`, `ask: 4/140`, `commentary: 4/120`, `summary: 1/40` (`sum == 15/500`, no spare request allowance).
+- **Gemini-only gap:** `remainingGapRpm: 0`, **`remainingGapRpd: 5,640`** → **`2.08%` max daily AI coverage** batched (`0.35%` unbatched).
 - **Optional 3-provider commentary failover chain (`ai.router.ts`, `openai-compatible.client.ts`, `cloudflare.client.ts`, `cloudflare.budget.ts`):** disabled by default (`AI_ROUTING_MODE=primary_only`, `AI_SECONDARY_ENABLED=false`, `CLOUDFLARE_AI_ENABLED=false`). Wired **strictly for allowlisted ball-fact commentary** (never chat, user IDs, or Ask questions). In `failover` mode the chain runs **`Gemini → Groq/OpenAI-compatible → Cloudflare Workers AI → deterministic fallback`**.
-- **Cloudflare Workers AI measured live preflight (`npm run ai:cloudflare:preflight`, `2026-12-26`, 1 request):** `@cf/ibm-granite/granite-4.0-h-micro` returned `authOk: true`, `schemaValid: true`, `usageSource: "reported"`, **`342` prompt / `147` completion tokens (`489` total) = `2.02059` neurons/batch** (`0.336765` neurons/ball at published `1,542` in / `10,158` out neurons per `1M` tokens), latency **`5,809.61 ms`**, `5/6` passed strict validation (`seq_1` caught as `contradicted_wicket` and replaced by fallback). At **`8,500` neurons/day** safety cap (15% below `10,000`), Cloudflare sustains **`~4,206` batches = `25,236` balls/day (`~73.02%`)** (`~25,956` balls / **`~75.10%`** combined with Gemini `120 RPD`, before retries/partial flushes/rejections). Set `CLOUDFLARE_AI_RPM=6` and `CLOUDFLARE_AI_RPD=4200` on Render so the neuron cap (not default `RPD=1000`) governs coverage, and keep `CLOUDFLARE_AI_TIMEOUT_MS=10000`.
+- **Cloudflare Workers AI.** The keyed-v2 probe accepted six of six lines using 163 input tokens and 100 output tokens. With a dedicated 6 RPM, 6,000 RPD and 8,500 neurons per day, the full-batch model projects enough capacity to attempt every delivery. See [assumptions and production checks](AI_COMMENTARY.md).
 
 ---
 

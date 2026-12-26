@@ -572,3 +572,290 @@ describe('Cloudflare neuron budget & 3-provider commentary failover chain', () =
     expect(line).toContain('@cf/ibm-granite/granite-4.0-h-micro');
   });
 });
+
+describe('Cloudflare failover safeguards', () => {
+  const logger = createLogger('silent');
+  const provider = (name: string, rawText: string) => ({
+    name,
+    model: name,
+    isConfigured: true,
+    generateStructuredJson: vi.fn(async () => ({ rawText, model: name, latencyMs: 1 })),
+  });
+
+  it('does not clear todays spending when a previous UTC day finishes late', async () => {
+    const budget = await createCloudflareNeuronBudget({ maxNeuronsPerDay: 5, logger });
+    const midnight = Date.parse('2026-12-27T00:00:00Z');
+    const old = await budget.reserve(3, midnight - 100);
+    await budget.reserve(4, midnight);
+    await budget.settle(old.reserved, 1, old.utcDay);
+    expect((await budget.reserve(2, midnight + 1)).allowed).toBe(false);
+    expect(budget.getSnapshot(midnight + 1).usedToday).toBe(4);
+  });
+
+  it('preserves reservations after ambiguous failures and estimated usage', async () => {
+    for (const failure of [true, false]) {
+      const budget = await createCloudflareNeuronBudget({ maxNeuronsPerDay: 5, logger });
+      const router = createRoutedAiProvider({
+        primary: provider('gemini', ''),
+        routingMode: 'cloudflare_only',
+        workload: 'commentary',
+        logger,
+        tertiaryNeuronBudget: budget,
+        tertiary: {
+          ...provider('cloudflare', ''),
+          estimateRequestNeurons: () => 4,
+          async generateStructuredJson() {
+            if (failure) throw new AiServiceError('AI_TIMEOUT', 'timeout', true);
+            return {
+              rawText: '{}',
+              model: 'cf',
+              latencyMs: 1,
+              usage: {
+                usageSource: 'estimated',
+                estimatedNeurons: 1,
+                promptTokens: 10,
+                completionTokens: 10,
+                totalTokens: 20,
+              },
+            };
+          },
+        },
+      });
+      const result = router.generateStructuredJson({
+        prompt: 'test',
+        systemInstruction: 'test',
+        timeoutMs: 10,
+      });
+      if (failure) await expect(result).rejects.toMatchObject({ code: 'AI_TIMEOUT' });
+      else await result;
+      expect(budget.getSnapshot().usedToday).toBe(4);
+    }
+  });
+
+  it('releases a half-open probe when quota denied the request', async () => {
+    const breaker = new AiCircuitBreaker({ failureThreshold: 1, cooldownMs: 1 });
+    breaker.recordFailure(Date.now() - 10);
+    const quota = new AiQuotaManager();
+    quota.tryConsumeAsync = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const router = createRoutedAiProvider({
+      primary: provider('gemini', '{}'),
+      workload: 'commentary',
+      logger,
+      primaryBreaker: breaker,
+      primaryQuotaManager: quota,
+    });
+    const request = { prompt: 'test', systemInstruction: 'test', timeoutMs: 10 };
+    await expect(router.generateStructuredJson(request)).rejects.toMatchObject({
+      code: 'AI_RATE_LIMITED',
+    });
+    await expect(router.generateStructuredJson(request)).resolves.toMatchObject({
+      model: 'gemini',
+    });
+  });
+
+  it('fails over unusable batches and rejects a wrong over only for the affected delivery', async () => {
+    const tertiary = provider(
+      'cloudflare',
+      JSON.stringify({
+        items: [
+          { seq: 1, text: 'Dot ball from Ravi to Arun.' },
+          { seq: 2, text: 'Arun scores a single in the 2nd over.' },
+        ],
+      }),
+    );
+    const router = createRoutedAiProvider({
+      primary: provider('gemini', 'invalid'),
+      secondary: provider('groq', '{"items":[]}'),
+      tertiary,
+      routingMode: 'failover',
+      workload: 'commentary',
+      logger,
+    });
+    const service = createCommentaryService({
+      provider: router,
+      logger,
+      quotaManager: new AiQuotaManager(),
+      enforceServiceQuota: false,
+      maxRetries: 0,
+    });
+    const results = await service.generateForBatch([
+      DOT_CTX,
+      { ...DOT_CTX, seq: 2, legalBallCount: 2, batterRuns: 1, totalRuns: 1 },
+    ]);
+    expect(results.get(1)).toMatchObject({ source: 'ai', modelName: 'cloudflare' });
+    expect(results.get(2)).toMatchObject({
+      source: 'fallback',
+      modelName: null,
+      errorCode: 'unsupported_over',
+    });
+    expect(tertiary.generateStructuredJson).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Cloudflare input and response boundaries', () => {
+  it('reserves the full output allowance and rejects other HTTPS origins', () => {
+    const provider = createCloudflareProvider({
+      enabled: true,
+      accountId: FAKE_ACCOUNT_ID,
+      apiToken: FAKE_API_TOKEN,
+      maxOutputTokens: 320,
+    });
+    expect(
+      provider.estimateRequestNeurons({ prompt: 'abc', systemInstruction: 'sys', timeoutMs: 500 }),
+    ).toBeGreaterThan(calculateCloudflareNeurons(0, 320));
+    expect(() =>
+      resolveCloudflareRunUrl({
+        accountId: FAKE_ACCOUNT_ID,
+        model: 'test',
+        baseUrl: 'https://example.invalid',
+      }),
+    ).toThrow(/origin/);
+  });
+  it('never spends a private budget when the shared coordinator closes', async () => {
+    const budget = await createCloudflareNeuronBudget({
+      maxNeuronsPerDay: 5,
+      logger: createLogger('silent'),
+      redisUrl: 'redis://127.0.0.1:1',
+    });
+    try {
+      expect((await budget.reserve(1)).allowed).toBe(false);
+    } finally {
+      await budget.close();
+    }
+  });
+  it('rejects invented scores and free hits', async () => {
+    const { validateCommentaryText } = await import('../services/ai/commentary.service.js');
+    expect(validateCommentaryText(DOT_CTX, 'Arun faces a dot ball at 120/3.')).toBe(
+      'unsupported_stat',
+    );
+    expect(validateCommentaryText(DOT_CTX, 'Arun misses a free hit.')).toBe('unsupported_free_hit');
+  });
+});
+
+describe('Cloudflare commentary field mapping', () => {
+  const logger = createLogger('silent');
+  const contexts: CommentaryContext[] = [
+    { ...DOT_CTX, seq: 11631 },
+    { ...DOT_CTX, seq: 11633, batterRuns: 1, totalRuns: 1 },
+    {
+      ...DOT_CTX,
+      seq: 11634,
+      batterName: 'Kiran',
+      batterRuns: 4,
+      totalRuns: 4,
+      boundaryType: 'four',
+    },
+    { ...DOT_CTX, seq: 11635, batterName: 'Kiran', extraType: 'wide', extraRuns: 1, totalRuns: 1 },
+    {
+      ...DOT_CTX,
+      seq: 11636,
+      batterName: 'Kiran',
+      batterRuns: 6,
+      totalRuns: 6,
+      boundaryType: 'six',
+    },
+    {
+      ...DOT_CTX,
+      seq: 11637,
+      batterName: 'Kiran',
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerName: 'Kiran',
+    },
+  ];
+  const good = {
+    b6: 'Wicket! Ravi bowls Kiran.',
+    b1: 'Dot ball from Ravi to Arun.',
+    b2: 'Arun takes a single.',
+    b3: 'Four runs for Kiran!',
+    b4: 'Wide from Ravi, one extra.',
+    b5: 'Kiran hits a six!',
+  };
+  async function run(response: unknown, batch = contexts) {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: true,
+          result: {
+            response,
+            usage: { prompt_tokens: 310, completion_tokens: 90, total_tokens: 400 },
+          },
+        }),
+      ),
+    );
+    try {
+      const cf = createCloudflareProvider({
+        enabled: true,
+        accountId: FAKE_ACCOUNT_ID,
+        apiToken: FAKE_API_TOKEN,
+      });
+      const service = createCommentaryService({
+        provider: cf,
+        quotaManager: new AiQuotaManager(),
+        logger,
+      });
+      const results = await service.generateForBatch(batch);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body));
+      expect(cf.getUsageStats().totalTokens).toBe(400);
+      return { results, body };
+    } finally {
+      fetchMock.mockRestore();
+    }
+  }
+
+  it('requests six required fields and joins reordered fields to nonconsecutive sequences', async () => {
+    const { results, body } = await run(good);
+    expect(body.response_format.json_schema.required).toEqual(['b1', 'b2', 'b3', 'b4', 'b5', 'b6']);
+    expect(body.response_format.json_schema.additionalProperties).toBe(false);
+    expect(body.messages[1].content).toContain('dot ball');
+    expect(body.messages[1].content).not.toContain('11631');
+    expect(body.messages[1].content).not.toContain('demo');
+    expect(Array.from(results.values()).every((line) => line.source === 'ai')).toBe(true);
+    expect(results.get(11637)?.text).toBe(good.b6);
+    expect(results.get(11631)?.text).toBe(good.b1);
+  });
+
+  it('rejects a wicket on the dot ball and never fills five missing fields with AI', async () => {
+    const { results } = await run({ b1: 'Wicket! Ravi dismisses Arun.' });
+    expect(results.get(11631)?.errorCode).toBe('contradicted_wicket');
+    expect(results.get(11637)?.errorCode).toBe('missing_batch_item');
+    expect(Array.from(results.values()).every((line) => line.source === 'fallback')).toBe(true);
+  });
+
+  it('distinguishes a bowled batter from a bowled delivery', async () => {
+    const { results } = await run({
+      ...good,
+      b1: 'Ravi bowled a dot ball to Arun.',
+      b2: 'Arun is bowled by Ravi.',
+    });
+    expect(results.get(11631)?.source).toBe('ai');
+    expect(results.get(11633)?.errorCode).toBe('contradicted_wicket');
+  });
+  it('preserves the good lines when an individual delivery is factually wrong', async () => {
+    const { results } = await run(JSON.stringify({ ...good, b1: 'Wicket! Arun is out.' }));
+    expect(results.get(11631)?.source).toBe('fallback');
+    expect(Array.from(results.values()).filter((line) => line.source === 'ai')).toHaveLength(5);
+  });
+  it('rejects unknown, duplicate and malformed keys and the old single-item shape', async () => {
+    for (const invalid of [
+      { ...good, b7: 'Dot ball.' },
+      '{"b1":"Dot ball.","b1":"One run."}',
+      { items: [{ seq: 11631, text: 'Dot ball.' }] },
+      { b1: 23 },
+      'broken',
+    ]) {
+      const { results } = await run(invalid);
+      expect(Array.from(results.values()).every((line) => line.source === 'fallback')).toBe(true);
+    }
+  });
+  it('uses the actual size for partial batches and marks the non-striker in a run out', async () => {
+    const { body, results } = await run({ b1: good.b1, b2: 'Kiran is run out.' }, [
+      contexts[0]!,
+      { ...contexts[1]!, isWicket: true, wicketType: 'run_out', dismissedPlayerName: 'Kiran' },
+    ]);
+    expect(body.response_format.json_schema.required).toEqual(['b1', 'b2']);
+    expect(body.messages[1].content).toContain('Kiran');
+    expect(results.get(11633)?.source).toBe('ai');
+  });
+});

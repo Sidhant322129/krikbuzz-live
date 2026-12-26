@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { estimateDailyCloudflareCoverage } from './cloudflare-preflight.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -35,7 +36,15 @@ function posInt(val, fallback) {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
-export function computeAiCapacityPlan(input) {
+// Owner-reported six-delivery synthetic preflight on 2026-12-26.
+// Keep the old fixture for regression comparisons without mixing the two prompts.
+const keyedSample = {
+  batchFormat: 'keyed-v2',
+  promptTokens: 163,
+  completionTokens: 100,
+  acceptedCount: 6,
+};
+export function computeAiCapacityPlan(input, sample = keyedSample) {
   const simIntervalMs = posInt(input.simIntervalMs, 2500);
   const batchSize = Math.min(12, posInt(input.batchSize, 6));
   const batchWaitMs = posInt(input.batchWaitMs, 16_000);
@@ -74,8 +83,15 @@ export function computeAiCapacityPlan(input) {
   };
 
   const routingMode = input.routingMode ?? 'primary_only';
+  const active = input.aiEnabled !== false;
+  const primaryEligible =
+    active &&
+    input.hasGeminiKey !== false &&
+    routingMode !== 'secondary_only' &&
+    routingMode !== 'cloudflare_only';
   const secondaryEnabled = Boolean(input.secondaryEnabled);
   const secondaryConfigured = Boolean(
+    active &&
     secondaryEnabled &&
     input.hasSecondaryBaseUrl &&
     input.hasSecondaryApiKey &&
@@ -90,6 +106,7 @@ export function computeAiCapacityPlan(input) {
 
   const cloudflareEnabled = Boolean(input.cloudflareEnabled);
   const cloudflareConfigured = Boolean(
+    active &&
     cloudflareEnabled &&
     input.hasCloudflareAccountId &&
     input.hasCloudflareApiToken &&
@@ -112,20 +129,37 @@ export function computeAiCapacityPlan(input) {
   const sumWorkloadRpd =
     budgets.moderation.rpd + budgets.ask.rpd + budgets.commentary.rpd + budgets.summary.rpd;
 
-  const primaryCommentaryRpd =
-    routingMode === 'secondary_only' || routingMode === 'cloudflare_only'
-      ? 0
-      : Math.min(budgets.commentary.rpd, providerCap.rpd);
-  const primaryCommentaryRpm =
-    routingMode === 'secondary_only' || routingMode === 'cloudflare_only'
-      ? 0
-      : Math.min(budgets.commentary.rpm, providerCap.rpm);
+  const primaryCommentaryRpd = !primaryEligible
+    ? 0
+    : Math.min(budgets.commentary.rpd, providerCap.rpd);
+  const primaryCommentaryRpm = !primaryEligible
+    ? 0
+    : Math.min(budgets.commentary.rpm, providerCap.rpm);
   const secondaryCommentaryRpd =
     routingMode === 'primary_only' || routingMode === 'cloudflare_only' ? 0 : secondaryCap.rpd;
   const secondaryCommentaryRpm =
     routingMode === 'primary_only' || routingMode === 'cloudflare_only' ? 0 : secondaryCap.rpm;
+  // One historical probe, only comparable for this model and batch size.
+  const cfSample =
+    cloudflareConfigured &&
+    batchSize === 6 &&
+    input.cloudflareModel === '@cf/ibm-granite/granite-4.0-h-micro'
+      ? estimateDailyCloudflareCoverage({
+          promptTokens: sample.promptTokens,
+          completionTokens: sample.completionTokens,
+          acceptedCount: sample.acceptedCount,
+          simIntervalMs,
+          maxNeuronsPerDay: cloudflareMaxNeuronsPerDay,
+          rpm: cloudflareCap.rpm,
+          rpd: cloudflareCap.rpd,
+          inputNeuronsPer1M: Number(input.cloudflareInputRate) || 1542,
+          outputNeuronsPer1M: Number(input.cloudflareOutputRate) || 10158,
+        })
+      : null;
   const cloudflareCommentaryRpd =
-    routingMode === 'primary_only' || routingMode === 'secondary_only' ? 0 : cloudflareCap.rpd;
+    routingMode === 'primary_only' || routingMode === 'secondary_only'
+      ? 0
+      : (cfSample?.safeMaxBatchesPerDay ?? Math.min(cloudflareCap.rpd, cloudflareCap.rpm * 1440));
   const cloudflareCommentaryRpm =
     routingMode === 'primary_only' || routingMode === 'secondary_only' ? 0 : cloudflareCap.rpm;
 
@@ -150,13 +184,19 @@ export function computeAiCapacityPlan(input) {
   );
 
   const warnings = [];
-  if (budgets.commentary.rpd < requiredCommentaryRpd || providerCap.rpd < requiredCommentaryRpd) {
+  if (cloudflareCommentaryRpd && !cfSample)
+    warnings.push({
+      code: 'UNMEASURED_CLOUDFLARE_CAPACITY',
+      message:
+        'No comparable token sample. Daily request limits alone cannot establish neuron coverage.',
+    });
+  if (remainingGapRpd > 0) {
     warnings.push({
       code: 'INSUFFICIENT_COMMENTARY_RPD_FOR_FULL_COVERAGE',
       message: `Full batched commentary needs >= ${requiredCommentaryRpd} RPD (without retries); effective cap allows ${effectiveCommentaryRpd} RPD (~${theoreticalDailyCoveragePct}% max coverage).`,
     });
   }
-  if (budgets.commentary.rpm < requiredCommentaryRpm || providerCap.rpm < requiredCommentaryRpm) {
+  if (remainingGapRpm > 0) {
     warnings.push({
       code: 'INSUFFICIENT_COMMENTARY_RPM_FOR_FULL_COVERAGE',
       message: `Full batched commentary needs >= ${requiredCommentaryRpm} RPM; effective cap allows ${effectiveCommentaryRpm} RPM (~${theoreticalMinuteCoveragePct}% max coverage).`,
@@ -213,6 +253,8 @@ export function computeAiCapacityPlan(input) {
         enabled: cloudflareEnabled,
         configured: cloudflareConfigured,
         ...cloudflareCap,
+        sample: cfSample ? { ...sample, source: 'synthetic preflight, 2026-12-26' } : null,
+        historicalSixBallProjection: cfSample,
       },
       effectiveCombinedCommentary: {
         rpm: effectiveCommentaryRpm,
@@ -222,12 +264,17 @@ export function computeAiCapacityPlan(input) {
       sumWorkloadRpd,
     },
     theoreticalCoverage: {
+      note: 'Full-batch capacity estimate. Check persisted AI lines and fallbacks for actual coverage.',
       batchedDailyMaxPct: theoreticalDailyCoveragePct,
       batchedMinuteMaxPct: theoreticalMinuteCoveragePct,
       unbatchedDailyMaxPct: unbatchedDailyCoveragePct,
       moderationReserved: budgets.moderation.rpd > 0 && budgets.moderation.rpm > 0,
     },
     budgetSufficientForFullCommentary:
+      batchWaitMs >= fullBatchSpanMs &&
+      (!cloudflareCommentaryRpd ||
+        Boolean(cfSample) ||
+        primaryCommentaryRpd + secondaryCommentaryRpd >= requiredCommentaryRpd) &&
       effectiveCommentaryRpd >= requiredCommentaryRpd &&
       effectiveCommentaryRpm >= requiredCommentaryRpm,
     warnings,
@@ -286,6 +333,73 @@ function runSelfTest() {
   assert.equal(failoverPlan.configuredBudgets.effectiveCombinedCommentary.rpd, 6120);
   assert.equal(failoverPlan.budgetSufficientForFullCommentary, true);
   assert.equal(failoverPlan.requirements.remainingGapRpd, 0);
+  const cfConfig = {
+    routingMode: 'failover',
+    cloudflareEnabled: true,
+    hasCloudflareAccountId: true,
+    hasCloudflareApiToken: true,
+    cloudflareModel: '@cf/ibm-granite/granite-4.0-h-micro',
+    cloudflareRpd: 4200,
+    cloudflareRpm: 6,
+    secondaryEnabled: true,
+    hasSecondaryBaseUrl: true,
+    hasSecondaryApiKey: true,
+    secondaryModel: 'test',
+    secondaryRpd: 100,
+  };
+  const previous = {
+    batchFormat: 'array',
+    promptTokens: 342,
+    completionTokens: 147,
+    acceptedCount: 5,
+  };
+  const projection = computeAiCapacityPlan(cfConfig, previous);
+  assert.equal(projection.theoreticalCoverage.batchedDailyMaxPct, 76.74);
+  assert.equal(
+    projection.configuredBudgets.cloudflareCap.historicalSixBallProjection.projectedAcceptedBalls,
+    21000,
+  );
+  assert.equal(
+    computeAiCapacityPlan({ ...cfConfig, aiEnabled: false }).theoreticalCoverage.batchedDailyMaxPct,
+    0,
+  );
+  assert.equal(
+    computeAiCapacityPlan({ ...cfConfig, cloudflareRpd: 6000 }, previous)
+      .budgetSufficientForFullCommentary,
+    false,
+  );
+  const local = { ...cfConfig, cloudflareRpd: 6000, secondaryEnabled: false };
+  assert.equal(
+    computeAiCapacityPlan(local, previous).theoreticalCoverage.batchedDailyMaxPct,
+    75.09,
+  );
+  const current = computeAiCapacityPlan(local);
+  const cf = current.configuredBudgets.cloudflareCap;
+  assert.equal(cf.sample.batchFormat, 'keyed-v2');
+  assert.equal(cf.historicalSixBallProjection.neuronsPerBatch, 1.267146);
+  assert.equal(cf.historicalSixBallProjection.neuronLimited, 6703);
+  assert.equal(cf.historicalSixBallProjection.projectedAcceptedBalls, 34560);
+  assert.equal(current.requirements.remainingGapRpd, 0);
+  assert.equal(current.theoreticalCoverage.batchedDailyMaxPct, 100);
+  assert.equal(current.budgetSufficientForFullCommentary, true);
+  assert.equal(
+    computeAiCapacityPlan(cfConfig).configuredBudgets.cloudflareCap.historicalSixBallProjection
+      .safeCoveragePct,
+    72.92,
+  );
+  for (const limits of [
+    { cloudflareMaxNeuronsPerDay: 4500 },
+    { batchWaitMs: 3000 },
+    { cloudflareRpd: 4200 },
+    { routingMode: 'primary_only' },
+    { hasCloudflareApiToken: false },
+    { cloudflareModel: 'unmeasured' },
+  ]) {
+    assert.equal(
+      computeAiCapacityPlan({ ...local, ...limits }).budgetSufficientForFullCommentary,
+      false,
+    );
+  }
   console.log('ai-preflight self-test passed.');
 }
 
@@ -486,6 +600,10 @@ async function main() {
   const cloudflareMaxNeuronsPerDay = getEnv(fileMap, 'CLOUDFLARE_MAX_NEURONS_PER_DAY', '8500');
 
   const plan = computeAiCapacityPlan({
+    aiEnabled,
+    hasGeminiKey: Boolean(apiKey),
+    cloudflareInputRate: getEnv(fileMap, 'CLOUDFLARE_INPUT_NEURONS_PER_1M', '1542'),
+    cloudflareOutputRate: getEnv(fileMap, 'CLOUDFLARE_OUTPUT_NEURONS_PER_1M', '10158'),
     simIntervalMs: getEnv(fileMap, 'SIMULATOR_INTERVAL_MS', '2500'),
     batchSize: getEnv(fileMap, 'AI_COMMENTARY_BATCH_SIZE', '6'),
     batchWaitMs: getEnv(fileMap, 'AI_COMMENTARY_BATCH_WAIT_MS', '16000'),
