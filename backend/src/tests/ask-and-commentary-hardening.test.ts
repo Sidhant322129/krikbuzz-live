@@ -440,7 +440,19 @@ describe('Commentary factual validation & 1-to-1 batch checks (M6)', () => {
       validateCommentaryText(bowledCtx, 'Yashwant Kumar dismisses Rohan Kulkarni, bowled!'),
     ).toBeNull();
     expect(
+      validateCommentaryText(
+        { ...bowledCtx, wicketType: null },
+        'Yashwant Kumar takes the wicket of Rohan Kulkarni.',
+      ),
+    ).toBeNull();
+    expect(
       validateCommentaryText(bowledCtx, 'Yashwant Kumar takes the wicket of Rohan Kulkarni.'),
+    ).toBe('missing_dismissal_method');
+    expect(
+      validateCommentaryText(
+        bowledCtx,
+        'Yashwant Kumar takes the wicket of Rohan Kulkarni, bowled!',
+      ),
     ).toBeNull();
     expect(
       validateCommentaryText(lbwCtx, 'Yashwant Kumar gets Rohan Kulkarni out lbw.'),
@@ -492,5 +504,170 @@ describe('Commentary factual validation & 1-to-1 batch checks (M6)', () => {
     expect(validateCommentaryText(DOT_BALL, 'Starc bowled Kohli.')).toBe('contradicted_wicket');
     expect(validateCommentaryText(lbw, 'Starc bowls Kohli.')).toBe('contradicted_wicket');
     expect(validateCommentaryText(DOT_BALL, 'Starc bowls to Kohli, dot ball.')).toBeNull();
+  });
+
+  it('rejects echoed structured prompt labels, raw JSON, and machine tags while allowing natural varied prose', () => {
+    const sixCtx: CommentaryContext = {
+      ...DOT_BALL,
+      batterRuns: 6,
+      totalRuns: 6,
+      boundaryType: 'six',
+    };
+    const fourCtx: CommentaryContext = {
+      ...DOT_BALL,
+      batterRuns: 4,
+      totalRuns: 4,
+      boundaryType: 'four',
+    };
+    const singleCtx: CommentaryContext = {
+      ...DOT_BALL,
+      batterRuns: 1,
+      totalRuns: 1,
+    };
+    const wideCtx: CommentaryContext = {
+      ...DOT_BALL,
+      extraType: 'wide',
+      extraRuns: 1,
+      totalRuns: 1,
+    };
+    const bowledCtx: CommentaryContext = {
+      ...DOT_BALL,
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerName: 'Virat Kohli',
+    };
+
+    // Echoed structured labels, batch keys, raw JSON, and machine templates MUST be rejected
+    for (const echoed of [
+      'batter: Virat Kohli, bowler: Mitchell Starc, result: six (6 runs)',
+      'bowler: Mitchell Starc, batter: Virat Kohli, result: WICKET, out: Virat Kohli, type: bowled',
+      'result: dot ball (0 runs)',
+      'outcome: six, runs: 6',
+      'b1: Virat Kohli clears the rope for six.',
+      '{"b1":"Virat Kohli clears the rope for six."}',
+      'Virat Kohli hits a six (6 runs) off Mitchell Starc.',
+      'WICKET, out: Virat Kohli, type: bowled',
+      'runs: 0, tot: 0',
+      'extra: 1, ext: wide',
+    ]) {
+      expect(validateCommentaryText(sixCtx, echoed)).toBe('echoed_prompt_label');
+    }
+
+    // All style-example patterns AND varied natural prose MUST pass factual validation
+    expect(
+      validateCommentaryText(
+        DOT_BALL,
+        'Mitchell Starc keeps Virat Kohli quiet with a tidy dot ball.',
+      ),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(DOT_BALL, 'Virat Kohli defends calmly, no run off Mitchell Starc.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(singleCtx, 'Virat Kohli pushes a quick single off Mitchell Starc.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(
+        fourCtx,
+        'Virat Kohli finds the boundary for four off Mitchell Starc!',
+      ),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(
+        sixCtx,
+        'Virat Kohli clears the rope for a huge six off Mitchell Starc!',
+      ),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(wideCtx, 'Wide delivery from Mitchell Starc, one extra run added.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(bowledCtx, 'WICKET! Mitchell Starc bowls Virat Kohli cleanly.'),
+    ).toBeNull();
+  });
+
+  it('rejects invented pace, delivery variations, and bowler-head directions and requires dismissal method with natural synonyms', () => {
+    const base: CommentaryContext = {
+      matchId: 'demo',
+      cycleId: 'c1',
+      seq: 300,
+      inningsNumber: 1,
+      overNumber: 0,
+      legalBallCount: 1,
+      batterName: 'Kiran',
+      bowlerName: 'Ravi',
+      batterRuns: 0,
+      extraRuns: 0,
+      extraType: 'none',
+      totalRuns: 0,
+      isWicket: false,
+      wicketType: null,
+      boundaryType: 'none',
+      freeHitDelivery: false,
+    };
+    const arunDot: CommentaryContext = { ...base, batterName: 'Arun' };
+    const fourCtx: CommentaryContext = {
+      ...base,
+      batterRuns: 4,
+      totalRuns: 4,
+      boundaryType: 'four',
+    };
+    const sixCtx: CommentaryContext = {
+      ...base,
+      batterRuns: 6,
+      totalRuns: 6,
+      boundaryType: 'six',
+    };
+    const bowledCtx: CommentaryContext = {
+      ...base,
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerName: 'Kiran',
+    };
+    const caughtCtx: CommentaryContext = { ...bowledCtx, wicketType: 'caught' };
+    const lbwCtx: CommentaryContext = { ...bowledCtx, wicketType: 'lbw' };
+    const runOutCtx: CommentaryContext = { ...bowledCtx, wicketType: 'run_out' };
+    const stumpedCtx: CommentaryContext = { ...bowledCtx, wicketType: 'stumped' };
+    const hitWicketCtx: CommentaryContext = { ...bowledCtx, wicketType: 'hit_wicket' };
+
+    // Exact live preflight phrases that must now be rejected
+    expect(
+      validateCommentaryText(sixCtx, "Kiran smashes a magnificent six over Ravi's head."),
+    ).toBe('unsupported_shot_direction');
+    expect(validateCommentaryText(sixCtx, "Kiran smashes a six over the bowler's head.")).toBe(
+      'unsupported_shot_direction',
+    );
+    expect(validateCommentaryText(fourCtx, "Kiran powers a four off Ravi's pace.")).toBe(
+      'hallucinated_fact',
+    );
+    expect(
+      validateCommentaryText(arunDot, 'Ravi keeps Arun quiet with a well-disguised dot ball.'),
+    ).toBe('hallucinated_fact');
+    expect(
+      validateCommentaryText(arunDot, 'Ravi keeps Arun quiet with a well-disguised delivery.'),
+    ).toBe('hallucinated_fact');
+    expect(
+      validateCommentaryText(bowledCtx, 'WICKET! Ravi dismisses Kiran neatly with the ball.'),
+    ).toBe('missing_dismissal_method');
+    expect(validateCommentaryText(caughtCtx, 'WICKET! Ravi dismisses Kiran.')).toBe(
+      'missing_dismissal_method',
+    );
+    expect(validateCommentaryText(lbwCtx, 'WICKET! Kiran is out!')).toBe(
+      'missing_dismissal_method',
+    );
+
+    // Grounded natural prose and dismissal-method synonyms MUST pass
+    expect(
+      validateCommentaryText(arunDot, 'Ravi keeps Arun quiet with a tidy dot ball.'),
+    ).toBeNull();
+    expect(validateCommentaryText(fourCtx, 'Kiran powers a four off Ravi!')).toBeNull();
+    expect(validateCommentaryText(sixCtx, 'Kiran smashes a magnificent six off Ravi!')).toBeNull();
+    expect(validateCommentaryText(bowledCtx, 'WICKET! Ravi bowls Kiran cleanly.')).toBeNull();
+    expect(validateCommentaryText(bowledCtx, 'Ravi castled Kiran, stumps rattled!')).toBeNull();
+    expect(validateCommentaryText(caughtCtx, 'WICKET! Kiran is caught off Ravi.')).toBeNull();
+    expect(validateCommentaryText(lbwCtx, 'Ravi traps Kiran leg before wicket!')).toBeNull();
+    expect(validateCommentaryText(runOutCtx, 'WICKET! Kiran is run out.')).toBeNull();
+    expect(validateCommentaryText(stumpedCtx, 'WICKET! Kiran is stumped off Ravi.')).toBeNull();
+    expect(validateCommentaryText(hitWicketCtx, 'WICKET! Kiran is out hit wicket.')).toBeNull();
   });
 });

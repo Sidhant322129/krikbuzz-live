@@ -102,6 +102,7 @@ export const ALLOWED_COMMENTARY_ERROR_CODES = new Set([
   'run_out_attributed_to_bowler',
   'incorrect_dismissal_attribution',
   'missing_dismissed_player',
+  'missing_dismissal_method',
   'missing_wicket_fact',
   'invented_player',
   'contradicted_boundary',
@@ -109,10 +110,18 @@ export const ALLOWED_COMMENTARY_ERROR_CODES = new Set([
   'contradicted_extra',
   'swapped_player_attribution',
   'incorrect_scoring_attribution',
+  'echoed_prompt_label',
 ]);
 
+// Reject echoed structured prompt labels, batch keys, raw JSON fragments, and machine tags.
+const ECHOED_PROMPT_LABEL =
+  /\b(?:batter|bowler|striker|non[- ]?striker|result|outcome|event|dismissed|how|runs?|tot(?:al)?|ext(?:ra|ras)?|extR|ov(?:er)?|seq|fh|type|out|wicket|b(?:[1-9]|1[0-2]))\s*:/i;
+
+const ECHOED_RAW_JSON_OR_TEMPLATE =
+  /[{}[\]]|"(?:text|seq|items|batter|bowler|result|outcome|dismissed|how|runs|extras|b(?:[1-9]|1[0-2]))"\s*:|\(\s*\d+\s+(?:runs?|extras?)\s*\)|\bWICKET\s*,\s*out\b/i;
+
 const FORBIDDEN_HALLUCINATIONS =
-  /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain(?:ing|y)?|drizzle|overcast|humid(?:ity)?|wind(?:y)?|dew|crowd\s+(?:roars?|cheers?|erupts?|goes\s+wild)|pitch\s+is\s+(?:turning|crumbling|flat|green))\b/i;
+  /\b(\d+\s*(?:km\/h|kph|mph)|sunny|rain(?:ing|y)?|drizzle|overcast|humid(?:ity)?|wind(?:y)?|dew|crowd\s+(?:roars?|cheers?|erupts?|goes\s+wild)|pitch\s+is\s+(?:turning|crumbling|flat|green)|pace|fast\s+(?:ball|delivery)|medium\s+pace|express\s+pace|seamer|seam\s+movement|swing(?:ing|er)?|spin(?:ner|ning)?|off[- ]?spin|leg[- ]?spin|wrist[- ]?spin|well[- ]?disguised|disguised|deceptive|off[- ]?cutter|leg[- ]?cutter|cutter|arm\s+ball|carrom\s+ball|top[- ]?spinner|flipper|slider|knuckle[- ]?ball|wrong[- ]?'?un|stock\s+ball|good\s+length|short\s+length|full\s+length|length\s+ball|full\s+toss|half[- ]?volley|extra\s+bounce|sharp\s+turn|back[- ]?of[- ]?a[- ]?length|raw\s+speed|fiery\s+delivery|thunderbolt)\b/i;
 
 const FORBIDDEN_EVENTS =
   /\b(third\s+umpire|drs|review(?:ed|s)?|umpire(?:'s)?\s+(?:call|decision)|appeal(?:s|ed|ing)?|dropped(?:\s+catch)?|drops?\s+(?:a|the)\s+catch|misfield(?:s|ed|ing)?|direct\s+hit|missed\s+stumping|outside\s+edge|inside\s+edge|thick\s+edge|thin\s+edge|leading\s+edge|edg(?:es|ed)\s+(?:behind|it|to)|powerplay|strategic\s+timeout|drinks?\s+break|super\s+over|concussion|injur(?:y|ed)|innings\s+over|match\s+won|wins?\s+the\s+match|chased\s+down|target\s+reached|all\s+out|run[- ]?out\s+chance|stumping\s+chance)\b/i;
@@ -121,7 +130,17 @@ const FORBIDDEN_MILESTONES =
   /\b(century|half[- ]century|fifty|hundred|ton|hat[- ]?trick|maiden(?:\s+over)?|record|milestone|career|season|tournament|streak|five[- ]?for|five[- ]wicket|50th|100th)\b/i;
 
 const FORBIDDEN_SHOT_DIRECTIONS =
-  /\b(mid[- ]?wicket|mid[- ]?on|mid[- ]?off|long[- ]?on|long[- ]?off|extra\s+cover|covers?|fine\s+leg|square\s+leg|third\s+man|cow\s+corner|sweeper|silly\s+point|short\s+leg|gully|slips?|point\s+boundary|deep\s+(?:mid|extra|square|fine|cover|point|backward)|backward\s+point|backward\s+square|off[- ]stump|leg[- ]stump|middle[- ]stump|off[- ]side|leg[- ]side|on[- ]side|outside\s+off|down\s+(?:the\s+)?leg|bouncer|yorker|googly|doosra|slower\s+ball|inswinger|outswinger|helicopter|reverse\s+sweep|upper\s+cut|ramp\s+shot|scoop)\b/i;
+  /\b(mid[- ]?wicket|mid[- ]?on|mid[- ]?off|long[- ]?on|long[- ]?off|extra\s+cover|covers?|fine\s+leg|square\s+leg|third\s+man|cow\s+corner|sweeper|silly\s+point|short\s+leg|gully|slips?|point\s+boundary|deep\s+(?:mid|extra|square|fine|cover|point|backward)|backward\s+point|backward\s+square|off[- ]stump|leg[- ]stump|middle[- ]stump|off[- ]side|leg[- ]side|on[- ]side|outside\s+off|down\s+(?:the\s+)?leg|over\s+(?:the\s+)?(?:[A-Za-z]+(?:'s|\u2019s)\s+)?(?:head|shoulder)s?|straight\s+back\s+over|down\s+the\s+ground|over\s+(?:the\s+)?infield|bouncer|yorker|googly|doosra|slower\s+ball|inswinger|outswinger|helicopter|reverse\s+sweep|upper\s+cut|ramp\s+shot|scoop)\b/i;
+
+const DISMISSAL_METHOD_SYNONYMS: Record<WicketType, RegExp> = {
+  bowled:
+    /\b(bowled|clean\s+bowled|bowls?|timber|castl(?:ed|es)|stumps?\s+(?:shattered|rattled|disturbed|hit)|knocks?\s+(?:\w+\s+)?over)\b/i,
+  caught: /\b(caught|catch(?:es)?|hold(?:s|ing)\s+out|taken\s+in\s+the\s+field|pouched)\b/i,
+  lbw: /\b(lbw|leg\s+before(?:\s+wicket)?|trapped(?:\s+in\s+front)?|plumb(?:\s+in\s+front)?)\b/i,
+  run_out: /\b(run[- ]?out|short\s+of\s+(?:the|his|their)\s+crease)\b/i,
+  stumped: /\b(stumped|stumping|out\s+of\s+(?:the|his|their)\s+crease)\b/i,
+  hit_wicket: /\b(hit[- ]?wicket)\b/i,
+};
 
 const ALLOWED_NON_NAME_WORDS = new Set([
   'a',
@@ -401,6 +420,9 @@ function aliasGroup(aliases: readonly string[]): string {
  * dismissal attribution. Returns null if grounded and valid, otherwise a concise rejection code.
  */
 export function validateCommentaryText(ctx: CommentaryContext, text: string): string | null {
+  if (ECHOED_PROMPT_LABEL.test(text) || ECHOED_RAW_JSON_OR_TEMPLATE.test(text)) {
+    return 'echoed_prompt_label';
+  }
   if (FORBIDDEN_HALLUCINATIONS.test(text)) {
     return 'hallucinated_fact';
   }
@@ -531,12 +553,19 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   ) {
     return 'missing_dismissed_player';
   }
+  const methodPattern =
+    ctx.isWicket && ctx.wicketType ? DISMISSAL_METHOD_SYNONYMS[ctx.wicketType] : null;
+  const mentionsMethod = methodPattern ? methodPattern.test(text) : false;
   if (
     ctx.isWicket &&
     !activeBowled &&
-    !/\b(wicket|out|dismiss|bowled|caught|lbw|run\s+out|stumped)\b/i.test(text)
+    !mentionsMethod &&
+    !/\b(wicket|out|dismiss|bowled|caught|lbw|run\s+out|stumped|hit[- ]?wicket)\b/i.test(text)
   ) {
     return 'missing_wicket_fact';
+  }
+  if (ctx.isWicket && methodPattern && !mentionsMethod) {
+    return 'missing_dismissal_method';
   }
 
   // Reject invented/unrecognized player names (must match batter/bowler/dismissedPlayer tokens)
