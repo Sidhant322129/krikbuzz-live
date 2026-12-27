@@ -718,6 +718,98 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
   };
 }
 
+export interface ChaseOutcome {
+  readonly status: 'not_applicable' | 'ongoing' | 'won' | 'lost' | 'tied';
+  readonly runsNeeded: number;
+  readonly remainingBalls: number;
+  readonly wicketsRemaining: number;
+  readonly runMargin: number;
+  readonly summary: string | null;
+}
+
+/**
+ * Pure cricket chase-outcome evaluator aligned with engine.ts buildMatchResult()
+ * and computeScorecardResult(): targetRuns equals firstInningsTotal + 1, so finishing
+ * on (targetRuns - 1) is a tie and finishing below it is a loss by (targetRuns - 1 - currentRuns).
+ */
+export function evaluateChaseOutcome(params: {
+  targetRuns: number | null;
+  currentRuns: number;
+  wickets: number;
+  legalBalls: number;
+  oversPerInnings: number;
+  ballsPerOver?: number;
+  maxWickets?: number;
+  inningsCompleted?: boolean;
+  battingTeamLabel?: string;
+  bowlingTeamLabel?: string;
+}): ChaseOutcome {
+  const ballsPerOver = params.ballsPerOver ?? 6;
+  const maxWickets = params.maxWickets ?? 10;
+  const maxLegalBalls = params.oversPerInnings * ballsPerOver;
+  const remainingBalls = Math.max(0, maxLegalBalls - params.legalBalls);
+  const wicketsRemaining = Math.max(0, maxWickets - params.wickets);
+
+  if (params.targetRuns === null) {
+    return {
+      status: 'not_applicable',
+      runsNeeded: 0,
+      remainingBalls,
+      wicketsRemaining,
+      runMargin: 0,
+      summary: null,
+    };
+  }
+
+  const batLabel = params.battingTeamLabel ?? 'Chasing team';
+  const bowlLabel = params.bowlingTeamLabel ?? 'Defending team';
+  const firstInningsRuns = params.targetRuns - 1;
+
+  if (params.currentRuns >= params.targetRuns) {
+    return {
+      status: 'won',
+      runsNeeded: 0,
+      remainingBalls,
+      wicketsRemaining,
+      runMargin: 0,
+      summary: `${batLabel} won by ${wicketsRemaining} wicket${wicketsRemaining === 1 ? '' : 's'} (${remainingBalls} ball${remainingBalls === 1 ? '' : 's'} left)`,
+    };
+  }
+
+  const ended =
+    Boolean(params.inningsCompleted) || remainingBalls === 0 || params.wickets >= maxWickets;
+  if (ended) {
+    if (params.currentRuns === firstInningsRuns) {
+      return {
+        status: 'tied',
+        runsNeeded: 1,
+        remainingBalls,
+        wicketsRemaining,
+        runMargin: 0,
+        summary: 'Match tied',
+      };
+    }
+    const runMargin = firstInningsRuns - params.currentRuns;
+    return {
+      status: 'lost',
+      runsNeeded: params.targetRuns - params.currentRuns,
+      remainingBalls,
+      wicketsRemaining,
+      runMargin,
+      summary: `${bowlLabel} won by ${runMargin} run${runMargin === 1 ? '' : 's'}`,
+    };
+  }
+
+  return {
+    status: 'ongoing',
+    runsNeeded: params.targetRuns - params.currentRuns,
+    remainingBalls,
+    wicketsRemaining,
+    runMargin: 0,
+    summary: null,
+  };
+}
+
 /** Computes a verified match result from two completed (or chased) innings. */
 export function computeScorecardResult(
   firstInnings: ScorecardInnings | undefined,

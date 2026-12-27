@@ -5,6 +5,7 @@ import {
   calculateRequiredRunRate,
   calculateRunRate,
   calculateStrikeRate,
+  evaluateChaseOutcome,
   formatOvers,
   type AskEvidence,
   type AskIntent,
@@ -675,7 +676,28 @@ export function buildGroundedAnswer(
   const remainingBalls = Math.max(0, maxLegalBalls - snap.legalBalls);
   const wicketsLeft = Math.max(0, maxWickets - snap.wickets);
   const crr = calculateRunRate(snap.totalRuns, snap.legalBalls);
-  const isCompletedInnings = Boolean(snap.inningsCompleted || snap.status === 'completed');
+  const naturalInningsDone =
+    snap.wickets >= maxWickets ||
+    snap.legalBalls >= maxLegalBalls ||
+    (snap.targetRuns !== null && snap.totalRuns >= snap.targetRuns);
+  // Historical completion must depend exclusively on the reconstructed historical state,
+  // never on the live match status.
+  const isCompletedInnings = snap.isHistorical
+    ? Boolean(snap.inningsCompleted ?? naturalInningsDone)
+    : Boolean(snap.inningsCompleted || snap.status === 'completed' || naturalInningsDone);
+  const batLabel = snap.battingTeam?.shortCode ?? 'Chasing team';
+  const bowlLabel = snap.bowlingTeam?.shortCode ?? 'Defending team';
+  const chaseOutcome = evaluateChaseOutcome({
+    targetRuns: snap.targetRuns,
+    currentRuns: snap.totalRuns,
+    wickets: snap.wickets,
+    legalBalls: snap.legalBalls,
+    oversPerInnings: snap.oversPerInnings,
+    maxWickets,
+    inningsCompleted: isCompletedInnings,
+    battingTeamLabel: batLabel,
+    bowlingTeamLabel: bowlLabel,
+  });
 
   const describeDelivery = (d: AskDeliverySummary): string => {
     if (d.isWicket) {
@@ -1109,7 +1131,7 @@ export function buildGroundedAnswer(
       const sixes = slice.filter(
         (d) => d.boundaryType === 'six' || (!d.boundaryType && d.batterRuns === 6),
       ).length;
-      const extras = slice.filter((d) => d.extraType !== 'none').length;
+      const extras = slice.reduce((sum, d) => sum + d.extraRuns, 0);
       const firstSeq = slice[0]!.seq;
       const lastSeq = slice[slice.length - 1]!.seq;
       const prefixNote =
@@ -1172,7 +1194,7 @@ export function buildGroundedAnswer(
       };
 
     case 'chase_status': {
-      if (snap.resultSummary) {
+      if (snap.resultSummary && !snap.isHistorical) {
         return {
           answer: `${scopePrefix}Match result recorded: ${snap.resultSummary}. (No win probability model is used for completed matches.)`,
           intent,
@@ -1185,7 +1207,7 @@ export function buildGroundedAnswer(
         mom && mom.legalBalls > 0
           ? ` Recent momentum (last ${mom.legalBalls} legal balls): ${mom.runs} runs, ${mom.wickets} wicket${mom.wickets === 1 ? '' : 's'}.`
           : '';
-      if (snap.targetRuns === null) {
+      if (chaseOutcome.status === 'not_applicable') {
         const teamLabel = snap.battingTeam?.shortCode ?? 'Batting team';
         return {
           answer: `${scopePrefix}No win probability model is configured, so here is the factual Innings ${snap.inningsNumber} situation: ${teamLabel} is ${snap.totalRuns}/${snap.wickets} in ${oversLabel} overs (${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining, ${remainingBalls} legal balls left, CRR ${crr.toFixed(2)}).${momText}`,
@@ -1194,29 +1216,40 @@ export function buildGroundedAnswer(
           evidence: { ...baseEvidence, toolName: 'getChaseStatus' },
         };
       }
-      const needed = Math.max(0, snap.targetRuns - snap.totalRuns);
-      const rrr = calculateRequiredRunRate(snap.targetRuns, snap.totalRuns, remainingBalls);
-      const batLabel = snap.battingTeam?.shortCode ?? 'Chasing team';
-      const bowlLabel = snap.bowlingTeam?.shortCode ?? 'Defending team';
-      if (needed === 0) {
+      if (chaseOutcome.status === 'won') {
         return {
-          answer: `${scopePrefix}${batLabel} has reached the target of ${snap.targetRuns} in Innings ${snap.inningsNumber} (${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov, ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining).`,
+          answer: `${scopePrefix}${chaseOutcome.summary} — target ${snap.targetRuns} reached in Innings ${snap.inningsNumber} (${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov).`,
           intent,
           source: 'direct_db',
           evidence: { ...baseEvidence, toolName: 'getChaseStatus' },
         };
       }
+      if (chaseOutcome.status === 'tied') {
+        return {
+          answer: `${scopePrefix}Match tied in Innings ${snap.inningsNumber} — ${batLabel} finished on ${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov${snap.wickets >= maxWickets ? ' (all out)' : ''}, level with the first-innings score (target ${snap.targetRuns}).`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getChaseStatus' },
+        };
+      }
+      if (chaseOutcome.status === 'lost') {
+        return {
+          answer: `${scopePrefix}${chaseOutcome.summary} — ${batLabel} finished on ${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov${snap.wickets >= maxWickets ? ' (all out)' : ''}, chasing ${snap.targetRuns}.`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getChaseStatus' },
+        };
+      }
+      const rrr = calculateRequiredRunRate(snap.targetRuns!, snap.totalRuns, remainingBalls);
       const gap = Number((rrr - crr).toFixed(2));
       const pressureNote =
-        remainingBalls === 0
-          ? `${bowlLabel} has defended the target (${needed} runs short).`
-          : gap > 1.5
-            ? `RRR exceeds CRR by ${gap.toFixed(2)}, putting rate pressure on ${batLabel}.`
-            : gap < -1.5
-              ? `CRR exceeds RRR by ${Math.abs(gap).toFixed(2)}, keeping ${batLabel} ahead of the required rate.`
-              : `CRR and RRR are within ${Math.abs(gap).toFixed(2)} runs/over (tight chase).`;
+        gap > 1.5
+          ? `RRR exceeds CRR by ${gap.toFixed(2)}, putting rate pressure on ${batLabel}.`
+          : gap < -1.5
+            ? `CRR exceeds RRR by ${Math.abs(gap).toFixed(2)}, keeping ${batLabel} ahead of the required rate.`
+            : `CRR and RRR are within ${Math.abs(gap).toFixed(2)} runs/over (tight chase).`;
       return {
-        answer: `${scopePrefix}No win probability model is configured — factual chase analysis for Innings ${snap.inningsNumber} (${batLabel} ${snap.totalRuns}/${snap.wickets}, ${oversLabel} ov): ${needed} runs needed from ${remainingBalls} legal balls with ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining. CRR ${crr.toFixed(2)} vs RRR ${rrr.toFixed(2)}. ${pressureNote}${momText}`,
+        answer: `${scopePrefix}No win probability model is configured — factual chase analysis for Innings ${snap.inningsNumber} (${batLabel} ${snap.totalRuns}/${snap.wickets}, ${oversLabel} ov): ${chaseOutcome.runsNeeded} runs needed from ${remainingBalls} legal balls with ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining. CRR ${crr.toFixed(2)} vs RRR ${rrr.toFixed(2)}. ${pressureNote}${momText}`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getChaseStatus' },
@@ -1287,7 +1320,7 @@ export function buildGroundedAnswer(
       };
 
     case 'required_run_rate': {
-      if (snap.targetRuns === null) {
+      if (chaseOutcome.status === 'not_applicable') {
         return {
           answer: `${scopePrefix}Required run rate is not applicable during the first innings (no target set).`,
           intent,
@@ -1295,13 +1328,33 @@ export function buildGroundedAnswer(
           evidence: { ...baseEvidence, toolName: 'getRequiredRunRate' },
         };
       }
-      const needed = Math.max(0, snap.targetRuns - snap.totalRuns);
-      const rrr = calculateRequiredRunRate(snap.targetRuns, snap.totalRuns, remainingBalls);
+      if (chaseOutcome.status === 'won') {
+        return {
+          answer: `${scopePrefix}Target of ${snap.targetRuns} has been achieved (${chaseOutcome.summary}); required run rate is no longer applicable.`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getRequiredRunRate' },
+        };
+      }
+      if (chaseOutcome.status === 'tied') {
+        return {
+          answer: `${scopePrefix}Required run rate is not applicable because Innings ${snap.inningsNumber} is complete and the match ended in a tie (${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov, target ${snap.targetRuns}).`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getRequiredRunRate' },
+        };
+      }
+      if (chaseOutcome.status === 'lost') {
+        return {
+          answer: `${scopePrefix}Required run rate is not applicable because Innings ${snap.inningsNumber} is complete — ${chaseOutcome.summary} (${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov${snap.wickets >= maxWickets ? ', all out' : ''}).`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getRequiredRunRate' },
+        };
+      }
+      const rrr = calculateRequiredRunRate(snap.targetRuns!, snap.totalRuns, remainingBalls);
       return {
-        answer:
-          needed === 0
-            ? `${scopePrefix}Target of ${snap.targetRuns} has been achieved.`
-            : `${scopePrefix}Required run rate is ${rrr.toFixed(2)} (${needed} runs needed from ${remainingBalls} legal balls).`,
+        answer: `${scopePrefix}Required run rate is ${rrr.toFixed(2)} (${chaseOutcome.runsNeeded} runs needed from ${remainingBalls} legal balls).`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getRequiredRunRate' },
@@ -1312,7 +1365,9 @@ export function buildGroundedAnswer(
       return {
         answer:
           snap.targetRuns === null
-            ? `${scopePrefix}No target is set yet because the first innings is still in progress.`
+            ? isCompletedInnings
+              ? `${scopePrefix}No chase target applies to the first innings.`
+              : `${scopePrefix}No target is set yet because the first innings is still in progress.`
             : `${scopePrefix}The target is ${snap.targetRuns} runs.`,
         intent,
         source: 'direct_db',
@@ -1320,7 +1375,7 @@ export function buildGroundedAnswer(
       };
 
     case 'runs_needed':
-      if (snap.targetRuns === null) {
+      if (chaseOutcome.status === 'not_applicable') {
         return {
           answer: `${scopePrefix}No chase target is set yet in the first innings.`,
           intent,
@@ -1328,19 +1383,53 @@ export function buildGroundedAnswer(
           evidence: { ...baseEvidence, toolName: 'getRemainingRuns' },
         };
       }
+      if (chaseOutcome.status === 'won') {
+        return {
+          answer: `${scopePrefix}The target of ${snap.targetRuns} has already been chased down (${chaseOutcome.summary}).`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getRemainingRuns' },
+        };
+      }
+      if (chaseOutcome.status === 'tied') {
+        return {
+          answer: `${scopePrefix}Innings ${snap.inningsNumber} is complete and the match ended in a tie (${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov, target ${snap.targetRuns}).`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getRemainingRuns' },
+        };
+      }
+      if (chaseOutcome.status === 'lost') {
+        return {
+          answer: `${scopePrefix}Innings ${snap.inningsNumber} is complete — ${chaseOutcome.summary} (${snap.totalRuns}/${snap.wickets} in ${oversLabel} ov${snap.wickets >= maxWickets ? ', all out' : ''}, ${chaseOutcome.runsNeeded} short of target ${snap.targetRuns}).`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getRemainingRuns' },
+        };
+      }
       return {
-        answer:
-          snap.totalRuns >= snap.targetRuns
-            ? `${scopePrefix}The target of ${snap.targetRuns} has already been chased down.`
-            : `${scopePrefix}${snap.targetRuns - snap.totalRuns} runs are needed from ${remainingBalls} legal balls to reach ${snap.targetRuns}.`,
+        answer: `${scopePrefix}${chaseOutcome.runsNeeded} runs are needed from ${remainingBalls} legal balls to reach ${snap.targetRuns}.`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getRemainingRuns' },
       };
 
     case 'balls_remaining':
+      if (
+        isCompletedInnings ||
+        chaseOutcome.status === 'won' ||
+        chaseOutcome.status === 'tied' ||
+        chaseOutcome.status === 'lost'
+      ) {
+        return {
+          answer: `${scopePrefix}Innings ${snap.inningsNumber} is completed (${oversLabel} of ${snap.oversPerInnings}.0 overs bowled; ${remainingBalls} legal ball${remainingBalls === 1 ? '' : 's'} unused)${chaseOutcome.summary ? ` — ${chaseOutcome.summary}` : ''}.`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getRemainingBalls' },
+        };
+      }
       return {
-        answer: `${scopePrefix}${remainingBalls} legal balls remain in Innings ${snap.inningsNumber} (${formatOvers(snap.legalBalls)} of ${snap.oversPerInnings}.0 overs bowled).`,
+        answer: `${scopePrefix}${remainingBalls} legal balls remain in Innings ${snap.inningsNumber} (${oversLabel} of ${snap.oversPerInnings}.0 overs bowled).`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getRemainingBalls' },
@@ -1825,12 +1914,17 @@ async function loadMatchSnapshot(
       nextBatterId: r.next_batter_id,
     }));
 
+    const histBattingSquad = squadByTeam.get(firstRow.batting_team_id) ?? [];
+    const histBowlingSquad = squadByTeam.get(firstRow.bowling_team_id) ?? [];
+    const histMaxWickets =
+      histBattingSquad.length >= 2 ? Math.min(10, histBattingSquad.length - 1) : 10;
+
     const preliminaryRuns = histRes.rows.reduce((s, r) => s + r.total_runs, 0);
     const preliminaryWkts = histRes.rows.filter((r) => r.is_wicket).length;
     const preliminaryLegal = histRes.rows.filter((r) => r.is_legal_delivery).length;
     const histInningsDone =
       targetInningsNumber < anchor.innings_number ||
-      preliminaryWkts >= maxWickets ||
+      preliminaryWkts >= histMaxWickets ||
       preliminaryLegal >= match.overs_per_innings * 6 ||
       (firstRow.target_runs !== null && preliminaryRuns >= firstRow.target_runs);
 
@@ -1839,15 +1933,15 @@ async function loadMatchSnapshot(
       status: histInningsDone ? 'completed' : 'live',
       battingTeam,
       bowlingTeam,
-      battingSquad: squadByTeam.get(firstRow.batting_team_id) ?? [],
-      bowlingSquad: squadByTeam.get(firstRow.bowling_team_id) ?? [],
+      battingSquad: histBattingSquad,
+      bowlingSquad: histBowlingSquad,
       persistedTotalRuns: 0,
       persistedWickets: 0,
       persistedLegalBalls: 0,
       targetRuns: firstRow.target_runs,
       balls: ballInputs,
       ballsPerOver: 6,
-      maxWickets,
+      maxWickets: histMaxWickets,
     });
 
     const lastBallRow = histRes.rows[histRes.rows.length - 1]!;
@@ -1863,12 +1957,12 @@ async function loadMatchSnapshot(
       asOfSeq,
       isHistorical: true,
       oversPerInnings: match.overs_per_innings,
-      maxWickets,
+      maxWickets: histMaxWickets,
       totalRuns: rebuilt.totalRuns,
       wickets: rebuilt.wickets,
       legalBalls: rebuilt.legalBalls,
       targetRuns: firstRow.target_runs,
-      status: match.status,
+      status: histInningsDone ? 'completed' : 'live',
       inningsCompleted: histInningsDone,
       battingTeam: { name: battingTeam.name, shortCode: battingTeam.shortCode },
       bowlingTeam: { name: bowlingTeam.name, shortCode: bowlingTeam.shortCode },

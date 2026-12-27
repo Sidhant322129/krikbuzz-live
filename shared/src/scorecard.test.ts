@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildScorecardInnings,
   computeScorecardResult,
+  evaluateChaseOutcome,
   type ScorecardBallInput,
   type ScorecardPlayerRef,
   type ScorecardTeamInfo,
@@ -841,5 +842,94 @@ describe('buildScorecardInnings', () => {
     expect(completed.nonStrikerId).toBeNull();
     expect(completed.currentBowlerId).toBeNull();
     expect(completed.partnerships.every((p) => !p.isCurrent)).toBe(true);
+  });
+
+  it('evaluates tied, all-out loss, overs-exhausted loss, won, ongoing, and null-target chases identically to engine semantics', () => {
+    expect(
+      evaluateChaseOutcome({
+        targetRuns: 200,
+        currentRuns: 199,
+        wickets: 9,
+        legalBalls: 120,
+        oversPerInnings: 20,
+        battingTeamLabel: 'BLR',
+        bowlingTeamLabel: 'MUM',
+      }),
+    ).toMatchObject({ status: 'tied', runMargin: 0, remainingBalls: 0, summary: 'Match tied' });
+
+    expect(
+      evaluateChaseOutcome({
+        targetRuns: 200,
+        currentRuns: 193,
+        wickets: 10,
+        legalBalls: 110,
+        oversPerInnings: 20,
+        battingTeamLabel: 'BLR',
+        bowlingTeamLabel: 'MUM',
+      }),
+    ).toMatchObject({
+      status: 'lost',
+      runMargin: 6,
+      runsNeeded: 7,
+      remainingBalls: 10,
+      summary: 'MUM won by 6 runs',
+    });
+
+    expect(
+      evaluateChaseOutcome({
+        targetRuns: 200,
+        currentRuns: 199,
+        wickets: 10,
+        legalBalls: 115,
+        oversPerInnings: 20,
+      }),
+    ).toMatchObject({ status: 'tied', summary: 'Match tied' });
+
+    expect(
+      evaluateChaseOutcome({
+        targetRuns: 200,
+        currentRuns: 198,
+        wickets: 9,
+        legalBalls: 120,
+        oversPerInnings: 20,
+        bowlingTeamLabel: 'MUM',
+      }),
+    ).toMatchObject({ status: 'lost', runMargin: 1, summary: 'MUM won by 1 run' });
+
+    expect(
+      evaluateChaseOutcome({
+        targetRuns: 200,
+        currentRuns: 200,
+        wickets: 4,
+        legalBalls: 113,
+        oversPerInnings: 20,
+        battingTeamLabel: 'BLR',
+      }),
+    ).toMatchObject({
+      status: 'won',
+      wicketsRemaining: 6,
+      remainingBalls: 7,
+      summary: 'BLR won by 6 wickets (7 balls left)',
+    });
+
+    expect(
+      evaluateChaseOutcome({
+        targetRuns: 200,
+        currentRuns: 150,
+        wickets: 4,
+        legalBalls: 96,
+        oversPerInnings: 20,
+      }),
+    ).toMatchObject({ status: 'ongoing', runsNeeded: 50, remainingBalls: 24, summary: null });
+
+    expect(
+      evaluateChaseOutcome({
+        targetRuns: null,
+        currentRuns: 80,
+        wickets: 2,
+        legalBalls: 60,
+        oversPerInnings: 20,
+      }),
+    ).toMatchObject({ status: 'not_applicable', summary: null });
   });
 });

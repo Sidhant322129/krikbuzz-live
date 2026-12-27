@@ -1185,4 +1185,266 @@ describe('Expanded Match Intelligence intents & factual grounding', () => {
     }
     expect(generateStructuredJson).not.toHaveBeenCalled();
   });
+
+  it('keeps historical pinned Ask answers isolated from live match completion (cold & warm cache)', async () => {
+    const { createAskService } = await import('../services/ai/ask.service.js');
+
+    let liveStatus = 'live';
+    const mkHistBall = (seq: number) => ({
+      seq: String(seq),
+      innings_number: 1,
+      batting_team_id: 't1',
+      bowling_team_id: 't2',
+      target_runs: null,
+      over_number: 0,
+      delivery_index: seq,
+      legal_ball_count: seq,
+      striker_id: 'p1',
+      non_striker_id: 'p2',
+      bowler_id: 'b1',
+      batter_runs: 1,
+      extra_runs: 0,
+      extra_type: 'none',
+      secondary_extra_type: 'none',
+      secondary_extra_runs: 0,
+      total_runs: 1,
+      is_wicket: false,
+      wicket_type: null,
+      dismissed_player_id: null,
+      boundary_type: 'none',
+      is_legal_delivery: true,
+      completed_runs: null,
+      batters_crossed: false,
+      next_batter_id: null,
+    });
+
+    const dynamicPool = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM matches m')) {
+          return {
+            rows: [
+              {
+                id: 'demo',
+                status: liveStatus,
+                overs_per_innings: 20,
+                last_seq: '20',
+                current_cycle_id: 'c1',
+                current_state: null,
+                home_team_id: 't1',
+                away_team_id: 't2',
+                home_short_code: 'MUM',
+                home_name: 'Mumbai Mariners',
+                away_short_code: 'BLR',
+                away_name: 'Bengaluru Blaze',
+              },
+            ],
+          };
+        }
+        if (sql.includes('FROM players')) {
+          return {
+            rows: [
+              { id: 'p1', team_id: 't1', name: 'Aarav Patel', role: 'batter', jersey_number: 1 },
+              { id: 'p2', team_id: 't1', name: 'Kabir Rao', role: 'batter', jersey_number: 2 },
+              { id: 'p3', team_id: 't1', name: 'Rohit Verma', role: 'batter', jersey_number: 3 },
+              { id: 'b1', team_id: 't2', name: 'Ishaan Bhat', role: 'bowler', jersey_number: 11 },
+            ],
+          };
+        }
+        if (sql.includes('SELECT b.match_cycle_id, i.innings_number, i.target_runs')) {
+          return { rows: [{ match_cycle_id: 'c1', innings_number: 1, target_runs: null }] };
+        }
+        return { rows: [mkHistBall(1), mkHistBall(2), mkHistBall(3)] };
+      }),
+    };
+
+    // 1. Live match -> pinned seq #3 shows active batters.
+    const warmAsk = createAskService({ pool: dynamicPool as never, provider: null });
+    const first = await warmAsk.answerQuestion('demo', 'Who is currently batting?', { asOfSeq: 3 });
+    expect(first.answer).toContain('As of seq #3 — Currently batting in Innings 1');
+    expect(first.answer).not.toContain('completed');
+
+    // 2. Flip live match status to completed -> WARM cache remains isolated.
+    liveStatus = 'completed';
+    const warmAfter = await warmAsk.answerQuestion('demo', 'Who is currently batting?', {
+      asOfSeq: 3,
+    });
+    expect(warmAfter.answer).toBe(first.answer);
+    expect(warmAfter.answer).not.toContain('completed');
+
+    // 3. Fresh COLD cache service instance with liveStatus === 'completed' MUST ALSO return active batters!
+    const coldAsk = createAskService({ pool: dynamicPool as never, provider: null });
+    const coldAfter = await coldAsk.answerQuestion('demo', 'Who is currently batting?', {
+      asOfSeq: 3,
+    });
+    expect(coldAfter.answer).toBe(first.answer);
+    expect(coldAfter.answer).not.toContain('completed');
+
+    // 4. Direct buildGroundedAnswer guard even if a fixture passes status: 'completed' on a historical snapshot.
+    const direct = buildGroundedAnswer(
+      'current_batters',
+      {
+        ...RICH_SNAP,
+        isHistorical: true,
+        asOfSeq: 3,
+        lastSeq: 3,
+        status: 'completed',
+        inningsCompleted: false,
+        wickets: 0,
+        legalBalls: 3,
+        targetRuns: null,
+      },
+      'Who is currently batting?',
+    );
+    expect(direct.answer).toContain('Currently batting');
+    expect(direct.answer).not.toContain('completed');
+  });
+
+  it('reports tie, all-out loss, and won chase outcomes accurately without actionable 0.00 RRR', () => {
+    // Reproduced case 1: target 200, score 199/9 after 20.0 overs -> TIE (never successful defence!).
+    const tiedChase: AskSnapshotData = {
+      ...RICH_SNAP,
+      targetRuns: 200,
+      totalRuns: 199,
+      wickets: 9,
+      legalBalls: 120,
+      oversPerInnings: 20,
+      inningsCompleted: true,
+    };
+    expect(buildGroundedAnswer('chase_status', tiedChase, 'Chase status?').answer).toContain(
+      'Match tied',
+    );
+    expect(buildGroundedAnswer('chase_status', tiedChase, 'Chase status?').answer).not.toContain(
+      'defended',
+    );
+    expect(buildGroundedAnswer('runs_needed', tiedChase, 'Runs needed?').answer).toContain('tie');
+    const tiedRrr = buildGroundedAnswer('required_run_rate', tiedChase, 'RRR?').answer;
+    expect(tiedRrr).toContain('not applicable');
+    expect(tiedRrr).not.toContain('0.00');
+    expect(buildGroundedAnswer('balls_remaining', tiedChase, 'Balls left?').answer).toContain(
+      'completed',
+    );
+
+    // Reproduced case 2: target 200, score 193/10 after 18.2 overs -> LOSS BY 6 RUNS (all out!).
+    const allOutLoss: AskSnapshotData = {
+      ...RICH_SNAP,
+      targetRuns: 200,
+      totalRuns: 193,
+      wickets: 10,
+      legalBalls: 110,
+      oversPerInnings: 20,
+      inningsCompleted: true,
+    };
+    const lossStatus = buildGroundedAnswer('chase_status', allOutLoss, 'Chase status?').answer;
+    expect(lossStatus).toContain('BLR won by 6 runs');
+    expect(lossStatus).toContain('all out');
+    expect(lossStatus).not.toContain('runs needed');
+    const lossNeeded = buildGroundedAnswer('runs_needed', allOutLoss, 'Runs needed?').answer;
+    expect(lossNeeded).toContain('BLR won by 6 runs');
+    expect(lossNeeded).toContain('7 short of target 200');
+    const lossRrr = buildGroundedAnswer('required_run_rate', allOutLoss, 'RRR?').answer;
+    expect(lossRrr).toContain('not applicable');
+    expect(lossRrr).not.toContain('0.00');
+    expect(buildGroundedAnswer('balls_remaining', allOutLoss, 'Balls left?').answer).toContain(
+      '10 legal balls unused',
+    );
+
+    // Successful chase: target 200, score 200/4 after 18.5 overs.
+    const wonChase: AskSnapshotData = {
+      ...RICH_SNAP,
+      targetRuns: 200,
+      totalRuns: 200,
+      wickets: 4,
+      legalBalls: 113,
+      oversPerInnings: 20,
+      inningsCompleted: true,
+    };
+    expect(buildGroundedAnswer('chase_status', wonChase, 'Chase status?').answer).toContain(
+      'MUM won by 6 wickets (7 balls left)',
+    );
+    expect(buildGroundedAnswer('required_run_rate', wonChase, 'RRR?').answer).toContain(
+      'no longer applicable',
+    );
+  });
+
+  it('sums actual extraRuns instead of counting extra deliveries in last_n_balls_summary', () => {
+    const baseDelivery = {
+      over: '0.1',
+      strikerName: 'Rohit Verma',
+      bowlerName: 'Ishaan Bhat',
+      batterRuns: 0,
+      isWicket: false,
+      wicketType: null,
+      dismissedPlayerName: null,
+      boundaryType: 'none' as const,
+    };
+    const extrasSnap: AskSnapshotData = {
+      ...RICH_SNAP,
+      recentDeliveries: [
+        // 5 wides -> 5 extras
+        {
+          ...baseDelivery,
+          seq: 1,
+          extraType: 'wide',
+          extraRuns: 5,
+          totalRuns: 5,
+          isLegalDelivery: false,
+        },
+        // No-ball + 4 batter runs -> 1 extra, 1 four, 5 total runs
+        {
+          ...baseDelivery,
+          seq: 2,
+          extraType: 'no_ball',
+          extraRuns: 1,
+          batterRuns: 4,
+          totalRuns: 5,
+          boundaryType: 'four',
+          isLegalDelivery: false,
+        },
+        // No-ball + 2 byes -> 3 extras
+        {
+          ...baseDelivery,
+          seq: 3,
+          extraType: 'no_ball',
+          extraRuns: 3,
+          totalRuns: 3,
+          isLegalDelivery: false,
+        },
+        // Pure bye -> 2 extras
+        {
+          ...baseDelivery,
+          seq: 4,
+          extraType: 'bye',
+          extraRuns: 2,
+          totalRuns: 2,
+          isLegalDelivery: true,
+        },
+        // Pure leg-bye -> 1 extra
+        {
+          ...baseDelivery,
+          seq: 5,
+          extraType: 'leg_bye',
+          extraRuns: 1,
+          totalRuns: 1,
+          isLegalDelivery: true,
+        },
+      ],
+    };
+
+    const res = buildGroundedAnswer(
+      'last_n_balls_summary',
+      extrasSnap,
+      'What happened in the last 5 balls?',
+    );
+    expect(res.answer).toContain('16 runs');
+    expect(res.answer).toContain('1 four');
+    expect(res.answer).toContain('12 extras');
+    expect(res.answer).not.toContain('5 extras');
+
+    const singleFiveWide = buildGroundedAnswer(
+      'last_n_balls_summary',
+      { ...extrasSnap, recentDeliveries: [extrasSnap.recentDeliveries![0]!] },
+      'What happened in the last 1 balls?',
+    );
+    expect(singleFiveWide.answer).toContain('5 extras');
+  });
 });
