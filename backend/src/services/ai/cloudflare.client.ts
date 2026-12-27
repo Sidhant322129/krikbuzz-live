@@ -222,47 +222,96 @@ function parseCloudflarePayload(
   };
 }
 
-/** Stable field names let Granite generate just the prose. Sequence IDs stay on the server. */
+/** Concise grounded input->output examples showing natural varied prose instead of echoed JSON/labels. */
+export const CLOUDFLARE_STYLE_EXAMPLES = [
+  {
+    input: { batter: 'Akash', bowler: 'Nikhil', outcome: 'dot ball', runs: 0 },
+    output: 'Nikhil keeps Akash quiet with a tidy dot ball.',
+  },
+  {
+    input: { batter: 'Akash', bowler: 'Nikhil', outcome: 'single', runs: 1 },
+    output: 'Akash pushes a quick single off Nikhil.',
+  },
+  {
+    input: { batter: 'Akash', bowler: 'Nikhil', outcome: 'six', runs: 6 },
+    output: 'Akash clears the rope for a huge six off Nikhil!',
+  },
+  {
+    input: {
+      batter: 'Akash',
+      bowler: 'Nikhil',
+      outcome: 'wicket',
+      dismissed: 'Akash',
+      how: 'bowled',
+    },
+    output: 'WICKET! Nikhil bowls Akash cleanly.',
+  },
+] as const;
+
+export interface CloudflareBallFact {
+  batter: string;
+  bowler: string;
+  outcome: string;
+  runs?: number;
+  extras?: number;
+  dismissed?: string;
+  how?: string;
+  freeHit?: true;
+}
+
+/**
+ * Builds structured JSON ball facts (never prose templates like "batter: X, bowler: Y, result: Z")
+ * so small models cannot mirror labeled strings verbatim into the commentary output.
+ */
 export function cloudflareBatchFormat(batch: readonly CommentaryContext[]) {
   const keys = batch.map((_, index) => 'b' + (index + 1));
   const facts = batch.map((ball, index) => {
-    const outcome: string[] = [];
-    if (ball.freeHitDelivery) outcome.push('free hit');
-    if (ball.batterRuns) {
-      outcome.push(
-        ball.boundaryType === 'none'
-          ? ball.batterRuns + (ball.batterRuns === 1 ? ' run off bat' : ' runs off bat')
-          : ball.boundaryType + ' (' + ball.batterRuns + ' runs)',
-      );
-    }
-    if (ball.extraType !== 'none') {
-      outcome.push(ball.extraType.replace('_', ' ') + ' (' + ball.extraRuns + ' extra)');
-    }
+    const fact: CloudflareBallFact = {
+      batter: ball.batterName,
+      bowler: ball.bowlerName,
+      outcome: 'dot ball',
+    };
+    if (ball.freeHitDelivery) fact.freeHit = true;
+
     if (ball.isWicket) {
-      outcome.push(
-        'WICKET, out: ' +
-          (ball.dismissedPlayerName || ball.batterName) +
-          ', type: ' +
-          (ball.wicketType ?? 'out').replace('_', ' '),
-      );
-    } else if (!ball.totalRuns) {
-      outcome.push('dot ball (0 runs)');
+      fact.outcome = 'wicket';
+      fact.dismissed = ball.dismissedPlayerName || ball.batterName;
+      fact.how = (ball.wicketType ?? 'out').replace('_', ' ');
+      if (ball.totalRuns > 0) fact.runs = ball.totalRuns;
+    } else if (ball.extraType !== 'none') {
+      fact.outcome = ball.extraType.replace('_', ' ');
+      fact.extras = ball.extraRuns;
+      if (ball.batterRuns > 0) fact.runs = ball.batterRuns;
+    } else if (ball.boundaryType === 'six' || ball.batterRuns === 6) {
+      fact.outcome = 'six';
+      fact.runs = ball.batterRuns;
+    } else if (ball.boundaryType === 'four' || ball.batterRuns === 4) {
+      fact.outcome = 'four';
+      fact.runs = ball.batterRuns;
+    } else if (ball.batterRuns === 1) {
+      fact.outcome = 'single';
+      fact.runs = 1;
+    } else if (ball.batterRuns > 1) {
+      fact.outcome = ball.batterRuns === 2 ? 'two runs' : ball.batterRuns + ' runs';
+      fact.runs = ball.batterRuns;
+    } else {
+      fact.outcome = 'dot ball';
+      fact.runs = 0;
     }
-    // Explicit role labels prevent micro models from putting the bowler in the batting subject slot.
-    const roleText =
-      ball.isWicket && ball.wicketType !== 'run_out'
-        ? 'bowler: ' + ball.bowlerName + ', batter: ' + ball.batterName
-        : 'batter: ' + ball.batterName + ', bowler: ' + ball.bowlerName;
-    return [keys[index], roleText + ', result: ' + outcome.join(', ')];
+    return [keys[index], fact];
   });
+
+  const exampleLines = CLOUDFLARE_STYLE_EXAMPLES.map(
+    (ex) => `In: ${JSON.stringify(ex.input)} => Out: "${ex.output}"`,
+  ).join('\n');
+
   return {
     keys,
     systemInstruction:
-      'Write ' +
-      batch.length +
-      ' separate cricket calls. Return a flat JSON object with keys ' +
-      keys.join(', ') +
-      '. For each key write one short sentence (5-10 words) stating only that result. The batter hits, scores or defends; the bowler bowls, concedes or dismisses. Never swap batter and bowler. Mention a dismissal only for WICKET. No other facts, players, edges, drops, appeals, reviews, scores, overs or shot details.',
+      `Write ${batch.length} natural cricket broadcast commentary lines.\n` +
+      `Return ONLY a JSON object with keys ${keys.join(', ')}, where each value is one plain-English sentence (6-12 words).\n` +
+      `Rules: batter hits/scores/defends; bowler bowls/concedes/dismisses. For run out, state only who is run out (do not credit the bowler). When outcome is wicket, state the dismissal method (how: bowled, caught, lbw, run out, stumped, hit wicket). Vary sentence openings and verbs. Do NOT repeat JSON, braces, quotes, or labels like batter:, bowler:, result:, outcome:, runs:, type:, or out:. Mention a dismissal only when outcome is wicket. Never invent bowling speed, bowling style (pace, spin, swing, seam), delivery variations (e.g., well-disguised), shot directions (e.g., over the bowler's head), fielders, edges, drops, appeals, reviews, overs, scores, weather, or milestones.\n` +
+      `Examples:\n${exampleLines}`,
     prompt: JSON.stringify(Object.fromEntries(facts)),
     jsonSchema: {
       type: 'object',
