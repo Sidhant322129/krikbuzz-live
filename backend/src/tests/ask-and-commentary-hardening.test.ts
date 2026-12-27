@@ -298,4 +298,199 @@ describe('Commentary factual validation & 1-to-1 batch checks (M6)', () => {
     expect(extraRes.get(50)?.errorCode).toBe('unexpected_batch_seq');
     expect(extraRes.get(50)?.source).toBe('fallback');
   });
+
+  it('catches the confirmed Rohan Kulkarni / Yashwant Kumar six reversal while allowing bowler-first phrasing', () => {
+    const sixCtx: CommentaryContext = {
+      matchId: 'demo',
+      cycleId: 'c1',
+      seq: 201,
+      inningsNumber: 1,
+      overNumber: 3,
+      legalBallCount: 4,
+      batterName: 'Rohan Kulkarni',
+      bowlerName: 'Yashwant Kumar',
+      batterRuns: 6,
+      extraRuns: 0,
+      extraType: 'none',
+      totalRuns: 6,
+      isWicket: false,
+      wicketType: null,
+      boundaryType: 'six',
+      freeHitDelivery: false,
+    };
+    const dotCtx: CommentaryContext = {
+      ...sixCtx,
+      seq: 202,
+      batterRuns: 0,
+      totalRuns: 0,
+      boundaryType: 'none',
+    };
+    const bowledCtx: CommentaryContext = {
+      ...dotCtx,
+      seq: 203,
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerName: 'Rohan Kulkarni',
+    };
+    const lbwCtx: CommentaryContext = {
+      ...bowledCtx,
+      seq: 204,
+      wicketType: 'lbw',
+    };
+    const runOutCtx: CommentaryContext = {
+      ...dotCtx,
+      seq: 205,
+      isWicket: true,
+      wicketType: 'run_out',
+      dismissedPlayerName: 'Arjun Mehta',
+    };
+    const wideCtx: CommentaryContext = {
+      ...dotCtx,
+      seq: 206,
+      extraType: 'wide',
+      extraRuns: 1,
+      totalRuns: 1,
+    };
+
+    // Confirmed production bug & variants MUST be rejected
+    expect(
+      validateCommentaryText(
+        sixCtx,
+        'Yashwant Kumar hits a six off the bowling of Rohan Kulkarni.',
+      ),
+    ).toBe('incorrect_scoring_attribution');
+    expect(validateCommentaryText(sixCtx, 'Kumar smashes a six off Kulkarni.')).toBe(
+      'incorrect_scoring_attribution',
+    );
+    expect(validateCommentaryText(sixCtx, 'Six hit by Yashwant Kumar.')).toBe(
+      'incorrect_scoring_attribution',
+    );
+    expect(validateCommentaryText(sixCtx, 'Rohan Kulkarni concedes a six to Yashwant Kumar.')).toBe(
+      'incorrect_scoring_attribution',
+    );
+    expect(validateCommentaryText(sixCtx, 'Six off the bowling of Rohan Kulkarni!')).toBe(
+      'swapped_player_attribution',
+    );
+    expect(validateCommentaryText(dotCtx, 'Yashwant Kumar defends carefully.')).toBe(
+      'incorrect_scoring_attribution',
+    );
+    expect(validateCommentaryText(dotCtx, 'Dot ball from Rohan Kulkarni to Yashwant Kumar.')).toBe(
+      'swapped_player_attribution',
+    );
+    expect(validateCommentaryText(bowledCtx, 'Yashwant Kumar is bowled by Rohan Kulkarni.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+    expect(
+      validateCommentaryText(bowledCtx, 'Rohan Kulkarni dismisses Yashwant Kumar, bowled.'),
+    ).toBe('incorrect_dismissal_attribution');
+    expect(validateCommentaryText(runOutCtx, 'Rohan Kulkarni is run out.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+    expect(validateCommentaryText(runOutCtx, 'Yashwant Kumar dismisses Arjun Mehta run out.')).toBe(
+      'run_out_attributed_to_bowler',
+    );
+
+    // Shared surname ("Sharma") must never cause false positives; distinct first names still enforced.
+    const sharedSurname: CommentaryContext = {
+      ...sixCtx,
+      batterName: 'Rohan Sharma',
+      bowlerName: 'Rohit Sharma',
+    };
+    expect(
+      validateCommentaryText(sharedSurname, 'Rohan Sharma hits a six off Rohit Sharma.'),
+    ).toBeNull();
+    expect(validateCommentaryText(sharedSurname, 'Rohit hits a six off Rohan.')).toBe(
+      'incorrect_scoring_attribution',
+    );
+
+    // Invented match/fielding/umpiring events MUST be rejected
+    expect(validateCommentaryText(dotCtx, 'Third umpire checks after a quiet dot ball.')).toBe(
+      'invented_event',
+    );
+    expect(validateCommentaryText(dotCtx, 'Huge appeal for a dot ball.')).toBe('invented_event');
+    expect(validateCommentaryText(dotCtx, 'Dropped catch off Yashwant Kumar.')).toBe(
+      'invented_event',
+    );
+    expect(validateCommentaryText(sixCtx, 'Match won with a huge six!')).toBe('invented_event');
+
+    // Valid batter-first AND bowler-first cricket commentary MUST pass
+    expect(
+      validateCommentaryText(
+        sixCtx,
+        'Rohan Kulkarni hits a six off the bowling of Yashwant Kumar.',
+      ),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(sixCtx, 'Yashwant Kumar concedes a six to Rohan Kulkarni.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(sixCtx, 'Yashwant Kumar bowls to Rohan Kulkarni, six runs scored.'),
+    ).toBeNull();
+    expect(validateCommentaryText(sixCtx, 'Six off Yashwant Kumar by Rohan Kulkarni.')).toBeNull();
+    expect(
+      validateCommentaryText(dotCtx, 'Yashwant Kumar delivers a dot ball to Rohan Kulkarni.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(dotCtx, 'Yashwant Kumar keeps Rohan Kulkarni quiet, dot ball.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(dotCtx, 'Dot ball from Yashwant Kumar, Rohan Kulkarni defends.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(bowledCtx, 'Yashwant Kumar dismisses Rohan Kulkarni, bowled!'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(bowledCtx, 'Yashwant Kumar takes the wicket of Rohan Kulkarni.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(lbwCtx, 'Yashwant Kumar gets Rohan Kulkarni out lbw.'),
+    ).toBeNull();
+    expect(
+      validateCommentaryText(wideCtx, 'Yashwant Kumar bowls a wide past Rohan Kulkarni.'),
+    ).toBeNull();
+    expect(validateCommentaryText(runOutCtx, 'Arjun Mehta is run out.')).toBeNull();
+  });
+
+  it('checks who scored even when the verb has an auxiliary', () => {
+    const six: CommentaryContext = {
+      ...DOT_BALL,
+      batterRuns: 6,
+      totalRuns: 6,
+      boundaryType: 'six',
+    };
+    expect(validateCommentaryText(six, 'Mitchell Starc has hit a six.')).toBe(
+      'incorrect_scoring_attribution',
+    );
+    expect(validateCommentaryText(six, 'Virat Kohli has hit a six off Mitchell Starc.')).toBeNull();
+    expect(validateCommentaryText(six, 'Starc has conceded a six to Kohli.')).toBeNull();
+  });
+
+  it('distinguishes a bowler dismissing the batter from a bowler being dismissed', () => {
+    const wicket: CommentaryContext = {
+      ...DOT_BALL,
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerName: 'Virat Kohli',
+    };
+    expect(validateCommentaryText(wicket, 'Mitchell Starc bowled Virat Kohli.')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Starc bowls Kohli!')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Kohli is bowled by Starc.')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Starc strikes, Kohli is bowled.')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Virat Kohli bowled Mitchell Starc.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+    expect(validateCommentaryText(wicket, 'Kohli has bowled Starc.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+    expect(validateCommentaryText(wicket, 'Starc bowled Kohli. Starc is out.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+  });
+
+  it('rejects an active bowled dismissal on a dot ball or a different wicket type', () => {
+    const lbw: CommentaryContext = { ...DOT_BALL, isWicket: true, wicketType: 'lbw' };
+    expect(validateCommentaryText(DOT_BALL, 'Starc bowled Kohli.')).toBe('contradicted_wicket');
+    expect(validateCommentaryText(lbw, 'Starc bowls Kohli.')).toBe('contradicted_wicket');
+    expect(validateCommentaryText(DOT_BALL, 'Starc bowls to Kohli, dot ball.')).toBeNull();
+  });
 });

@@ -35,11 +35,19 @@ export async function createRedisSimulatorLease(options: {
   matchId: string;
   ownerId?: string;
   ttlMs?: number;
+  /**
+   * When true, renews the held lease on a background timer (~ttlMs/3) so tick execution
+   * does not pay a serialized Redis EVAL round-trip before every PostgreSQL transaction.
+   * PostgreSQL SELECT ... FOR UPDATE + NOW() >= next_delivery_at remain authoritative.
+   */
+  autoRenew?: boolean;
   keyPrefix?: string;
   logger: Logger;
 }): Promise<SimulatorLeaderLease> {
   const ownerId = options.ownerId ?? crypto.randomUUID();
   const ttlMs = Math.max(2000, Math.floor(options.ttlMs ?? 8000));
+  const autoRenew = Boolean(options.autoRenew);
+  const renewEveryMs = Math.max(1000, Math.floor(ttlMs / 3));
   const prefix = options.keyPrefix ?? 'krikbuzz:';
   const key = `${prefix}simulator:leader:${options.matchId}`;
 
@@ -65,6 +73,14 @@ export async function createRedisSimulatorLease(options: {
 
   let connected = false;
   let held = false;
+  let renewTimer: NodeJS.Timeout | null = null;
+  let closing = false;
+  const stopRenewTimer = (): void => {
+    if (renewTimer) {
+      clearInterval(renewTimer);
+      renewTimer = null;
+    }
+  };
   const client = createClient({ url: options.redisUrl });
   client.on('ready', () => {
     connected = true;
@@ -73,6 +89,7 @@ export async function createRedisSimulatorLease(options: {
   client.on('error', (err) => {
     connected = false;
     held = false;
+    stopRenewTimer();
     options.logger.warn('Redis simulator lease error', {
       error: err instanceof Error ? err.message : 'Unknown error',
     });
@@ -104,7 +121,43 @@ export async function createRedisSimulatorLease(options: {
     };
   }
 
+  const renew = async (): Promise<boolean> => {
+    if (!connected || !client.isOpen) {
+      held = false;
+      stopRenewTimer();
+      return false;
+    }
+    try {
+      const res = Number(
+        await client.eval(RENEW_LEASE_LUA, {
+          keys: [key],
+          arguments: [ownerId, String(ttlMs)],
+        }),
+      );
+      held = res === 1;
+      if (!held) stopRenewTimer();
+      return held;
+    } catch {
+      held = false;
+      stopRenewTimer();
+      return false;
+    }
+  };
+
+  const ensureRenewTimer = (): void => {
+    if (!autoRenew || closing || renewTimer || !held) return;
+    renewTimer = setInterval(() => {
+      if (!held || closing) {
+        stopRenewTimer();
+        return;
+      }
+      void renew();
+    }, renewEveryMs);
+    renewTimer.unref?.();
+  };
+
   const release = async (): Promise<void> => {
+    stopRenewTimer();
     if (!connected || !client.isOpen || !held) {
       held = false;
       return;
@@ -131,32 +184,18 @@ export async function createRedisSimulatorLease(options: {
       try {
         const res = await client.set(key, ownerId, { NX: true, PX: ttlMs });
         held = res === 'OK';
+        if (held) ensureRenewTimer();
+        else stopRenewTimer();
         return held;
       } catch {
+        stopRenewTimer();
         return false;
       }
     },
-    async renew(): Promise<boolean> {
-      if (!connected || !client.isOpen) {
-        held = false;
-        return false;
-      }
-      try {
-        const res = Number(
-          await client.eval(RENEW_LEASE_LUA, {
-            keys: [key],
-            arguments: [ownerId, String(ttlMs)],
-          }),
-        );
-        held = res === 1;
-        return held;
-      } catch {
-        held = false;
-        return false;
-      }
-    },
+    renew,
     release,
     async close(): Promise<void> {
+      closing = true;
       await release();
       connected = false;
       if (client.isOpen) {

@@ -213,6 +213,7 @@ const simulatorLease =
         redisUrl: env.REDIS_URL,
         matchId: env.DEMO_MATCH_ID,
         keyPrefix: redisPrefix,
+        autoRenew: true,
         logger,
       })
     : null;
@@ -228,19 +229,27 @@ const simulator =
         matchId: env.DEMO_MATCH_ID,
         logger,
         runTick: async (matchId, opts) => {
-          if (!opts.force && simulatorLease && env.REDIS_URL) {
-            const active = simulatorLease.isLeader
-              ? await simulatorLease.renew()
-              : await simulatorLease.tryAcquire();
+          let leaseWaitMs = 0;
+          if (!opts.force && simulatorLease && env.REDIS_URL && !simulatorLease.isLeader) {
+            const leaseStart = performance.now();
+            const active = await simulatorLease.tryAcquire();
+            leaseWaitMs = performance.now() - leaseStart;
             if (!active) {
               return {
                 applied: false,
                 reason: 'standby_leader_lease',
                 retryAfterMs: Math.min(env.SIMULATOR_INTERVAL_MS, 1500),
+                leaseWaitMs,
               };
             }
           }
-          return rawRunTick(matchId, opts);
+          const dbStart = performance.now();
+          const result = await rawRunTick(matchId, opts);
+          return {
+            ...result,
+            leaseWaitMs,
+            dbDurationMs: performance.now() - dbStart,
+          };
         },
         onCommitted: (result) => {
           const notif = result as CommittedBallNotification;

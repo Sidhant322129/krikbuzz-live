@@ -230,7 +230,7 @@ export function createDemoSimulatorRunner(pool: PgPool) {
         return {
           applied: false,
           reason: 'not_due',
-          retryAfterMs: Math.max(50, match.retry_after_ms),
+          retryAfterMs: Math.max(15, match.retry_after_ms),
         };
       }
 
@@ -317,24 +317,30 @@ export function createDemoSimulatorRunner(pool: PgPool) {
       const deliveryIndex = inningsBefore.currentOver.deliveryEvents + 1;
       const legalBallCount = inningsBefore.currentOver.legalBalls + (isLegal ? 1 : 0);
 
-      // Persist complete lossless delivery row + atomic pending commentary job in same transaction
-      const ballInsertRes = await client.query<{ id: string }>(
-        `INSERT INTO balls (
-           match_id, match_cycle_id, innings_id, seq, over_number, delivery_index,
-           legal_ball_count, striker_id, non_striker_id, bowler_id,
-           batter_runs, extra_runs, extra_type, total_runs,
-           is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
-           secondary_extra_type, secondary_extra_runs, completed_runs,
-           boundary_type, batters_crossed, free_hit_delivery, next_batter_id
-         ) VALUES (
-           $1, $2, $3, $4, $5, $6,
-           $7, $8, $9, $10,
-           $11, $12, $13, $14,
-           $15, $16, $17, $18,
-           $19, $20, $21,
-           $22, $23, $24, $25
+      // Persist complete lossless delivery row + atomic pending commentary job in ONE round-trip CTE
+      // inside the SELECT ... FOR UPDATE transaction (identical atomicity, 1 fewer remote DB RTT per ball).
+      await client.query(
+        `WITH inserted_ball AS (
+           INSERT INTO balls (
+             match_id, match_cycle_id, innings_id, seq, over_number, delivery_index,
+             legal_ball_count, striker_id, non_striker_id, bowler_id,
+             batter_runs, extra_runs, extra_type, total_runs,
+             is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
+             secondary_extra_type, secondary_extra_runs, completed_runs,
+             boundary_type, batters_crossed, free_hit_delivery, next_batter_id
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16, $17, $18,
+             $19, $20, $21,
+             $22, $23, $24, $25
+           )
+           RETURNING id
          )
-         RETURNING id`,
+         INSERT INTO ball_commentary (ball_id, status, source)
+         SELECT id, 'pending', 'none' FROM inserted_ball
+         ON CONFLICT (ball_id) DO NOTHING`,
         [
           match.id,
           cycleId,
@@ -363,15 +369,6 @@ export function createDemoSimulatorRunner(pool: PgPool) {
           delivery.nextBatterId ?? null,
         ],
       );
-      const insertedBallId = ballInsertRes.rows[0]?.id;
-      if (insertedBallId) {
-        await client.query(
-          `INSERT INTO ball_commentary (ball_id, status, source)
-           VALUES ($1, 'pending', 'none')
-           ON CONFLICT (ball_id) DO NOTHING`,
-          [insertedBallId],
-        );
-      }
 
       // Determine updated innings stats for the innings that was just bowled
       const inningsJustBowled =

@@ -6,6 +6,9 @@ export interface SimulatorTickResult {
   reason?: string;
   /** Database-computed remaining wait duration when reason === 'not_due'. */
   retryAfterMs?: number;
+  /** Optional safe timing breakdown in milliseconds for diagnostics. */
+  leaseWaitMs?: number;
+  dbDurationMs?: number;
 }
 
 export interface SimulatorServiceOptions {
@@ -45,6 +48,16 @@ export interface SimulatorStatusSnapshot {
   readonly gapThresholdMs: number;
   readonly totalTicks: number;
   readonly totalCommitted: number;
+  readonly notDueRetries: number;
+  readonly lastLeaseWaitMs: number | null;
+  readonly maxLeaseWaitMs: number;
+  readonly lastDbMs: number | null;
+  readonly maxDbMs: number;
+  readonly lastTickDurationMs: number | null;
+  readonly p95TickDurationMs: number;
+  readonly maxTickDurationMs: number;
+  readonly lastWakeLagMs: number | null;
+  readonly maxWakeLagMs: number;
   readonly consecutiveFailures: number;
   readonly lastErrorCode: string | null;
   readonly inFlightDurationMs: number | null;
@@ -91,7 +104,25 @@ export function createMatchSimulatorService(
   let gapsOverThreshold = 0;
   let totalTicks = 0;
   let totalCommitted = 0;
+  let notDueRetries = 0;
+  let lastLeaseWaitMs: number | null = null;
+  let maxLeaseWaitMs = 0;
+  let lastDbMs: number | null = null;
+  let maxDbMs = 0;
+  let lastTickDurationMs: number | null = null;
+  let maxTickDurationMs = 0;
+  const tickSamplesMs: number[] = [];
+  let expectedWakeAtMs: number | null = null;
+  let lastWakeLagMs: number | null = null;
+  let maxWakeLagMs = 0;
   let lastErrorCode: string | null = null;
+
+  function computeP95(samples: readonly number[]): number {
+    if (samples.length === 0) return 0;
+    const sorted = [...samples].sort((a, b) => a - b);
+    const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+    return sorted[idx]!;
+  }
 
   function computeStalled(nowMs: number = Date.now()): boolean {
     if (!running || !options.enabled) return false;
@@ -130,24 +161,47 @@ export function createMatchSimulatorService(
   function scheduleNext(delayMs: number): void {
     if (!running) return;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(
-      () => {
-        timer = null;
-        void executeScheduledTick();
-      },
-      Math.max(50, delayMs),
-    );
+    const boundedDelay = Math.max(15, delayMs);
+    expectedWakeAtMs = performance.now() + boundedDelay;
+    timer = setTimeout(() => {
+      timer = null;
+      if (expectedWakeAtMs !== null) {
+        const lagMs = Math.max(0, Math.round(performance.now() - expectedWakeAtMs));
+        lastWakeLagMs = lagMs;
+        if (lagMs > maxWakeLagMs) maxWakeLagMs = lagMs;
+      }
+      void executeScheduledTick();
+    }, boundedDelay);
     timer.unref();
   }
 
   async function runSingleTick(matchId: string, force: boolean): Promise<SimulatorTickResult> {
     totalTicks += 1;
     lastAttemptAtMs = Date.now();
+    const tickStart = performance.now();
     try {
       const result = await options.runTick(matchId, {
         force,
         nextIntervalMs: options.intervalMs,
       });
+      const tickMs = Math.max(0, Math.round(performance.now() - tickStart));
+      lastTickDurationMs = tickMs;
+      if (tickMs > maxTickDurationMs) maxTickDurationMs = tickMs;
+      tickSamplesMs.push(tickMs);
+      if (tickSamplesMs.length > 64) tickSamplesMs.shift();
+      if (typeof result.leaseWaitMs === 'number') {
+        const lw = Math.max(0, Math.round(result.leaseWaitMs));
+        lastLeaseWaitMs = lw;
+        if (lw > maxLeaseWaitMs) maxLeaseWaitMs = lw;
+      }
+      if (typeof result.dbDurationMs === 'number') {
+        const db = Math.max(0, Math.round(result.dbDurationMs));
+        lastDbMs = db;
+        if (db > maxDbMs) maxDbMs = db;
+      }
+      if (!result.applied && result.reason === 'not_due') {
+        notDueRetries += 1;
+      }
       consecutiveFailures = 0;
       lastErrorCode = null;
 
@@ -172,8 +226,8 @@ export function createMatchSimulatorService(
       if (!force) {
         const now = performance.now();
         if (!result.applied && result.reason === 'not_due' && result.retryAfterMs !== undefined) {
-          // Wait the exact DB-computed remaining duration instead of skipping a full interval.
-          const waitMs = Math.max(50, Math.min(options.intervalMs, result.retryAfterMs));
+          // Wait the exact DB-computed remaining duration without adding an artificial 50ms stall.
+          const waitMs = Math.max(15, Math.min(options.intervalMs, result.retryAfterMs));
           nextDeadlineMs = now + waitMs;
           scheduleNext(waitMs);
         } else {
@@ -297,6 +351,16 @@ export function createMatchSimulatorService(
         gapThresholdMs,
         totalTicks,
         totalCommitted,
+        notDueRetries,
+        lastLeaseWaitMs,
+        maxLeaseWaitMs,
+        lastDbMs,
+        maxDbMs,
+        lastTickDurationMs,
+        p95TickDurationMs: computeP95(tickSamplesMs),
+        maxTickDurationMs,
+        lastWakeLagMs,
+        maxWakeLagMs,
         consecutiveFailures,
         lastErrorCode,
         inFlightDurationMs:
