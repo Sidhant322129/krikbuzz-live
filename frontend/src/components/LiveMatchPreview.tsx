@@ -509,34 +509,60 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [prefs.focusMode, prefs.motionReduced, toggleFocusMode, setFocusMode, setActiveSectionId]);
 
+  const streamMatchesSnapshotCycle =
+    !stream.latestBall?.cycleId ||
+    !snapshot?.cycleId ||
+    stream.latestBall.cycleId === snapshot.cycleId;
+
   const activeInningsData = useMemo(() => {
     if (!snapshot?.innings || snapshot.innings.length === 0) return null;
+    if (!streamMatchesSnapshotCycle) {
+      return null;
+    }
     const latestInningsNo = stream.latestBall?.score?.inningsNumber ?? snapshot.inningsNumber ?? 1;
-    return (
-      snapshot.innings.find((i) => i.inningsNumber === latestInningsNo) ??
-      snapshot.innings[snapshot.innings.length - 1] ??
-      null
-    );
-  }, [snapshot?.innings, snapshot?.inningsNumber, stream.latestBall?.score?.inningsNumber]);
+    return snapshot.innings.find((i) => i.inningsNumber === latestInningsNo) ?? null;
+  }, [
+    snapshot?.innings,
+    snapshot?.inningsNumber,
+    streamMatchesSnapshotCycle,
+    stream.latestBall?.score?.inningsNumber,
+  ]);
+
+  const isInningsLive = activeInningsData?.status === 'live';
+  const strikerId = isInningsLive ? (activeInningsData?.strikerId ?? null) : null;
+  const nonStrikerId = isInningsLive ? (activeInningsData?.nonStrikerId ?? null) : null;
 
   const currentBatters = useMemo(() => {
-    if (!activeInningsData) return [];
-    return activeInningsData.batting.filter((b) => b.status === 'batting').slice(0, 2);
-  }, [activeInningsData]);
+    if (!activeInningsData || !isInningsLive) return [];
+    const activeRows = activeInningsData.batting.filter((b) => b.status === 'batting');
+    if (strikerId || nonStrikerId) {
+      const ordered = [];
+      if (strikerId) {
+        const s = activeRows.find((b) => b.playerId === strikerId);
+        if (s) ordered.push(s);
+      }
+      if (nonStrikerId && nonStrikerId !== strikerId) {
+        const ns = activeRows.find((b) => b.playerId === nonStrikerId);
+        if (ns) ordered.push(ns);
+      }
+      return ordered;
+    }
+    return activeRows.slice(0, 2);
+  }, [activeInningsData, isInningsLive, strikerId, nonStrikerId]);
 
   const currentBowler = useMemo(() => {
-    if (!activeInningsData || activeInningsData.bowling.length === 0) return null;
-    return activeInningsData.bowling[activeInningsData.bowling.length - 1] ?? null;
-  }, [activeInningsData]);
-
-  const currentPartnership = useMemo(() => {
-    if (!activeInningsData) return null;
+    if (!activeInningsData || !isInningsLive) return null;
+    if (!activeInningsData.currentBowlerId) return null;
     return (
-      activeInningsData.partnerships.find((p) => p.isCurrent) ??
-      activeInningsData.partnerships[activeInningsData.partnerships.length - 1] ??
+      activeInningsData.bowling.find((b) => b.playerId === activeInningsData.currentBowlerId) ??
       null
     );
-  }, [activeInningsData]);
+  }, [activeInningsData, isInningsLive]);
+
+  const currentPartnership = useMemo(() => {
+    if (!activeInningsData || !isInningsLive) return null;
+    return activeInningsData.partnerships.find((p) => p.isCurrent) ?? null;
+  }, [activeInningsData, isInningsLive]);
 
   if (loadError) {
     return (
@@ -557,7 +583,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   }
 
   const latestScore =
-    stream.latestBall?.score && stream.lastSeq >= snapshot.lastSeq
+    streamMatchesSnapshotCycle && stream.latestBall?.score && stream.lastSeq >= snapshot.lastSeq
       ? stream.latestBall.score
       : undefined;
   const totalRuns = latestScore?.totalRuns ?? snapshot.totalRuns;
@@ -566,7 +592,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const runRate = latestScore?.runRate ?? snapshot.runRate;
   const inningsNumber = latestScore?.inningsNumber ?? snapshot.inningsNumber ?? 1;
   const currentSeq = Math.max(stream.lastSeq, snapshot.lastSeq);
-  const currentCycleId = stream.latestBall?.cycleId ?? snapshot.cycleId ?? null;
+  const currentCycleId = streamMatchesSnapshotCycle
+    ? (stream.latestBall?.cycleId ?? snapshot.cycleId ?? null)
+    : (snapshot.cycleId ?? null);
   const badge = STATUS_STYLE[stream.status];
 
   const mergedMap = new Map<
@@ -574,7 +602,11 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     BallWsMessage | { seq: number; totalRuns: number; extraType: string; isWicket: boolean }
   >();
   for (const b of snapshot.recentBalls) mergedMap.set(b.seq, b);
-  for (const b of stream.balls) mergedMap.set(b.seq, b);
+  for (const b of stream.balls) {
+    if (!snapshot.cycleId || !b.cycleId || b.cycleId === snapshot.cycleId) {
+      mergedMap.set(b.seq, b);
+    }
+  }
   const recent = [...mergedMap.values()]
     .sort((a, b) => b.seq - a.seq)
     .slice(0, prefs.lowDataMode ? 6 : 12);
@@ -806,6 +838,8 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 currentBatters={currentBatters}
                 currentBowler={currentBowler}
                 currentPartnership={currentPartnership}
+                strikerId={strikerId}
+                isLive={isInningsLive}
               />
             </div>
 

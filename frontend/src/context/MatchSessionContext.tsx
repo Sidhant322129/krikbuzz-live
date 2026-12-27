@@ -137,6 +137,8 @@ export interface MatchSessionContextValue {
   chaseProgress: number | null;
   recentBalls: RecentBallItem[];
   activeInningsData: ScorecardInnings | null;
+  strikerId: string | null;
+  nonStrikerId: string | null;
   currentBatters: ScorecardBatterRow[];
   currentBowler: ScorecardBowlerRow | null;
   currentPartnership: ScorecardPartnership | null;
@@ -483,9 +485,17 @@ export function MatchSessionProvider({
     reconcileThrottleMs,
   ]);
 
-  // Derived authoritative match state
+  // Derived authoritative match state (strictly cycle-consistent across rollovers)
+  const streamMatchesSnapshotCycle =
+    !stream.latestBall?.cycleId ||
+    !snapshot?.cycleId ||
+    stream.latestBall.cycleId === snapshot.cycleId;
+
   const latestScore =
-    stream.latestBall?.score && snapshot && stream.lastSeq >= snapshot.lastSeq
+    streamMatchesSnapshotCycle &&
+    stream.latestBall?.score &&
+    snapshot &&
+    stream.lastSeq >= snapshot.lastSeq
       ? stream.latestBall.score
       : undefined;
 
@@ -495,36 +505,65 @@ export function MatchSessionProvider({
   const runRate = latestScore?.runRate ?? snapshot?.runRate ?? 0;
   const inningsNumber = latestScore?.inningsNumber ?? snapshot?.inningsNumber ?? 1;
   const currentSeq = Math.max(stream.lastSeq, snapshot?.lastSeq ?? 0);
-  const currentCycleId = stream.latestBall?.cycleId ?? snapshot?.cycleId ?? null;
+  const currentCycleId = streamMatchesSnapshotCycle
+    ? (stream.latestBall?.cycleId ?? snapshot?.cycleId ?? null)
+    : (snapshot?.cycleId ?? null);
   const badge = STATUS_STYLE[stream.status];
 
   const activeInningsData = useMemo(() => {
     if (!snapshot?.innings || snapshot.innings.length === 0) return null;
-    return (
-      snapshot.innings.find((i) => i.inningsNumber === inningsNumber) ??
-      snapshot.innings[snapshot.innings.length - 1] ??
-      null
-    );
-  }, [snapshot?.innings, inningsNumber]);
+    // Never pair live WebSocket score from a newer cycle with the previous cycle's innings arrays.
+    if (!streamMatchesSnapshotCycle) {
+      return null;
+    }
+    return snapshot.innings.find((i) => i.inningsNumber === inningsNumber) ?? null;
+  }, [snapshot?.innings, streamMatchesSnapshotCycle, inningsNumber]);
+
+  const isInningsLive = activeInningsData?.status === 'live';
+
+  const strikerId = useMemo(() => {
+    if (!activeInningsData || !isInningsLive) return null;
+    return activeInningsData.strikerId ?? null;
+  }, [activeInningsData, isInningsLive]);
+
+  const nonStrikerId = useMemo(() => {
+    if (!activeInningsData || !isInningsLive) return null;
+    return activeInningsData.nonStrikerId ?? null;
+  }, [activeInningsData, isInningsLive]);
 
   const currentBatters = useMemo(() => {
-    if (!activeInningsData) return [];
-    return activeInningsData.batting.filter((b) => b.status === 'batting').slice(0, 2);
-  }, [activeInningsData]);
+    if (!activeInningsData || !isInningsLive) return [];
+    const activeRows = activeInningsData.batting.filter((b) => b.status === 'batting');
+    if (strikerId || nonStrikerId) {
+      const ordered: ScorecardBatterRow[] = [];
+      if (strikerId) {
+        const s = activeRows.find((b) => b.playerId === strikerId);
+        if (s) ordered.push(s);
+      }
+      if (nonStrikerId && nonStrikerId !== strikerId) {
+        const ns = activeRows.find((b) => b.playerId === nonStrikerId);
+        if (ns) ordered.push(ns);
+      }
+      return ordered;
+    }
+    return activeRows.slice(0, 2);
+  }, [activeInningsData, isInningsLive, strikerId, nonStrikerId]);
 
   const currentBowler = useMemo(() => {
-    if (!activeInningsData || activeInningsData.bowling.length === 0) return null;
-    return activeInningsData.bowling[activeInningsData.bowling.length - 1] ?? null;
-  }, [activeInningsData]);
-
-  const currentPartnership = useMemo(() => {
-    if (!activeInningsData) return null;
+    if (!activeInningsData || !isInningsLive) return null;
+    // Never guess from the final array entry; require authoritative currentBowlerId.
+    if (!activeInningsData.currentBowlerId) return null;
     return (
-      activeInningsData.partnerships.find((p) => p.isCurrent) ??
-      activeInningsData.partnerships[activeInningsData.partnerships.length - 1] ??
+      activeInningsData.bowling.find((b) => b.playerId === activeInningsData.currentBowlerId) ??
       null
     );
-  }, [activeInningsData]);
+  }, [activeInningsData, isInningsLive]);
+
+  const currentPartnership = useMemo(() => {
+    if (!activeInningsData || !isInningsLive) return null;
+    // Never fall back to the previous broken partnership after a wicket.
+    return activeInningsData.partnerships.find((p) => p.isCurrent) ?? null;
+  }, [activeInningsData, isInningsLive]);
 
   const recentBalls = useMemo(() => {
     if (!snapshot) return [];
@@ -533,7 +572,11 @@ export function MatchSessionProvider({
       BallWsMessage | { seq: number; totalRuns: number; extraType: string; isWicket: boolean }
     >();
     for (const b of snapshot.recentBalls) mergedMap.set(b.seq, b);
-    for (const b of stream.balls) mergedMap.set(b.seq, b);
+    for (const b of stream.balls) {
+      if (!snapshot.cycleId || !b.cycleId || b.cycleId === snapshot.cycleId) {
+        mergedMap.set(b.seq, b);
+      }
+    }
     return [...mergedMap.values()]
       .sort((a, b) => b.seq - a.seq)
       .slice(0, prefs.lowDataMode ? 6 : 12);
@@ -621,6 +664,8 @@ export function MatchSessionProvider({
       chaseProgress,
       recentBalls,
       activeInningsData,
+      strikerId,
+      nonStrikerId,
       currentBatters,
       currentBowler,
       currentPartnership,
@@ -671,6 +716,8 @@ export function MatchSessionProvider({
       chaseProgress,
       recentBalls,
       activeInningsData,
+      strikerId,
+      nonStrikerId,
       currentBatters,
       currentBowler,
       currentPartnership,

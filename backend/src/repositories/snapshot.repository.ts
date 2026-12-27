@@ -1,6 +1,7 @@
 import {
   buildScorecardInnings,
   calculateRequiredRunRate,
+  evaluateChaseOutcome,
   type BoundaryType,
   type ExtraType,
   type HistoricalSnapshotResponse,
@@ -95,6 +96,10 @@ interface BallRow {
   wicket_type: WicketType | null;
   dismissed_player_id: string | null;
   is_legal_delivery: boolean;
+  completed_runs: number | null;
+  batters_crossed: boolean | null;
+  boundary_type: BoundaryType | null;
+  next_batter_id: string | null;
 }
 
 interface PlayerRow {
@@ -196,7 +201,8 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
         pool.query<BallRow>(
           `SELECT seq, over_number, delivery_index, striker_id, non_striker_id, bowler_id,
                   batter_runs, extra_runs, extra_type, secondary_extra_type, secondary_extra_runs,
-                  total_runs, is_wicket, wicket_type, dismissed_player_id, is_legal_delivery
+                  total_runs, is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
+                  completed_runs, batters_crossed, boundary_type, next_batter_id
            FROM balls
            WHERE match_cycle_id = $1
              AND innings_id = $2
@@ -249,30 +255,61 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
         wicketType: b.wicket_type,
         dismissedPlayerId: b.dismissed_player_id,
         isLegalDelivery: b.is_legal_delivery,
+        completedRuns: b.completed_runs,
+        battersCrossed: Boolean(b.batters_crossed),
+        boundaryType: b.boundary_type ?? 'none',
+        nextBatterId: b.next_batter_id,
       }));
 
       const battingTeam = teamById.get(anchor.batting_team_id) ?? homeTeam;
       const bowlingTeam = teamById.get(anchor.bowling_team_id) ?? awayTeam;
+      const battingSquad = squadByTeam.get(anchor.batting_team_id) ?? [];
+      const bowlingSquad = squadByTeam.get(anchor.bowling_team_id) ?? [];
+      const maxWickets = battingSquad.length >= 2 ? Math.min(10, battingSquad.length - 1) : 10;
+
+      // Determine historical completion strictly from deliveries committed through `seq`
+      // — never from live match status or future deliveries.
+      const totalRunsThroughSeq = ballInputs.reduce((sum, b) => sum + b.totalRuns, 0);
+      const wicketsThroughSeq = ballInputs.filter((b) => b.isWicket).length;
+      const legalBallsThroughSeq = ballInputs.filter((b) => b.isLegalDelivery).length;
+      const maxLegalBalls = match.overs_per_innings * 6;
+      const histInningsCompleted =
+        wicketsThroughSeq >= maxWickets ||
+        legalBallsThroughSeq >= maxLegalBalls ||
+        (anchor.target_runs !== null && totalRunsThroughSeq >= anchor.target_runs);
 
       const innings = buildScorecardInnings({
         inningsNumber: anchor.innings_number,
-        status: 'live',
+        status: histInningsCompleted ? 'completed' : 'live',
         battingTeam,
         bowlingTeam,
-        battingSquad: squadByTeam.get(anchor.batting_team_id) ?? [],
-        bowlingSquad: squadByTeam.get(anchor.bowling_team_id) ?? [],
+        battingSquad,
+        bowlingSquad,
         persistedTotalRuns: 0,
         persistedWickets: 0,
         persistedLegalBalls: 0,
         targetRuns: anchor.target_runs,
         balls: ballInputs,
         ballsPerOver: 6,
+        maxWickets,
       });
 
-      const remainingBalls = Math.max(0, match.overs_per_innings * 6 - innings.legalBalls);
+      const chaseOutcome = evaluateChaseOutcome({
+        targetRuns: anchor.target_runs,
+        currentRuns: innings.totalRuns,
+        wickets: innings.wickets,
+        legalBalls: innings.legalBalls,
+        oversPerInnings: match.overs_per_innings,
+        maxWickets,
+        inningsCompleted: histInningsCompleted,
+      });
       const requiredRunRate =
-        anchor.target_runs !== null
-          ? calculateRequiredRunRate(anchor.target_runs, innings.totalRuns, remainingBalls)
+        chaseOutcome.status === 'ongoing' && anchor.target_runs !== null
+          ? calculateRequiredRunRate(
+              anchor.target_runs,
+              innings.totalRuns,
+              chaseOutcome.remainingBalls,
+            )
           : null;
 
       const strikerName = nameById.get(anchor.striker_id) ?? 'Batter';
@@ -309,28 +346,36 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
             freeHitDelivery: Boolean(anchor.free_hit_delivery),
           });
 
-      const battersAtCrease = innings.batting
-        .filter((b) => b.status === 'batting')
-        .slice(0, 2)
-        .map((b) => ({
-          playerId: b.playerId,
-          name: b.name,
-          runs: b.runs,
-          ballsFaced: b.ballsFaced,
-          fours: b.fours,
-          sixes: b.sixes,
-          strikeRate: b.strikeRate,
-        }));
+      const battingRows = innings.batting.filter((b) => b.status === 'batting');
+      battingRows.sort((a, b) => {
+        if (innings.strikerId && a.playerId === innings.strikerId) return -1;
+        if (innings.strikerId && b.playerId === innings.strikerId) return 1;
+        if (innings.nonStrikerId && a.playerId === innings.nonStrikerId) return -1;
+        if (innings.nonStrikerId && b.playerId === innings.nonStrikerId) return 1;
+        return 0;
+      });
+      const battersAtCrease = histInningsCompleted
+        ? []
+        : battingRows.slice(0, 2).map((b) => ({
+            playerId: b.playerId,
+            name: b.name,
+            runs: b.runs,
+            ballsFaced: b.ballsFaced,
+            fours: b.fours,
+            sixes: b.sixes,
+            strikeRate: b.strikeRate,
+          }));
 
+      // Respect reconstructed post-delivery currentBowlerId (null between overs or when completed).
+      // The actual bowler of `seq` remains preserved on `snapshot.delivery.bowlerName`.
       const activeBowlerRow =
-        innings.bowling.find((b) => b.playerId === anchor.bowler_id) ??
-        innings.bowling[innings.bowling.length - 1] ??
-        null;
+        !histInningsCompleted && innings.currentBowlerId
+          ? (innings.bowling.find((b) => b.playerId === innings.currentBowlerId) ?? null)
+          : null;
 
-      const currentPartnership =
-        innings.partnerships.find((p) => p.isCurrent) ??
-        innings.partnerships[innings.partnerships.length - 1] ??
-        null;
+      const currentPartnership = histInningsCompleted
+        ? null
+        : (innings.partnerships.find((p) => p.isCurrent) ?? null);
 
       const snapshot: HistoricalSnapshotResponse = {
         matchId: match.id,

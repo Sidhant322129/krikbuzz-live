@@ -10,6 +10,9 @@ interface AtTheCreaseCardProps {
   currentBatters: ScorecardBatterRow[];
   currentBowler: ScorecardBowlerRow | null;
   currentPartnership: ScorecardPartnership | null;
+  /** Authoritative striker ID; never infer striker from array index. */
+  strikerId?: string | null;
+  isLive?: boolean;
   layout?: 'vertical' | 'horizontal';
   headerAction?: ReactNode;
 }
@@ -32,11 +35,14 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
   currentBatters,
   currentBowler,
   currentPartnership,
+  strikerId = null,
+  isLive = true,
   layout = 'vertical',
   headerAction,
 }: AtTheCreaseCardProps) {
   const teamLabel = battingTeamName ? cleanTeamLabel(battingTeamName) : null;
   const isHorizontal = layout === 'horizontal';
+  const showBowlerPending = isLive && currentBowler === null && currentBatters.length > 0;
 
   return (
     <article
@@ -87,7 +93,7 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
                 <div className="min-w-0">
                   <p className="truncate text-[13.5px] font-bold text-[var(--kb-text)]">
                     {bat.name}
-                    {idx === 0 && (
+                    {strikerId && bat.playerId === strikerId && (
                       <span className="ml-1 text-[var(--kb-accent-text)]" aria-label="striker">
                         *
                       </span>
@@ -107,7 +113,7 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
             </div>
           ))}
 
-          {currentBowler && (
+          {currentBowler ? (
             <div className="flex min-w-0 items-center justify-between gap-2.5 rounded-[14px] bg-[var(--kb-surface-elevated)] px-3 py-2.5 sm:col-span-2 xl:col-span-1">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
@@ -132,7 +138,18 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
                 </small>
               </b>
             </div>
-          )}
+          ) : showBowlerPending ? (
+            <div className="flex min-w-0 items-center justify-between gap-2.5 rounded-[14px] bg-[var(--kb-surface-elevated)] px-3 py-2.5 sm:col-span-2 xl:col-span-1">
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-semibold text-[var(--kb-text-secondary)]">
+                  Between overs
+                </p>
+                <p className="text-[11px] text-[var(--kb-text-muted)]">
+                  Next bowler not yet confirmed
+                </p>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : (
         <>
@@ -149,7 +166,7 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
                   <div className="min-w-0">
                     <p className="truncate text-[14px] font-bold text-[var(--kb-text)]">
                       {bat.name}
-                      {idx === 0 && (
+                      {strikerId && bat.playerId === strikerId && (
                         <span className="ml-1 text-[var(--kb-accent-text)]" aria-label="striker">
                           *
                         </span>
@@ -170,7 +187,7 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
             ))}
           </div>
 
-          {currentBowler && (
+          {currentBowler ? (
             <div className="flex items-center justify-between gap-2.5 border-t border-[var(--kb-border)] pt-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
@@ -195,7 +212,11 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
                 </small>
               </b>
             </div>
-          )}
+          ) : showBowlerPending ? (
+            <div className="border-t border-[var(--kb-border)] pt-3 text-[12px] text-[var(--kb-text-muted)]">
+              Between overs — next bowler not yet confirmed
+            </div>
+          ) : null}
 
           {currentPartnership && (
             <div className="flex items-center justify-between gap-2 rounded-[12px] bg-[var(--kb-surface-elevated)] px-3 py-2 text-[12px]">

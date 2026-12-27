@@ -93,6 +93,7 @@ describe('AskTheMatchPanel voice input (B3)', () => {
             matchId: 'demo match',
             cycleId: 'cycle-1',
             inningsNumber: 1,
+            overs: '4.3',
             verifiedThroughSeq: 77,
             toolName: 'get_top_scorer',
             refs: ['batting:r-sharma'],
@@ -115,7 +116,10 @@ describe('AskTheMatchPanel voice input (B3)', () => {
       expect(screen.getByText('R. Sharma leads with 42 runs.')).toBeInTheDocument();
     });
 
+    expect(screen.getByText('Snapshot · I1 · 4.3 ov · #77')).toBeInTheDocument();
+
     await user.click(screen.getByRole('button', { name: /view evidence/i }));
+    expect(screen.getByText('Overs: 4.3')).toBeInTheDocument();
     expect(screen.getByText('Snapshot seq: #77')).toBeInTheDocument();
     expect(screen.getByText(/opens live scorecard/i)).toBeInTheDocument();
 

@@ -207,6 +207,8 @@ export function LiveOverviewPage() {
               currentBatters={ctx.currentBatters}
               currentBowler={ctx.currentBowler}
               currentPartnership={ctx.currentPartnership}
+              strikerId={ctx.strikerId}
+              isLive={ctx.activeInningsData?.status === 'live'}
               layout="horizontal"
               headerAction={<CardHeaderAction to={`${base}/scorecard`} label="Full scorecard" />}
             />
@@ -403,6 +405,8 @@ export function LiveOverviewPage() {
             currentBatters={ctx.currentBatters}
             currentBowler={ctx.currentBowler}
             currentPartnership={ctx.currentPartnership}
+            strikerId={ctx.strikerId}
+            isLive={ctx.activeInningsData?.status === 'live'}
             layout="horizontal"
           />
         </div>
