@@ -3,9 +3,76 @@ Real-time cricket match centre with AI-powered commentary, live predictions, fan
 
 ---
 
-## Project Status
+## Live Demo and Test Logins
 
-- [Open Krikbuzz Live](https://krikbuzz-live-nip0.onrender.com). The 26 December 2026 snapshot of `7ff1dda` showed Gemini and Groq enabled and Cloudflare disabled. The worker recorded 416 fallback lines and zero AI lines in that snapshot. Check [runtime diagnostics](https://krikbuzz-live-nip0.onrender.com/api/health/status) for current values.
+- **Live app:** https://krikbuzz-live-nip0.onrender.com (match id `demo`). The free host can take about a minute to wake if idle.
+- **Test fan:** `demo.fan@krikbuzz.test` / `KrikbuzzDemo@2026` (disposable account, `fan` role only). You can also sign up with your own email.
+- **Admin:** no public credentials. `POST /api/matches/demo/simulate` returns `403` for fans.
+
+## Feature Status
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| M1 Auth and roles | Done | JWT, bcrypt, server-side `fan`/`admin` checks |
+| M2 Live feed and scorecard | Done | Sequenced balls in PostgreSQL, legal-ball overs |
+| M3 Realtime and replay | Done | `/ws?matchId=demo&since=<seq>`, ordered replay before live |
+| M4 Predictions and leaderboard | Done | Locks on first delivery, 10/3/0 scoring |
+| M5 Fan chat | Done | 5 messages per 10 s, moderation (`422`); returns `503` if the moderator is unavailable |
+| M6 Commentary and Ask | Done | Commentary uses labelled template lines when AI quota runs out |
+| M7 Product quality | Done | Mobile-first UI, loading/empty/error states, dark and light themes |
+| G1 Redis Pub/Sub | Done | Tested with two local instances; needs `REDIS_URL` |
+| G2 Innings summary | Done | 3 highlights per innings |
+| Bonus: offline PWA | Done | Cached scorecard |
+| Bonus: voice Ask | Implemented | Depends on browser speech support |
+| Bonus: wicket push | Partial | Needs VAPID keys; receipt on a real device not verified |
+
+## Local Setup (Windows PowerShell)
+
+Needs Node 22+, npm 10+ and Docker (or any PostgreSQL 16+).
+
+```powershell
+git clone https://github.com/Sidhant322129/krikbuzz-live.git
+cd krikbuzz-live
+npm ci
+docker run -d --name krikbuzz-db -e POSTGRES_PASSWORD=localdev -p 5432:5432 postgres:17
+Copy-Item backend/.env.example backend/.env
+Copy-Item frontend/.env.example frontend/.env
+```
+
+Edit `backend/.env`:
+
+- `DATABASE_URL=postgresql://postgres:localdev@localhost:5432/postgres`
+- `JWT_SECRET=` any random string of 32+ characters
+- Leave `SUPABASE_CA_CERT_PATH=` and `REDIS_URL=` empty for a local single instance
+- Set `GEMINI_API_KEY` for chat and AI commentary, or set `AI_ENABLED=false` (chat then returns `503`)
+
+```powershell
+npm run build
+npm run db:migrate -w @krikbuzz/backend
+npm run db:seed -w @krikbuzz/backend
+npm run dev
+```
+
+Open http://localhost:5173.
+
+## Checks
+
+```powershell
+npm run lint
+npm run format:check
+npm run typecheck
+npm run test
+npm run build
+```
+
+On 27 December 2026, all five passed on `main`, with 225 tests (28 shared, 163 backend, 34 frontend).
+
+## AI Usage
+
+AI assistants (Antigravity with Gemini, Codex, and Claude) were used to scaffold, write, review and document code. The chronological record is in [docs/AI_USAGE_LOG.md](./docs/AI_USAGE_LOG.md).
+
+## Verification History
+
 - **Local verification on 26 December.** All 197 unit and API tests passed (25 shared, 142 backend, 30 frontend). The isolated two-instance Redis test delivered six events to each of 50 clients without gaps, duplicates or out-of-order frames. Distributed Cloudflare budgeting and commentary recovery passed.
 - **Cloudflare live probe from a local machine.** The two `keyed-v2` requests each returned six accepted lines for the same six synthetic deliveries. Daily production coverage is unverified.
 - **Verification (public Render `da6571f`, read-only, `2026-12-26`):** `smoke-public.mjs` (`10 PASS, 0 FAIL, 1 UNVERIFIED` read-only) · `verify-deployed-browser.mjs` (`9/9 PASS` across `320, 360, 390, 430, 768, 1024, 1440px` × 11 routes, `#10114` `168/10` with `1` WS intact, offline PWA `12` assets & `0` `/api` cached) · public `50×30` `wss://` benchmark (`seq 10132–10161`: **`1,500/1,500`**, `0` missing/dup/disorder/gaps, P50 `76.25ms`, P95 `89.25ms`, P99 `360.25ms`, max raw `361.25ms`, `upperBoundMaxMs: 556.5ms`, `intervalsOver3000Ms: 0`) · public `12s` reconnect (`10522→10527`, `5` replayed matched REST, `2` live frames, `0` gaps/dups) · historical `#5764` snapshot + Ask AI verified (`34/3`, `4.4 ov`, `direct_db`).
@@ -58,24 +125,6 @@ Core endpoints verified locally and covered by [scripts/smoke-public.mjs](./scri
 - **Always-live hosting:** Application code cannot tick while a host container sleeps. Confirmed Render sleep gap `seq 9019→9020` (`59,646s`) requires upgrading to a non-sleeping hosting plan through **31 January 2027**.
 - **Public mutations & hardware checks:** Public writes (`signup`, `prediction`, `chat 422/429`, `fan 403`) remain opt-in (`-AllowMutations`), and real-phone B2 push receipt / B3 voice microphone require consenting HTTPS hardware verification.
 
-## Quickstart (Windows PowerShell)
-
-```powershell
-# Isolated local preview against Docker krikbuzz-postgres-test (AI disabled by default)
-$env:PREVIEW_PORT="3029"; npm run preview:local
-```
-
-Or run full checks from the repository root:
-
-```powershell
-npm ci
-npm run lint
-npm run format:check
-npm run typecheck
-npm run test
-npm run build
-```
-
 ## Documentation
 
 - [docs/OPERATIONS_RUNBOOK.md](./docs/OPERATIONS_RUNBOOK.md) — Monitoring, incident recovery & uptime plan through 31 Jan 2027
@@ -87,12 +136,6 @@ npm run build
 - [docs/REQUIREMENTS.md](./docs/REQUIREMENTS.md) — Requirements traceability (M1–M7, G1–G2, D1–D9, B1–B3)
 - [docs/TEST_PLAN.md](./docs/TEST_PLAN.md) — Verification matrix & gates
 - [docs/AI_USAGE_LOG.md](./docs/AI_USAGE_LOG.md) — Transparent log of AI-assisted work
-
-## Environment Setup (Templates Only)
-
-Never commit real `.env` files or certificates:
-- `backend/.env.example` → `backend/.env`
-- `frontend/.env.example` → `frontend/.env`
 
 ## License
 

@@ -42,58 +42,22 @@ flowchart TB
     AI -->|"Structured JSON Output"| GEMINI
 ```
 
-## 2. Proposed Monorepo Folder Structure
+## 2. Repository Layout
 
 ```text
 krikbuzz-live/
-├── AGENTS.md                        # Engineering rules & workflow contract
-├── ARCHITECTURE.md                  # This document
-├── LICENSE                          # Existing license (preserved)
-├── README.md                        # Project overview & quickstart
-├── .gitignore                       # Blocks secrets, certs, build/test artifacts
-├── .gitattributes                   # Consistent LF/CRLF normalization
+├── shared/src/              # Pure cricket engine, Zod schemas, shared types
+├── backend/src/
+│   ├── routes/  controllers/  middleware/
+│   ├── services/            # Auth, simulator, push
+│   │   └── ai/              # Commentary worker, Ask, moderation, summaries, quotas
+│   ├── repositories/        # Parameterized SQL
+│   ├── realtime/            # WebSocket server, replay, fan-out, Redis bridge
+│   └── db/                  # Pool, migrations, seed
+├── frontend/src/            # components/ pages/ hooks/ context/ lib/
+├── scripts/                 # Smoke tests, benchmarks, preflights
 ├── docs/
-│   ├── REQUIREMENTS.md              # M1–M7, G1–G2, Bonus, Differentiating & RTM
-│   ├── ROADMAP.md                   # Phased delivery plan
-│   ├── AI_USAGE_LOG.md              # Honest log of AI-assisted work
-│   └── TEST_PLAN.md                 # Testing strategy & critical edge cases
-├── shared/                          # Pure shared package (zero Node/browser I/O)
-│   └── src/
-│       ├── cricket/                 # Pure scoring engine & ball state machine
-│       ├── schemas/                 # Shared Zod validation schemas
-│       └── types/                   # Shared API & WebSocket event types
-├── backend/                         # Express + ws + pg + redis + Gemini server
-│   ├── .env.example                 # Safe placeholder environment variables
-│   └── src/
-│       ├── config/                  # Typed env parsing & TLS CA loading
-│       ├── infra/                   # pg pool, redis clients, logger
-│       ├── middleware/              # auth, requireRole, rateLimit, errorHandler
-│       ├── modules/
-│       │   ├── auth/                # signup, login, JWT, bcryptjs
-│       │   ├── matches/             # match queries & ball replay endpoints
-│       │   ├── engine/              # simulator loop & G1 Redis leader lock
-│       │   ├── predictions/         # locked predictions, scoring, leaderboard
-│       │   ├── chat/                # persistent chat, 5/10s limit, moderation
-│       │   ├── ai/                  # Gemini commentary, batching, fallback
-│       │   └── ask/                 # grounded Ask the Match Q&A
-│       ├── ws/                      # /ws upgrade, match rooms, replay buffer
-│       ├── db/migrations/           # Ordered SQL migrations
-│       └── server.ts                # HTTP + WS bootstrap & static SPA serving
-├── frontend/                        # React + Vite + Tailwind + TS client
-│   ├── .env.example                 # Public VITE_* placeholders only
-│   └── src/
-│       ├── app/                     # Router, providers (Query, Theme, Auth)
-│       ├── components/              # Accessible UI primitives & layout shell
-│       ├── features/
-│       │   ├── auth/                # Signup/login flows
-│       │   ├── match/               # Scoreboard, live feed, connection badge
-│       │   ├── predictions/         # Over prediction card & leaderboard
-│       │   ├── chat/                # Realtime fan chat
-│       │   └── ask/                 # Grounded Ask the Match panel
-│       └── lib/                     # API client, resilient wsClient
-├── tests/                           # Cross-service integration, WS, 50-client, E2E
-└── .github/
-    └── workflows/                   # CI: typecheck, lint, test, build
+└── .github/workflows/       # CI
 ```
 
 ## 3. Core Design Principles
@@ -151,3 +115,30 @@ erDiagram
 - **Optional Commentary-Only 3-Provider Failover Router (`ai.router.ts`, `openai-compatible.client.ts`, `cloudflare.client.ts`, `cloudflare.budget.ts`):** Keeps Gemini as primary for all AI workloads (`moderation`, `ask`, `summary`, `commentary`) and routes **allowlisted ball-fact commentary ONLY** (never chat messages, user IDs, or Ask questions) through **`Gemini → Groq/OpenAI-compatible → Cloudflare Workers AI → deterministic fallback`** when `AI_ROUTING_MODE=failover`. Each provider has independent RPM/RPD quotas, circuit breakers, HTTPS/no-redirect enforcement, and redaction. Cloudflare additionally tracks UTC-day neuron usage via atomic Redis Lua reservation+settlement (`CLOUDFLARE_MAX_NEURONS_PER_DAY` hard-capped at `10,000`, default safety ceiling `8,500`) and uses `CLOUDFLARE_AI_TIMEOUT_MS` (`10000ms` default) so ~5.8s edge-model batch latency does not trigger premature timeouts.
 - **Redis Multi-Instance Support (`G1` + Distributed AI Quota + Reconnect Recovery):** Optional `REDIS_KEY_PREFIX`-scoped Redis Pub/Sub bridge (`redis-bridge.ts`), atomic Lua sliding-window `5/10s` chat rate limiter (`chat-rate-limit.ts`), owner-bound simulator leader lease (`simulator-lease.ts`), and atomic Lua distributed AI quota coordinator (`ai.quota.redis.ts`, all restoring `connected` on `'ready'` after transient blips), with PostgreSQL `SELECT ... FOR UPDATE` + `NOW() >= next_delivery_at` retained as the authoritative single-writer guard.
 
+## 7. How the Three Key Behaviours Work
+
+**Reconnecting fan.** The client remembers the last `seq` and reconnects with `/ws?matchId=demo&since=<seq>` using exponential backoff with jitter. The server registers the socket first, so new balls are buffered. It then reads the latest committed `seq`, sends missed balls from PostgreSQL in pages of 200, drops buffered duplicates, sends the rest in order and marks the socket live. A client more than 1 MiB behind is closed with code `1013` and resumes the same way.
+
+**No invented numbers.** Ask the Match computes every figure in code from the stored balls. Common questions are matched by rules. For other phrasings the LLM only picks an intent from a fixed schema; it never writes a number. Questions the data cannot answer are refused. Commentary receives ball facts only, is validated against them, and falls back to a labelled template line.
+
+**Feed never waits for AI.** A ball is committed and broadcast first. A separate worker adds commentary later.
+
+## 8. Trade-offs
+
+| Decision | Why | Cost |
+| --- | --- | --- |
+| Native `ws`, not Socket.IO | Small protocol, explicit replay by `seq` | Reconnect and heartbeat logic is our own |
+| PostgreSQL as the only source of truth | Replay and scoring stay correct after a restart | Every replay reads the database |
+| Single origin on one Render service | No CORS, one deployment | API, sockets and simulator share one process |
+| Redis optional | Runs free on one instance | Multi-instance fan-out needs it |
+| Chat moderation fails closed | Unchecked abuse is never published | Chat returns `503` when the AI quota or provider is down |
+| Batched commentary (6 balls) | Fits free-tier quotas | Commentary trails the live ball |
+
+## 9. What Breaks First at 100,000 Fans
+
+The load test so far is 50 clients, so this is a design estimate, not a measurement.
+
+1. **Reconnect storms.** A restart makes every fan replay at once against a database pool of 5 connections. Fix: serve recent balls from a Redis or in-memory ring buffer and widen the client's reconnect jitter.
+2. **Fan-out on one process.** Each ball means one send per socket. Fix: many stateless WebSocket instances subscribed to Redis Pub/Sub behind a load balancer.
+3. **Database writes from predictions and chat.** Fix: queue writes, settle predictions in a background worker, cache the leaderboard.
+4. **AI quotas.** Commentary is generated once per ball, so it does not grow with fans; moderation and Ask do. Fix: paid quota, caching and stricter per-user limits.

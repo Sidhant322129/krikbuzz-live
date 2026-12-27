@@ -72,3 +72,7 @@ The owner reported successful authentication and zero valid lines out of six wit
 ## 26 December 2026 — Reconcile offline projections with live keyed-v2 checks
 
 The owner supplied two credentialed local probe results for the same synthetic batch. Each returned six valid lines with 163 prompt and 100 completion tokens. Codex reproduced the historical 75.09% figure, updated the offline planner to use the keyed sample, retained the earlier fixture for regression testing and aligned the example configuration and docs. The Render snapshot still had Cloudflare disabled. No additional live inference or deployment was performed for this change.
+
+## 27 December 2026 — Final submission documentation
+
+Claude edited `README.md` (test login, feature status, local setup) and `ARCHITECTURE.md` (layout, reconnect, grounding, trade-offs, scale limits). It ran lint, format, type, test and build checks and a local setup on a throwaway database. It did not reach the live deployment.
