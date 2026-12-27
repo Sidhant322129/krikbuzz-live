@@ -30,6 +30,13 @@ export interface CommentaryContext {
   readonly dismissedPlayerName?: string | null;
   readonly boundaryType: BoundaryType;
   readonly freeHitDelivery: boolean;
+  /** Optional secondary extra metadata for richer grounded fallback wording (never required). */
+  readonly secondaryExtraType?: 'none' | 'bye' | 'leg_bye';
+  readonly secondaryExtraRuns?: number;
+  /** Optional match lifecycle context flags (only used when explicitly verified by caller). */
+  readonly endOfOver?: boolean;
+  readonly endOfInnings?: boolean;
+  readonly chaseWon?: boolean;
 }
 
 const commentaryJsonSchema = {
@@ -93,6 +100,7 @@ export const ALLOWED_COMMENTARY_ERROR_CODES = new Set([
   'missing_batch_item',
   'hallucinated_fact',
   'invented_milestone',
+  'unsupported_temporal_claim',
   'invented_event',
   'unsupported_shot_direction',
   'unsupported_over',
@@ -307,6 +315,247 @@ const ALLOWED_NON_NAME_WORDS = new Set([
   'straight',
   'right',
   'left',
+  // Common sentence-initial cricket verbs/adjectives (not proper names) to eliminate false-positive invented_player rejections.
+  'he',
+  'his',
+  'they',
+  'their',
+  'it',
+  'its',
+  'now',
+  'then',
+  'nothing',
+  'bonus',
+  'penalty',
+  'crucial',
+  'vital',
+  'important',
+  'decisive',
+  'towering',
+  'soaring',
+  'giant',
+  'mighty',
+  'monster',
+  'fierce',
+  'powerful',
+  'power',
+  'effortless',
+  'fluent',
+  'pure',
+  'classy',
+  'composure',
+  'composed',
+  'patient',
+  'steady',
+  'controlled',
+  'disciplined',
+  'accurate',
+  'clinical',
+  'pressure',
+  'wayward',
+  'costly',
+  'expensive',
+  'loose',
+  'poor',
+  'bad',
+  'soft',
+  'gentle',
+  'firm',
+  'neat',
+  'calmly',
+  'quietly',
+  'quickly',
+  'sharply',
+  'easily',
+  'smoothly',
+  'smartly',
+  'simply',
+  'safely',
+  'crisply',
+  'breakthrough',
+  'dismissal',
+  'timber',
+  'gone',
+  'strike',
+  'strikes',
+  'boom',
+  'bang',
+  'cracking',
+  'beauty',
+  'stunner',
+  'rocket',
+  'rockets',
+  'smashed',
+  'slammed',
+  'launched',
+  'blasted',
+  'belted',
+  'thumped',
+  'crushed',
+  'punished',
+  'dispatched',
+  'clouted',
+  'drilled',
+  'driven',
+  'lofted',
+  'guided',
+  'steered',
+  'tucked',
+  'nudged',
+  'flicked',
+  'worked',
+  'clipped',
+  'rotated',
+  'tapped',
+  'struck',
+  'timed',
+  'placed',
+  'found',
+  'chased',
+  'picked',
+  'gained',
+  'earned',
+  'conceded',
+  'concedes',
+  'delivered',
+  'delivers',
+  'denied',
+  'restricted',
+  'restricts',
+  'restrained',
+  'held',
+  'holds',
+  'kept',
+  'beats',
+  'beaten',
+  'trapped',
+  'cleared',
+  'reached',
+  'crossed',
+  'sent',
+  'sends',
+  'got',
+  'saved',
+  'saves',
+  'bowls',
+  'ties',
+  'forces',
+  'makes',
+  'gives',
+  'allows',
+  'slams',
+  'launches',
+  'blasts',
+  'belts',
+  'taps',
+  'nudges',
+  'tucks',
+  'flicks',
+  'clips',
+  'works',
+  'steers',
+  'glides',
+  'glances',
+  'pulls',
+  'cuts',
+  'hooks',
+  'sweeps',
+  'whips',
+  'heaves',
+  'strokes',
+  'rotates',
+  'guides',
+  'times',
+  'places',
+  'drills',
+  'lofts',
+  'misses',
+  'faces',
+  'survives',
+  'waits',
+  'looks',
+  'puts',
+  'turns',
+  'checks',
+  'starts',
+  'ends',
+  'finishes',
+  'opened',
+  'closed',
+  'stayed',
+  'stepped',
+  'started',
+  'ended',
+  'finished',
+  'collected',
+  'gathered',
+  'unlucky',
+  'unfortunate',
+  'no-runs',
+  'byes',
+  'wides',
+  'extras',
+  'batsman',
+  'opener',
+  'bowler',
+  'close',
+  'tough',
+  'tricky',
+  'total',
+  'complete',
+  'absolute',
+  'direct',
+  'very',
+  'too',
+  'so',
+  'much',
+  'more',
+  'none',
+  'zero',
+  'play',
+  'solidly',
+  'tightly',
+  'neatly',
+  'comfortably',
+  'happily',
+  'confidently',
+  'patiently',
+  'steadily',
+  'cleanly',
+  'emphatically',
+  'expertly',
+  'coolly',
+  'effortlessly',
+  'brilliantly',
+  'superbly',
+  'convincingly',
+  'aggressively',
+  'sensibly',
+  'smart',
+  'quick',
+  'quiet',
+  'tidy',
+  'solid',
+  'calm',
+  'crisp',
+  'clean',
+  'nice',
+  'tight',
+  'flat',
+  'wide',
+  'single',
+  'double',
+  'triple',
+  'runs',
+  'run',
+  'extra',
+  'score',
+  'scored',
+  'end',
+  'target',
+  'without',
+  'out',
+  'run-out',
 ]);
 
 function hasInventedPlayerName(ctx: CommentaryContext, text: string): boolean {
@@ -432,7 +681,8 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   if (FORBIDDEN_SHOT_DIRECTIONS.test(text)) {
     return 'unsupported_shot_direction';
   }
-  if (FORBIDDEN_EVENTS.test(text)) {
+  const eventsScanText = ctx.chaseWon ? text.replace(/\btarget\s+reached\b/gi, ' ') : text;
+  if (FORBIDDEN_EVENTS.test(eventsScanText)) {
     return 'invented_event';
   }
   const lower = text.toLowerCase();
@@ -465,9 +715,11 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   if (bowlsPlayer(batterGrp, bowlerGrp)) return 'incorrect_dismissal_attribution';
 
   // Wicket checks (check attribution before generic missing-wicket keyword so errors report accurately)
+  // Ignore explicitly negated phrases like "no wicket" / "without a wicket" when checking non-wicket balls.
+  const wicketScanText = text.replace(/\b(?:no|zero|without\s+(?:a|any))\s+wickets?\b/gi, ' ');
   const claimsWicket =
     /\b(wicket|dismiss(?:ed|es|al)?|bowled\s+out|clean\s+bowled|caught\s+out|run\s+out|lbw|stumped|hat[- ]?trick|pavilion|depart(?:s|ed)?|gone\s*!|(?:\b(?:is|was|gets?|got|given|sent|headed|walks?)\s+out\b))\b/i.test(
-      text,
+      wicketScanText,
     );
   const namedDismissal = [ctx.batterName, ctx.batterName.trim().split(/\s+/).at(-1)!].some(
     (name) =>
@@ -595,13 +847,36 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     return 'contradicted_boundary';
   }
   const claimsSix =
-    /\b(six|maximum)\b/i.test(text) || /\b(?:for|a|hits?|smashes?)\s+6\b|\b6\s*!/i.test(text);
+    /\b(six|maximum)\b/i.test(text) ||
+    /\b(?:a|hits?|smashes?)\s+6\b|\bfor\s+6\b(?!\s+(?:runs?\b|total\b|wides?\b|byes?\b|leg[- ]?byes?\b))|\b6\s*!/i.test(
+      text,
+    );
   const claimsFour =
-    /\bfour\b/i.test(text) || /\b(?:for|a|hits?|smashes?)\s+4\b|\b4\s*!/i.test(text);
+    /\bfour\b/i.test(text) ||
+    /\b(?:a|hits?|smashes?)\s+4\b|\bfor\s+4\b(?!\s+(?:runs?\b|total\b|wides?\b|byes?\b|leg[- ]?byes?\b))|\b4\s*!/i.test(
+      text,
+    );
+  const boundaryScanText = text.replace(
+    /\b(?:no|zero|without\s+(?:a|any)|denies?\s+(?:a|any)|denied\s+(?:a|any)|prevents?\s+(?:a|any))\s+boundar(?:y|ies)\b/gi,
+    ' ',
+  );
+  const claimsBoundaryWord =
+    /\b(?:boundar(?:y|ies)|(?:finds?|clears?|reaches?|hits?|smashes?|sends?|over|to)\s+the\s+ropes?)\b/i.test(
+      boundaryScanText,
+    );
   if (ctx.boundaryType !== 'six' && ctx.batterRuns !== 6 && claimsSix) {
     return 'contradicted_boundary';
   }
   if (ctx.boundaryType !== 'four' && ctx.batterRuns !== 4 && claimsFour) {
+    return 'contradicted_boundary';
+  }
+  if (
+    ctx.boundaryType === 'none' &&
+    ctx.batterRuns !== 4 &&
+    ctx.batterRuns !== 6 &&
+    !(ctx.extraType !== 'none' && ctx.extraRuns >= 4) &&
+    claimsBoundaryWord
+  ) {
     return 'contradicted_boundary';
   }
 
@@ -618,10 +893,13 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     return 'contradicted_runs';
   }
 
-  // Validate every explicitly claimed run number matches batterRuns, extraRuns, or totalRuns.
+  // Validate every explicitly claimed run number matches batterRuns, extraRuns, secondaryExtraRuns, or totalRuns.
+  const validRunNumbers = new Set<number>([ctx.totalRuns, ctx.batterRuns, ctx.extraRuns]);
+  if (typeof ctx.secondaryExtraRuns === 'number' && ctx.secondaryExtraRuns > 0) {
+    validRunNumbers.add(ctx.secondaryExtraRuns);
+  }
   for (const claimed of claimedRuns) {
-    const validValues = new Set<number>([ctx.totalRuns, ctx.batterRuns, ctx.extraRuns]);
-    if (!validValues.has(claimed)) {
+    if (!validRunNumbers.has(claimed)) {
       return 'contradicted_runs';
     }
   }
@@ -629,19 +907,25 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   // Reject stray scores and unmatched numbers even when no scoring verb is present.
   if (
     /\b\d+\s*[/–-]\s*\d+\b/.test(text) ||
-    [...text.matchAll(/\b\d+\b/g)].some(
-      ([n]) => ![ctx.batterRuns, ctx.extraRuns, ctx.totalRuns].includes(Number(n)),
-    )
+    [...text.matchAll(/\b\d+\b/g)].some(([n]) => !validRunNumbers.has(Number(n)))
   ) {
     return 'unsupported_stat';
   }
   if (!ctx.freeHitDelivery && /\bfree[- ]hit\b/i.test(text)) return 'unsupported_free_hit';
 
   // Extras checks
-  const mentionsWide = /\bwide\b/i.test(text);
+  const mentionsWide = /\bwides?\b/i.test(text);
   const mentionsNoBall = /\bno[- ]?ball\b/i.test(text);
   const mentionsLegBye = /\bleg[- ]?byes?\b/i.test(text);
   const mentionsBye = /\b(?<!leg[- ]?)byes?\b/i.test(text);
+  const hasSecondaryBye =
+    ctx.extraType === 'no_ball' &&
+    ctx.secondaryExtraType === 'bye' &&
+    (ctx.secondaryExtraRuns ?? 0) > 0;
+  const hasSecondaryLegBye =
+    ctx.extraType === 'no_ball' &&
+    ctx.secondaryExtraType === 'leg_bye' &&
+    (ctx.secondaryExtraRuns ?? 0) > 0;
 
   if (mentionsWide && ctx.extraType !== 'wide') {
     return 'contradicted_extra';
@@ -649,11 +933,49 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   if (mentionsNoBall && ctx.extraType !== 'no_ball') {
     return 'contradicted_extra';
   }
-  if (mentionsLegBye && ctx.extraType !== 'leg_bye' && ctx.extraType !== 'no_ball') {
+  if (mentionsLegBye && ctx.extraType !== 'leg_bye' && !hasSecondaryLegBye) {
     return 'contradicted_extra';
   }
-  if (mentionsBye && ctx.extraType !== 'bye' && ctx.extraType !== 'no_ball') {
+  if (mentionsBye && ctx.extraType !== 'bye' && !hasSecondaryBye) {
     return 'contradicted_extra';
+  }
+
+  // Semantic batter-run attribution checks (separate batter runs from team totals/extras)
+  if (!sameBatterBowler) {
+    const bGrp = aliasGroup(batterAliases.length > 0 ? batterAliases : [ctx.batterName]);
+    const wordKeys = Object.keys(NUMBER_WORD_VALUES).join('|');
+    if (ctx.batterRuns === 0) {
+      const zeroBatCredit = new RegExp(
+        `\\b${bGrp}\\s+(?:takes?|scores?|adds?|hits?|smashes?|slams?|launches?|rockets?|belts?|pushes?|rotates?\\s+(?:the\\s+)?strike\\s+with|picks?\\s+up|collects?|gets?|grabs?|nudges?|flicks?|clips?|drives?|punches?|tucks?|steers?|works?)\\s+(?:(?:a|an|the|quick|calm|neat|crisp|easy|smart|sharp)\\s+){0,2}(?:single|double|triple|four|six|maximum|boundary|[1-9]\\d*\\s*runs?|(?:one|two|three|four|five|six)\\s+runs?)\\b`,
+        'i',
+      );
+      const zeroBatPassive = new RegExp(
+        `\\b(?:single|double|triple|four|six|maximum|[1-9]\\d*\\s*runs?)\\s+(?:taken|scored|hit|smashed|pushed|added|collected|picked\\s+up)\\s+by\\s+${bGrp}\\b`,
+        'i',
+      );
+      if (zeroBatCredit.test(text) || zeroBatPassive.test(text)) {
+        return 'incorrect_scoring_attribution';
+      }
+      if (
+        ctx.extraType !== 'none' &&
+        /\bsingle\b/i.test(text) &&
+        !/\b(?:no|zero|without\s+a)\s+single\b/i.test(text)
+      ) {
+        return 'incorrect_scoring_attribution';
+      }
+    } else if (ctx.totalRuns !== ctx.batterRuns) {
+      const batScoredRegex = new RegExp(
+        `\\b${bGrp}\\s+(?:scores?|adds?|hits?|smashes?|slams?|takes?|picks?\\s+up|collects?|gets?)\\s+(?:a\\s+|an\\s+)?(\\d+|${wordKeys})(?:\\s+runs?)?(?!\\s+(?:in\\s+)?total\\b|\\s+off\\s+the\\s+delivery\\b)`,
+        'gi',
+      );
+      for (const m of text.matchAll(batScoredRegex)) {
+        const tok = (m[1] ?? '').toLowerCase();
+        const val = /^\d+$/.test(tok) ? Number(tok) : NUMBER_WORD_VALUES[tok];
+        if (val !== undefined && val !== ctx.batterRuns) {
+          return 'contradicted_runs';
+        }
+      }
+    }
   }
 
   // Role & scoring attribution checks (skip only when batter and bowler names are identical)
@@ -690,13 +1012,15 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     }
 
     // 2. Swapped bowling/delivery role: batter performing bowler actions.
+    // Note: "Solid defence from <batter>" and "six from <batter>" attribute the shot to the batter (VALID),
+    // whereas "off the bowling of <batter>" / "from the bowling of <batter>" / "ball from <batter>" swap roles.
     if (
       new RegExp(
         `\\b${batterGrp}\\s+(?:bowls?|delivers?|sends?\\s+down|concedes?|gives?\\s+away|beats?|restricts?|ties?\\s+down|keeps?\\s+${bowlerGrp}\\s+quiet|keeps?\\s+it\\s+tight)\\b`,
         'i',
       ).test(text) ||
       new RegExp(
-        `\\b(?:off\\s+(?:the\\s+bowling\\s+of\\s+)?|from\\s+(?:the\\s+bowling\\s+of\\s+)?|(?:bowled|delivered|conceded)\\s+by\\s+)${batterGrp}\\b`,
+        `\\b(?:off\\s+(?:the\\s+bowling\\s+of\\s+)?|from\\s+the\\s+bowling\\s+of\\s+|(?:bowled|delivered|conceded)\\s+by\\s+)${batterGrp}\\b`,
         'i',
       ).test(text) ||
       new RegExp(
@@ -706,6 +1030,15 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     ) {
       return 'swapped_player_attribution';
     }
+  }
+
+  // Reject unsupported historical/repetition claims when single-ball context carries no history.
+  if (
+    /\b(?:back[- ]to[- ]back|consecutive|in\s+a\s+row|another\s+(?:dot|single|double|triple|four|six|boundary|maximum|wide|no[- ]?ball|wicket|run|bye|leg[- ]?bye)|(?:first|second|third)\s+(?:four|six|boundary|maximum|wicket|single|double|triple|wide|no[- ]?ball|dot)|(?<!^)\bagain\b(?:\s*[!.,;]|$)|gets?\s+[^.!?]{1,40}\bagain\b)/i.test(
+      text,
+    )
+  ) {
+    return 'unsupported_temporal_claim';
   }
 
   return null;
@@ -726,6 +1059,14 @@ export function compactDeliveryPayload(
   item.tot = ctx.totalRuns;
   if (ctx.extraType !== 'none') item.ext = ctx.extraType;
   if (ctx.extraRuns > 0) item.extR = ctx.extraRuns;
+  if (
+    ctx.secondaryExtraType &&
+    ctx.secondaryExtraType !== 'none' &&
+    (ctx.secondaryExtraRuns ?? 0) > 0
+  ) {
+    item.secExt = ctx.secondaryExtraType;
+    item.secExtR = ctx.secondaryExtraRuns!;
+  }
   if (ctx.boundaryType !== 'none') item.b = ctx.boundaryType;
   if (ctx.isWicket) {
     item.w = ctx.wicketType ?? 'out';
@@ -735,44 +1076,201 @@ export function compactDeliveryPayload(
   return item;
 }
 
+function deterministicPick(seed: string, variants: readonly string[]): string {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const idx = (h >>> 0) % variants.length;
+  return variants[idx]!;
+}
+
 /**
  * Deterministic, factually grounded fallback commentary for every delivery type.
- * Explicitly stored and surfaced with source: 'fallback' — never disguised as AI output.
+ * Uses stable FNV-1a selection keyed by immutable delivery identifiers (matchId, cycleId, seq)
+ * so consecutive lines vary naturally without fabricating facts or claiming AI provenance.
+ * Explicitly stored and surfaced with source: 'fallback'.
  */
 export function buildFallbackCommentary(ctx: CommentaryContext): string {
+  const seed = `${ctx.matchId}:${ctx.cycleId}:${ctx.seq}`;
   const fhPrefix = ctx.freeHitDelivery ? 'Free hit! ' : '';
+  const bat = ctx.batterName;
+  const bowl = ctx.bowlerName;
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+
+  let core: string;
 
   if (ctx.isWicket) {
-    const victim = ctx.dismissedPlayerName || ctx.batterName;
-    if (ctx.wicketType === 'run_out') {
-      return `${fhPrefix}WICKET! ${victim} is run out.`;
+    const victim = ctx.dismissedPlayerName || bat;
+    switch (ctx.wicketType) {
+      case 'bowled':
+        core = deterministicPick(seed, [
+          `WICKET! ${bowl} bowls ${victim} cleanly.`,
+          `WICKET! ${victim} is bowled by ${bowl}.`,
+          `Timber! ${bowl} dismisses ${victim}, bowled.`,
+          `WICKET! Clean bowled — ${bowl} removes ${victim}.`,
+        ]);
+        break;
+      case 'caught':
+        core = deterministicPick(seed, [
+          `WICKET! ${victim} is caught off ${bowl}.`,
+          `WICKET! ${bowl} dismisses ${victim}, caught.`,
+          `Gone! ${victim} is caught off the bowling of ${bowl}.`,
+          `WICKET! Caught — ${bowl} gets ${victim}.`,
+        ]);
+        break;
+      case 'lbw':
+        core = deterministicPick(seed, [
+          `WICKET! ${victim} is trapped lbw by ${bowl}.`,
+          `WICKET! ${bowl} dismisses ${victim}, lbw.`,
+          `Gone! ${victim} is lbw off ${bowl}.`,
+        ]);
+        break;
+      case 'run_out':
+        core = deterministicPick(seed, [
+          `WICKET! ${victim} is run out.`,
+          `Gone! ${victim} falls short and is run out.`,
+          `WICKET! Run out ends ${victim}'s stay.`,
+        ]);
+        break;
+      case 'stumped':
+        core = deterministicPick(seed, [
+          `WICKET! ${victim} is stumped off ${bowl}.`,
+          `WICKET! ${bowl} dismisses ${victim}, stumped.`,
+          `Gone! ${victim} is stumped off the bowling of ${bowl}.`,
+        ]);
+        break;
+      case 'hit_wicket':
+        core = deterministicPick(seed, [
+          `WICKET! ${victim} is dismissed hit wicket off ${bowl}.`,
+          `WICKET! Hit wicket — ${victim} goes off ${bowl}.`,
+        ]);
+        break;
+      default:
+        core = `WICKET! ${bowl} dismisses ${victim}.`;
     }
-    const how = ctx.wicketType ? ctx.wicketType.replace('_', ' ') : 'out';
-    return `${fhPrefix}WICKET! ${ctx.bowlerName} dismisses ${victim} (${how}).`;
+  } else if (ctx.extraType === 'wide') {
+    if (ctx.extraRuns > 1 || ctx.totalRuns > 1) {
+      core = deterministicPick(seed, [
+        `Wide from ${bowl}, ${plural(ctx.totalRuns, 'extra run')} added.`,
+        `Wayward wide by ${bowl}, ${plural(ctx.totalRuns, 'run')} added.`,
+        `${plural(ctx.totalRuns, 'run')} from a wide delivery by ${bowl}.`,
+      ]);
+    } else {
+      core = deterministicPick(seed, [
+        `Wide from ${bowl}, ${plural(ctx.totalRuns, 'extra run')} added.`,
+        `Wayward wide by ${bowl} gives ${plural(ctx.totalRuns, 'run')}.`,
+        `Wide called against ${bowl}, one extra run.`,
+      ]);
+    }
+  } else if (ctx.extraType === 'no_ball') {
+    const secType = ctx.secondaryExtraType ?? 'none';
+    const secRuns = ctx.secondaryExtraRuns ?? 0;
+    if (secType === 'bye' && secRuns > 0) {
+      core = deterministicPick(seed, [
+        `No-ball from ${bowl} with ${plural(secRuns, 'bye')}, ${plural(ctx.totalRuns, 'run')} total.`,
+        `No-ball by ${bowl} and ${plural(secRuns, 'bye')} taken, ${plural(ctx.totalRuns, 'run')} total.`,
+      ]);
+    } else if (secType === 'leg_bye' && secRuns > 0) {
+      core = deterministicPick(seed, [
+        `No-ball from ${bowl} with ${plural(secRuns, 'leg-bye')}, ${plural(ctx.totalRuns, 'run')} total.`,
+        `No-ball by ${bowl} and ${plural(secRuns, 'leg-bye')} taken, ${plural(ctx.totalRuns, 'run')} total.`,
+      ]);
+    } else if (ctx.batterRuns === 6 || ctx.boundaryType === 'six') {
+      core = deterministicPick(seed, [
+        `SIX off a no-ball! ${bat} launches ${bowl} for ${plural(ctx.totalRuns, 'run')} total.`,
+        `No-ball from ${bowl} and ${bat} clears the rope, ${plural(ctx.totalRuns, 'run')} total.`,
+      ]);
+    } else if (ctx.batterRuns === 4 || ctx.boundaryType === 'four') {
+      core = deterministicPick(seed, [
+        `FOUR off a no-ball! ${bat} finds the rope off ${bowl}, ${plural(ctx.totalRuns, 'run')} total.`,
+        `No-ball from ${bowl} and ${bat} strikes four, ${plural(ctx.totalRuns, 'run')} total.`,
+      ]);
+    } else if (ctx.batterRuns > 0) {
+      core = deterministicPick(seed, [
+        `No-ball from ${bowl}, ${bat} adds ${plural(ctx.batterRuns, 'run')} for ${plural(ctx.totalRuns, 'run')} total.`,
+        `No-ball by ${bowl} and ${bat} scores ${plural(ctx.batterRuns, 'run')}, ${plural(ctx.totalRuns, 'run')} total.`,
+        `No-ball from ${bowl}! ${bat} takes ${plural(ctx.batterRuns, 'run')} (${plural(ctx.totalRuns, 'run')} total).`,
+      ]);
+    } else {
+      core = deterministicPick(seed, [
+        `No-ball from ${bowl}, ${plural(ctx.totalRuns, 'extra run')} conceded.`,
+        `No-ball called against ${bowl}, ${plural(ctx.totalRuns, 'run')} off the delivery.`,
+        `No-ball by ${bowl}, adding ${plural(ctx.totalRuns, 'run')} to the total.`,
+      ]);
+    }
+  } else if (ctx.extraType === 'bye') {
+    core = deterministicPick(seed, [
+      `${plural(ctx.totalRuns, 'bye')} taken off ${bowl}.`,
+      `${bat} takes ${plural(ctx.totalRuns, 'bye')} off ${bowl}.`,
+      `Byes add ${plural(ctx.totalRuns, 'run')} off ${bowl}.`,
+    ]);
+  } else if (ctx.extraType === 'leg_bye') {
+    core = deterministicPick(seed, [
+      `${plural(ctx.totalRuns, 'leg-bye')} taken off ${bowl}.`,
+      `${bat} picks up ${plural(ctx.totalRuns, 'leg-bye')} off ${bowl}.`,
+      `Leg-byes add ${plural(ctx.totalRuns, 'run')} off ${bowl}.`,
+    ]);
+  } else if (ctx.boundaryType === 'six' || ctx.batterRuns === 6) {
+    core = deterministicPick(seed, [
+      `SIX! ${bat} clears the rope off ${bowl}.`,
+      `Huge six! ${bat} launches ${bowl} for six.`,
+      `SIX! ${bat} sends ${bowl} over the boundary rope.`,
+      `Massive six by ${bat} off ${bowl}!`,
+      `${bat} clears the boundary for six off ${bowl}.`,
+    ]);
+  } else if (ctx.boundaryType === 'four' || ctx.batterRuns === 4) {
+    core = deterministicPick(seed, [
+      `FOUR! ${bat} finds the boundary off ${bowl}.`,
+      `Crisp boundary! ${bat} drives four off ${bowl}.`,
+      `FOUR! ${bat} punches ${bowl} to the rope.`,
+      `${bat} collects four runs off ${bowl}.`,
+      `Well timed! ${bat} hits a four off ${bowl}.`,
+    ]);
+  } else if (ctx.batterRuns === 0) {
+    core = deterministicPick(seed, [
+      `Dot ball, ${bowl} keeps ${bat} quiet.`,
+      `Solid defence from ${bat}, no run off ${bowl}.`,
+      `Tidy dot ball from ${bowl} to ${bat}.`,
+      `${bat} blocks cleanly off ${bowl} for no run.`,
+      `No run, ${bowl} holds ${bat} back.`,
+    ]);
+  } else if (ctx.batterRuns === 1) {
+    core = deterministicPick(seed, [
+      `Single taken by ${bat} off ${bowl}.`,
+      `${bat} pushes a quick single off ${bowl}.`,
+      `${bat} rotates strike with a single off ${bowl}.`,
+      `One run added by ${bat} off ${bowl}.`,
+      `Calm single for ${bat} off ${bowl}.`,
+    ]);
+  } else if (ctx.batterRuns === 2) {
+    core = deterministicPick(seed, [
+      `Two runs taken by ${bat} off ${bowl}.`,
+      `${bat} picks up a double off ${bowl}.`,
+      `Quick two runs scored by ${bat} off ${bowl}.`,
+      `${bat} adds two runs off ${bowl}.`,
+    ]);
+  } else if (ctx.batterRuns === 3) {
+    core = deterministicPick(seed, [
+      `Three runs taken by ${bat} off ${bowl}.`,
+      `${bat} picks up a triple off ${bowl}.`,
+      `Smart running brings ${bat} three runs off ${bowl}.`,
+    ]);
+  } else {
+    core = `${plural(ctx.batterRuns, 'run')} scored by ${bat} off ${bowl}.`;
   }
-  if (ctx.extraType === 'wide') {
-    return `${fhPrefix}Wide from ${ctx.bowlerName}, ${ctx.totalRuns} extra run${ctx.totalRuns === 1 ? '' : 's'} added.`;
+
+  let suffix = '';
+  if (ctx.chaseWon) {
+    suffix = ' Target reached.';
+  } else if (ctx.endOfInnings) {
+    suffix = ' End of innings.';
+  } else if (ctx.endOfOver) {
+    suffix = ' End of over.';
   }
-  if (ctx.extraType === 'no_ball') {
-    return `${fhPrefix}No-ball from ${ctx.bowlerName}! ${ctx.totalRuns} run${ctx.totalRuns === 1 ? '' : 's'} off the delivery.`;
-  }
-  if (ctx.extraType === 'bye' || ctx.extraType === 'leg_bye') {
-    const label = ctx.extraType === 'bye' ? 'Bye' : 'Leg-bye';
-    return `${fhPrefix}${ctx.totalRuns} ${label.toLowerCase()} run${ctx.totalRuns === 1 ? '' : 's'} off ${ctx.bowlerName}.`;
-  }
-  if (ctx.boundaryType === 'six' || ctx.batterRuns === 6) {
-    return `${fhPrefix}SIX! ${ctx.batterName} clears the rope off ${ctx.bowlerName}.`;
-  }
-  if (ctx.boundaryType === 'four' || ctx.batterRuns === 4) {
-    return `${fhPrefix}FOUR! ${ctx.batterName} finds the boundary off ${ctx.bowlerName}.`;
-  }
-  if (ctx.batterRuns === 0) {
-    return `${fhPrefix}Dot ball, ${ctx.bowlerName} keeps ${ctx.batterName} quiet.`;
-  }
-  if (ctx.batterRuns === 1) {
-    return `${fhPrefix}Single taken by ${ctx.batterName} off ${ctx.bowlerName}.`;
-  }
-  return `${fhPrefix}${ctx.batterRuns} runs scored by ${ctx.batterName} off ${ctx.bowlerName}.`;
+
+  return `${fhPrefix}${core}${suffix}`;
 }
 
 export interface GeneratedCommentaryResult {

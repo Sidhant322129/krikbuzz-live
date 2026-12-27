@@ -184,9 +184,13 @@ export async function createRedisRealtimeBridge(
       subReady = false;
       await Promise.allSettled([
         subClient.isOpen
-          ? subClient.unsubscribe(channel).then(() => subClient.quit())
+          ? subClient
+              .unsubscribe(channel)
+              .catch(() => undefined)
+              .then(() => subClient.quit())
+              .catch(() => undefined)
           : Promise.resolve(),
-        pubClient.isOpen ? pubClient.quit() : Promise.resolve(),
+        pubClient.isOpen ? pubClient.quit().catch(() => undefined) : Promise.resolve(),
       ]);
     },
   };

@@ -19,6 +19,8 @@ export interface CommentaryRow {
   batter_runs: number;
   extra_runs: number;
   extra_type: ExtraType;
+  secondary_extra_type?: 'none' | 'bye' | 'leg_bye' | null;
+  secondary_extra_runs?: number | null;
   total_runs: number;
   is_wicket: boolean;
   wicket_type: WicketType | null;
@@ -87,6 +89,7 @@ export interface CommentaryRepository {
     matchId: string,
     limit?: number,
     leaseToken?: string,
+    options?: { liveFirst?: boolean },
   ): Promise<CommentaryRow[]>;
   getCommentaryCoverageStats(matchId: string): Promise<CommentaryCoverageStats>;
   getCommittedCoverageWindow?(
@@ -152,6 +155,8 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            b.batter_runs,
            b.extra_runs,
            b.extra_type,
+           b.secondary_extra_type,
+           b.secondary_extra_runs,
            b.total_runs,
            b.is_wicket,
            b.wicket_type,
@@ -207,30 +212,87 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
      * Atomically claims pending commentary rows using FOR UPDATE SKIP LOCKED
      * with an expiring lease timestamp (30s) and optional lease token so
      * concurrent or stale workers never claim or overwrite each other's results.
+     *
+     * When `liveFirst` is enabled during backlog recovery (>60s old rows),
+     * uses fair weighted slot reservation (`staleSlots = max(1, floor(limit / 3))`)
+     * so live fans receive timely updates while older pending rows are
+     * mathematically guaranteed to drain FIFO without starvation under sustained traffic.
      */
     async claimPendingCommentary(
       matchId: string,
       limit = 10,
       leaseToken?: string,
+      options?: { liveFirst?: boolean },
     ): Promise<CommentaryRow[]> {
       const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 50);
       const claimMarker = leaseToken ? `claimed:${leaseToken}` : 'claimed';
+      const useFairLiveFirst = Boolean(options?.liveFirst && safeLimit > 1);
+      const staleSlots = Math.max(1, Math.floor(safeLimit / 3));
+      const freshSlots = Math.max(1, safeLimit - staleSlots);
+
+      const claimableSql = useFairLiveFirst
+        ? `WITH candidates AS (
+             SELECT
+               bc.id,
+               b.seq,
+               (b.bowled_at < NOW() - INTERVAL '60 seconds') AS is_stale,
+               ROW_NUMBER() OVER (
+                 PARTITION BY (b.bowled_at < NOW() - INTERVAL '60 seconds')
+                 ORDER BY b.seq ASC
+               ) AS rn
+             FROM ball_commentary bc
+             INNER JOIN balls b ON b.id = bc.ball_id
+             WHERE b.match_id = $1
+               AND bc.status = 'pending'
+               AND (
+                 bc.error_code IS NULL
+                 OR bc.error_code NOT LIKE 'claimed%'
+                 OR bc.updated_at < NOW() - INTERVAL '30 seconds'
+               )
+           ),
+           claimable AS (
+             SELECT bc.id
+             FROM ball_commentary bc
+             INNER JOIN candidates r ON r.id = bc.id
+             WHERE bc.status = 'pending'
+               AND (
+                 bc.error_code IS NULL
+                 OR bc.error_code NOT LIKE 'claimed%'
+                 OR bc.updated_at < NOW() - INTERVAL '30 seconds'
+               )
+             ORDER BY
+               CASE
+                 WHEN r.is_stale AND r.rn <= $4 THEN 0
+                 WHEN (NOT r.is_stale) AND r.rn <= $5 THEN 0
+                 ELSE 1
+               END ASC,
+               r.is_stale ASC,
+               r.seq ASC
+             LIMIT $2
+             FOR UPDATE OF bc SKIP LOCKED
+           )`
+        : `WITH claimable AS (
+             SELECT bc.id
+             FROM ball_commentary bc
+             INNER JOIN balls b ON b.id = bc.ball_id
+             WHERE b.match_id = $1
+               AND bc.status = 'pending'
+               AND (
+                 bc.error_code IS NULL
+                 OR bc.error_code NOT LIKE 'claimed%'
+                 OR bc.updated_at < NOW() - INTERVAL '30 seconds'
+               )
+             ORDER BY b.seq ASC
+             LIMIT $2
+             FOR UPDATE OF bc SKIP LOCKED
+           )`;
+
+      const queryParams: unknown[] = useFairLiveFirst
+        ? [matchId, safeLimit, claimMarker, staleSlots, freshSlots]
+        : [matchId, safeLimit, claimMarker];
+
       const res = await pool.query<CommentaryRow>(
-        `WITH claimable AS (
-           SELECT bc.id
-           FROM ball_commentary bc
-           INNER JOIN balls b ON b.id = bc.ball_id
-           WHERE b.match_id = $1
-             AND bc.status = 'pending'
-             AND (
-               bc.error_code IS NULL
-               OR bc.error_code NOT LIKE 'claimed%'
-               OR bc.updated_at < NOW() - INTERVAL '30 seconds'
-             )
-           ORDER BY b.seq ASC
-           LIMIT $2
-           FOR UPDATE OF bc SKIP LOCKED
-         ),
+        `${claimableSql},
          claimed AS (
            UPDATE ball_commentary bc
            SET error_code = $3,
@@ -249,6 +311,8 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            b.batter_runs,
            b.extra_runs,
            b.extra_type,
+           b.secondary_extra_type,
+           b.secondary_extra_runs,
            b.total_runs,
            b.is_wicket,
            b.wicket_type,
@@ -270,7 +334,7 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
          INNER JOIN players pb ON pb.id = b.bowler_id
          LEFT JOIN players pd ON pd.id = b.dismissed_player_id
          ORDER BY b.seq ASC`,
-        [matchId, safeLimit, claimMarker],
+        queryParams,
       );
       return res.rows;
     },
@@ -382,6 +446,8 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
            b.batter_runs,
            b.extra_runs,
            b.extra_type,
+           b.secondary_extra_type,
+           b.secondary_extra_runs,
            b.total_runs,
            b.is_wicket,
            b.wicket_type,
@@ -429,6 +495,8 @@ export function createCommentaryRepository(pool: PgPool): CommentaryRepository {
               batterRuns: row.batter_runs,
               extraRuns: row.extra_runs,
               extraType: row.extra_type,
+              secondaryExtraType: row.secondary_extra_type ?? 'none',
+              secondaryExtraRuns: row.secondary_extra_runs ?? 0,
               totalRuns: row.total_runs,
               isWicket: row.is_wicket,
               wicketType: row.wicket_type,

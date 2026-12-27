@@ -1,0 +1,23 @@
+# Caddy TLS reverse proxy template for Azure for Students VM deployment.
+# Replace {$APP_DOMAIN} with your HTTPS domain pointing to the VM's public IP.
+# Caddy automatically provisions Let's Encrypt HTTPS certificates and proxies WSS upgrades.
+
+{$APP_DOMAIN} {
+  encode zstd gzip
+
+  # Native WebSocket endpoint (/ws?matchId=...&since=...) — Caddy forwards Upgrade automatically
+  reverse_proxy app:3001 {
+    health_uri /api/health
+    health_interval 30s
+    health_timeout 5s
+    transport http {
+      keepalive 60s
+      keepalive_idle_conns 128
+    }
+  }
+
+  log {
+    output stdout
+    format json
+  }
+}

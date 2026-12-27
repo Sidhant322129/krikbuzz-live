@@ -8,18 +8,19 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type {
-  AskResponse,
-  BallWsMessage,
-  MyPredictionsResponse,
-  ScorecardBatterRow,
-  ScorecardBowlerRow,
-  ScorecardInnings,
-  ScorecardMatchResult,
-  ScorecardPartnership,
-  ScorecardTeamInfo,
-  TurningPoint,
-  WsConnectionState,
+import {
+  reconcileLiveMatchState,
+  shouldAcceptScorecardSnapshot,
+  type AskResponse,
+  type MyPredictionsResponse,
+  type ScorecardBatterRow,
+  type ScorecardBowlerRow,
+  type ScorecardInnings,
+  type ScorecardMatchResult,
+  type ScorecardPartnership,
+  type ScorecardTeamInfo,
+  type TurningPoint,
+  type WsConnectionState,
 } from '@krikbuzz/shared';
 import { useMatchStream, type MatchStreamSnapshot } from '../hooks/useMatchStream';
 import { useAuth } from './AuthContext';
@@ -35,6 +36,9 @@ import type { RecentBallItem } from '../components/MatchHeroScoreboard';
 export interface ScorecardSnapshot {
   matchId: string;
   cycleId?: string | null;
+  cycleNumber?: number;
+  oversPerInnings?: number;
+  maxWickets?: number;
   title: string;
   status: string;
   inningsNumber?: number;
@@ -59,6 +63,9 @@ export interface ScorecardSnapshot {
     extraType: string;
     totalRuns: number;
     isWicket: boolean;
+    overNumber?: number;
+    inningsNumber?: number;
+    cycleId?: string;
   }>;
 }
 
@@ -135,6 +142,13 @@ export interface MatchSessionContextValue {
   cleanTitle: string;
   runsNeeded: number | null;
   chaseProgress: number | null;
+  targetRuns: number | null;
+  remainingLegalBalls: number;
+  requiredRunRate: number | null;
+  isFreeHit: boolean;
+  creaseUpdating: boolean;
+  chaseTargetUnknown: boolean;
+  result: ScorecardMatchResult | null;
   recentBalls: RecentBallItem[];
   activeInningsData: ScorecardInnings | null;
   strikerId: string | null;
@@ -222,7 +236,9 @@ export function MatchSessionProvider({
   const reconcileLastAtRef = useRef(0);
   const reconcilePendingSeqRef = useRef(0);
   const reconcilePendingCycleRef = useRef<string | null>(null);
+  const reconcileRolloverAttemptsRef = useRef(0);
   const reconcileTimerRef = useRef<number | null>(null);
+  const snapshotRef = useRef<ScorecardSnapshot | null>(null);
   const snapshotCycleRef = useRef<string | null>(null);
   const prevStreamStatusRef = useRef<WsConnectionState | null>(null);
   const prevBatterRunsRef = useRef<{ cycleId: string; runs: Map<string, number> } | null>(null);
@@ -249,31 +265,28 @@ export function MatchSessionProvider({
     };
   }, [matchId]);
 
-  const applyScorecardData = useCallback((data: ScorecardSnapshot) => {
-    const cycleChanged =
-      snapshotCycleRef.current !== null &&
-      Boolean(data.cycleId) &&
-      snapshotCycleRef.current !== data.cycleId;
-
+  const applyScorecardData = useCallback((data: ScorecardSnapshot): boolean => {
+    if (!shouldAcceptScorecardSnapshot(snapshotRef.current, data)) {
+      return false;
+    }
+    snapshotRef.current = data;
     if (data.cycleId) {
       snapshotCycleRef.current = data.cycleId;
     }
-
-    setSnapshot((prev) => {
-      if (!prev || cycleChanged) return data;
-      return prev.lastSeq > data.lastSeq ? prev : data;
-    });
+    setSnapshot(data);
     setScorecardRefreshCount((c) => c + 1);
     setOfflineSyncedAt(null);
     void saveOfflineScorecard({
       ...data,
       cycleId: data.cycleId ?? null,
     });
+    return true;
   }, []);
 
   // Initial authoritative scorecard snapshot load.
   useEffect(() => {
     const controller = new AbortController();
+    snapshotRef.current = null;
     setSnapshot(null);
     setInitialStreamSince(null);
     setLoadError(null);
@@ -281,6 +294,7 @@ export function MatchSessionProvider({
     prevBatterRunsRef.current = null;
     reconcilePendingSeqRef.current = 0;
     reconcilePendingCycleRef.current = null;
+    reconcileRolloverAttemptsRef.current = 0;
 
     fetch(`/api/matches/${encodeURIComponent(matchId)}/scorecard`, {
       headers: { Accept: 'application/json' },
@@ -306,6 +320,7 @@ export function MatchSessionProvider({
         const cached = await loadOfflineScorecard(matchId);
         if (controller.signal.aborted) return;
         if (cached) {
+          snapshotRef.current = cached;
           snapshotCycleRef.current = cached.cycleId ?? null;
           setSnapshot(cached);
           setInitialStreamSince((prev) => (prev === null ? cached.lastSeq : prev));
@@ -399,12 +414,14 @@ export function MatchSessionProvider({
     ? SCORECARD_RECONCILE_LOW_DATA_MS
     : SCORECARD_RECONCILE_THROTTLE_MS;
 
+  const MAX_ROLLOVER_RETRIES = 4;
+
   const runScorecardReconcile = useCallback(async () => {
     if (reconcileInFlightRef.current || !mountedRef.current) return;
 
     reconcileInFlightRef.current = true;
     reconcileLastAtRef.current = Date.now();
-    const targetSeq = reconcilePendingSeqRef.current;
+    let shouldRetryRollover = false;
 
     const controller = new AbortController();
     reconcileAbortRef.current = controller;
@@ -419,17 +436,22 @@ export function MatchSessionProvider({
       const data = (await res.json()) as ScorecardSnapshot;
       if (!mountedRef.current || controller.signal.aborted) return;
       if (typeof data.totalRuns === 'number' && typeof data.lastSeq === 'number') {
-        applyScorecardData(data);
+        const accepted = applyScorecardData(data);
+        const pendingCycle = reconcilePendingCycleRef.current;
         const cycleMatchesPending =
-          !reconcilePendingCycleRef.current ||
-          !data.cycleId ||
-          data.cycleId === reconcilePendingCycleRef.current;
-        if (
-          cycleMatchesPending &&
-          reconcilePendingSeqRef.current <= Math.max(targetSeq, data.lastSeq)
-        ) {
+          !pendingCycle || (Boolean(data.cycleId) && data.cycleId === pendingCycle);
+        // Never clear a newer pending refresh from an older response!
+        if (accepted && cycleMatchesPending && data.lastSeq >= reconcilePendingSeqRef.current) {
           reconcilePendingSeqRef.current = 0;
           reconcilePendingCycleRef.current = null;
+          reconcileRolloverAttemptsRef.current = 0;
+        } else if (pendingCycle && !cycleMatchesPending) {
+          reconcileRolloverAttemptsRef.current += 1;
+          shouldRetryRollover = reconcileRolloverAttemptsRef.current <= MAX_ROLLOVER_RETRIES;
+          if (!shouldRetryRollover) {
+            reconcilePendingSeqRef.current = 0;
+            reconcilePendingCycleRef.current = null;
+          }
         }
       }
     } catch {
@@ -438,7 +460,11 @@ export function MatchSessionProvider({
       reconcileInFlightRef.current = false;
       if (mountedRef.current && reconcilePendingSeqRef.current > 0) {
         const elapsed = Date.now() - reconcileLastAtRef.current;
-        const delay = Math.max(0, reconcileThrottleMs - elapsed);
+        const backoff =
+          shouldRetryRollover && reconcileRolloverAttemptsRef.current > 0
+            ? Math.min(8000, 1000 * 2 ** (reconcileRolloverAttemptsRef.current - 1))
+            : reconcileThrottleMs;
+        const delay = Math.max(0, backoff - elapsed);
         if (reconcileTimerRef.current !== null) {
           window.clearTimeout(reconcileTimerRef.current);
         }
@@ -458,6 +484,9 @@ export function MatchSessionProvider({
     if (!cycleChanged && stream.lastSeq <= snapshot.lastSeq) return;
 
     if (cycleChanged) {
+      if (reconcilePendingCycleRef.current !== incomingCycle) {
+        reconcileRolloverAttemptsRef.current = 0;
+      }
       reconcilePendingCycleRef.current = incomingCycle;
       reconcilePendingSeqRef.current = stream.lastSeq;
     } else {
@@ -485,124 +514,68 @@ export function MatchSessionProvider({
     reconcileThrottleMs,
   ]);
 
-  // Derived authoritative match state (strictly cycle-consistent across rollovers)
-  const streamMatchesSnapshotCycle =
-    !stream.latestBall?.cycleId ||
-    !snapshot?.cycleId ||
-    stream.latestBall.cycleId === snapshot.cycleId;
+  // Single pure authoritative state reconciler (prevents mixing Innings 1 score with Innings 2 target)
+  const reconciled = useMemo(
+    () =>
+      reconcileLiveMatchState({
+        snapshot,
+        streamBalls: stream.balls,
+        streamLastSeq: stream.lastSeq,
+        streamLatestBall: stream.latestBall,
+        maxRecentBalls: prefs.lowDataMode ? 6 : 12,
+      }),
+    [snapshot, stream.balls, stream.lastSeq, stream.latestBall, prefs.lowDataMode],
+  );
 
-  const latestScore =
-    streamMatchesSnapshotCycle &&
-    stream.latestBall?.score &&
-    snapshot &&
-    stream.lastSeq >= snapshot.lastSeq
-      ? stream.latestBall.score
-      : undefined;
+  // Immediately reconcile on innings/cycle rollover, wickets, over-ends, or completion boundaries
+  // (using standard 1s bound even in low-data mode, while never looping past MAX_ROLLOVER_RETRIES).
+  useEffect(() => {
+    if (!snapshot || !reconciled.needsImmediateReconcile) return;
+    if (reconcileRolloverAttemptsRef.current > MAX_ROLLOVER_RETRIES) return;
+    if (reconcileInFlightRef.current) return;
+    const urgentThrottleMs = Math.min(reconcileThrottleMs, SCORECARD_RECONCILE_THROTTLE_MS);
+    const elapsed = Date.now() - reconcileLastAtRef.current;
+    if (elapsed >= urgentThrottleMs) {
+      void runScorecardReconcile();
+      return;
+    }
+    if (reconcileTimerRef.current !== null) return;
+    reconcileTimerRef.current = window.setTimeout(() => {
+      reconcileTimerRef.current = null;
+      if (mountedRef.current) void runScorecardReconcile();
+    }, urgentThrottleMs - elapsed);
+  }, [snapshot, reconciled.needsImmediateReconcile, reconcileThrottleMs, runScorecardReconcile]);
 
-  const totalRuns = latestScore?.totalRuns ?? snapshot?.totalRuns ?? 0;
-  const wickets = latestScore?.wickets ?? snapshot?.wickets ?? 0;
-  const overs = latestScore?.overs ?? snapshot?.overs ?? '0.0';
-  const runRate = latestScore?.runRate ?? snapshot?.runRate ?? 0;
-  const inningsNumber = latestScore?.inningsNumber ?? snapshot?.inningsNumber ?? 1;
-  const currentSeq = Math.max(stream.lastSeq, snapshot?.lastSeq ?? 0);
-  const currentCycleId = streamMatchesSnapshotCycle
-    ? (stream.latestBall?.cycleId ?? snapshot?.cycleId ?? null)
-    : (snapshot?.cycleId ?? null);
+  const {
+    totalRuns,
+    wickets,
+    overs,
+    runRate,
+    inningsNumber,
+    lastSeq: currentSeq,
+    cycleId: currentCycleId,
+    activeInningsData,
+    strikerId,
+    nonStrikerId,
+    currentBatters,
+    currentBowler,
+    currentPartnership,
+    recentBalls,
+    homeCode,
+    awayCode,
+    cleanTitle,
+    battingCode,
+    runsNeeded,
+    chaseProgress,
+    targetRuns,
+    remainingLegalBalls,
+    requiredRunRate,
+    isFreeHit,
+    creaseUpdating,
+    chaseTargetUnknown,
+    result,
+  } = reconciled;
   const badge = STATUS_STYLE[stream.status];
-
-  const activeInningsData = useMemo(() => {
-    if (!snapshot?.innings || snapshot.innings.length === 0) return null;
-    // Never pair live WebSocket score from a newer cycle with the previous cycle's innings arrays.
-    if (!streamMatchesSnapshotCycle) {
-      return null;
-    }
-    return snapshot.innings.find((i) => i.inningsNumber === inningsNumber) ?? null;
-  }, [snapshot?.innings, streamMatchesSnapshotCycle, inningsNumber]);
-
-  const isInningsLive = activeInningsData?.status === 'live';
-
-  const strikerId = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return null;
-    return activeInningsData.strikerId ?? null;
-  }, [activeInningsData, isInningsLive]);
-
-  const nonStrikerId = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return null;
-    return activeInningsData.nonStrikerId ?? null;
-  }, [activeInningsData, isInningsLive]);
-
-  const currentBatters = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return [];
-    const activeRows = activeInningsData.batting.filter((b) => b.status === 'batting');
-    if (strikerId || nonStrikerId) {
-      const ordered: ScorecardBatterRow[] = [];
-      if (strikerId) {
-        const s = activeRows.find((b) => b.playerId === strikerId);
-        if (s) ordered.push(s);
-      }
-      if (nonStrikerId && nonStrikerId !== strikerId) {
-        const ns = activeRows.find((b) => b.playerId === nonStrikerId);
-        if (ns) ordered.push(ns);
-      }
-      return ordered;
-    }
-    return activeRows.slice(0, 2);
-  }, [activeInningsData, isInningsLive, strikerId, nonStrikerId]);
-
-  const currentBowler = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return null;
-    // Never guess from the final array entry; require authoritative currentBowlerId.
-    if (!activeInningsData.currentBowlerId) return null;
-    return (
-      activeInningsData.bowling.find((b) => b.playerId === activeInningsData.currentBowlerId) ??
-      null
-    );
-  }, [activeInningsData, isInningsLive]);
-
-  const currentPartnership = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return null;
-    // Never fall back to the previous broken partnership after a wicket.
-    return activeInningsData.partnerships.find((p) => p.isCurrent) ?? null;
-  }, [activeInningsData, isInningsLive]);
-
-  const recentBalls = useMemo(() => {
-    if (!snapshot) return [];
-    const mergedMap = new Map<
-      number,
-      BallWsMessage | { seq: number; totalRuns: number; extraType: string; isWicket: boolean }
-    >();
-    for (const b of snapshot.recentBalls) mergedMap.set(b.seq, b);
-    for (const b of stream.balls) {
-      if (!snapshot.cycleId || !b.cycleId || b.cycleId === snapshot.cycleId) {
-        mergedMap.set(b.seq, b);
-      }
-    }
-    return [...mergedMap.values()]
-      .sort((a, b) => b.seq - a.seq)
-      .slice(0, prefs.lowDataMode ? 6 : 12);
-  }, [snapshot, stream.balls, prefs.lowDataMode]);
-
-  const { homeCode, awayCode, cleanTitle } = useMemo(() => {
-    const title = snapshot?.title ?? 'Live Match';
-    const teamParts = title.split(/\s+vs\.?\s+/i);
-    return {
-      homeCode:
-        snapshot?.homeTeam?.shortCode ?? (teamParts[0]?.trim().slice(0, 3) || 'T1').toUpperCase(),
-      awayCode:
-        snapshot?.awayTeam?.shortCode ?? (teamParts[1]?.trim().slice(0, 3) || 'T2').toUpperCase(),
-      cleanTitle: title.replace(/\s*\(Simulated Demo\)\s*/i, ''),
-    };
-  }, [snapshot?.title, snapshot?.homeTeam?.shortCode, snapshot?.awayTeam?.shortCode]);
-  const battingCode = activeInningsData?.battingTeam.shortCode ?? homeCode;
-
-  const runsNeeded =
-    snapshot?.targetRuns && snapshot.targetRuns > totalRuns
-      ? snapshot.targetRuns - totalRuns
-      : null;
-  const chaseProgress =
-    snapshot?.targetRuns && snapshot.targetRuns > 0
-      ? Math.min(100, Math.round((totalRuns / snapshot.targetRuns) * 100))
-      : null;
 
   const handleShare = useCallback(async () => {
     const outcome = await shareOrDownloadScorecard({
@@ -614,9 +587,9 @@ export function MatchSessionProvider({
       wickets,
       overs,
       runRate,
-      targetRuns: snapshot?.targetRuns,
-      requiredRunRate: snapshot?.requiredRunRate,
-      resultSummary: snapshot?.result?.summary,
+      targetRuns,
+      requiredRunRate,
+      resultSummary: result?.summary,
       lastSeq: currentSeq,
     });
     if (outcome !== 'unsupported') {
@@ -632,9 +605,9 @@ export function MatchSessionProvider({
     wickets,
     overs,
     runRate,
-    snapshot?.targetRuns,
-    snapshot?.requiredRunRate,
-    snapshot?.result?.summary,
+    targetRuns,
+    requiredRunRate,
+    result?.summary,
     currentSeq,
   ]);
 
@@ -662,6 +635,13 @@ export function MatchSessionProvider({
       cleanTitle,
       runsNeeded,
       chaseProgress,
+      targetRuns,
+      remainingLegalBalls,
+      requiredRunRate,
+      isFreeHit,
+      creaseUpdating,
+      chaseTargetUnknown,
+      result,
       recentBalls,
       activeInningsData,
       strikerId,
@@ -714,6 +694,13 @@ export function MatchSessionProvider({
       cleanTitle,
       runsNeeded,
       chaseProgress,
+      targetRuns,
+      remainingLegalBalls,
+      requiredRunRate,
+      isFreeHit,
+      creaseUpdating,
+      chaseTargetUnknown,
+      result,
       recentBalls,
       activeInningsData,
       strikerId,

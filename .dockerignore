@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+**/dist
+.git
+.env
+backend/.env
+frontend/.env
+backend/certs/*.crt
+backend/certs/*.pem
+docs/screenshots
+playwright-report
+test-results
+.agent
+.agents
+design-reference
+*.log

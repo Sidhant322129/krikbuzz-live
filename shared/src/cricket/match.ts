@@ -107,7 +107,8 @@ export function createMatchState(input: CreateMatchInput): MatchState {
 
   const oversPerInnings = input.oversPerInnings ?? DEFAULT_T20_OVERS;
   const maxWickets =
-    input.maxWickets ?? Math.min(DEFAULT_MAX_WICKETS, input.homePlayerIds.length - 1);
+    input.maxWickets ??
+    Math.min(DEFAULT_MAX_WICKETS, input.homePlayerIds.length - 1, input.awayPlayerIds.length - 1);
 
   const config: MatchConfig = {
     matchId: input.matchId,

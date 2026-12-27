@@ -1,4 +1,9 @@
-import type { ScorecardInnings, ScorecardMatchResult, ScorecardTeamInfo } from '@krikbuzz/shared';
+import {
+  shouldAcceptScorecardSnapshot,
+  type ScorecardInnings,
+  type ScorecardMatchResult,
+  type ScorecardTeamInfo,
+} from '@krikbuzz/shared';
 
 const DB_NAME = 'krikbuzz-offline';
 const DB_VERSION = 1;
@@ -12,6 +17,9 @@ export interface CachedRecentBall {
   extraType: string;
   totalRuns: number;
   isWicket: boolean;
+  overNumber?: number;
+  inningsNumber?: number;
+  cycleId?: string;
 }
 
 /**
@@ -21,6 +29,9 @@ export interface CachedRecentBall {
 export interface OfflineScorecardRecord {
   matchId: string;
   cycleId: string | null;
+  cycleNumber?: number;
+  oversPerInnings?: number;
+  maxWickets?: number;
   title: string;
   status: string;
   inningsNumber?: number;
@@ -71,6 +82,9 @@ export async function saveOfflineScorecard(
   const sanitized: OfflineScorecardRecord = {
     matchId: record.matchId,
     cycleId: record.cycleId ?? null,
+    cycleNumber: record.cycleNumber,
+    oversPerInnings: record.oversPerInnings,
+    maxWickets: record.maxWickets,
     title: record.title,
     status: record.status,
     inningsNumber: record.inningsNumber,
@@ -94,7 +108,18 @@ export async function saveOfflineScorecard(
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(sanitized);
+      const store = tx.objectStore(STORE_NAME);
+      // Guard atomically inside the transaction so delayed/older-cycle writes never overwrite newer data.
+      const existingReq = store.get(sanitized.matchId);
+      existingReq.onsuccess = () => {
+        const existing = existingReq.result as OfflineScorecardRecord | undefined;
+        if (!existing || shouldAcceptScorecardSnapshot(existing, sanitized)) {
+          store.put(sanitized);
+        }
+      };
+      existingReq.onerror = () => {
+        store.put(sanitized);
+      };
       tx.oncomplete = () => {
         db.close();
         resolve();

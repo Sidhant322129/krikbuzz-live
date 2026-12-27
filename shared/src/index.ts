@@ -89,5 +89,6 @@ export {
 
 export * from './push.js';
 export * from './scorecard.js';
+export * from './live-state.js';
 export * from './cricket/index.js';
 export * from './realtime/index.js';

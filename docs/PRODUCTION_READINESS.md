@@ -1,92 +1,92 @@
 # Krikbuzz Live — Production Readiness Report
 
-**Assessment Date:** 26 December 2026
-**Render snapshot on 26 December at 15:43:09 UTC** — [Krikbuzz Live](https://krikbuzz-live-nip0.onrender.com) ran `7ff1dda`. PostgreSQL and Redis were connected. Cloudflare was disabled. The worker recorded 416 fallback lines and zero AI lines.
-
-**Local verification** — 197/197 unit and API tests passed. The owner verified the keyed Cloudflare format with two live requests from the local machine. Production failover and sustained availability remain unverified.
-
----
-
-## 1. Key Findings & Resolved Defects (2026-12-26 Pass)
-
-1. **Forensic diagnosis of `seq 9019 → 9020` gap (confirmed on live Render):**
-   - `9018`: `2026-12-25T17:16:36.973Z` (`cycleId: 2b6054da-94ca-4c70-909a-6cbbd2493599`, `innings: 1`)
-   - `9019`: `2026-12-25T17:16:39.473Z` (same cycle/innings)
-   - `9020`: `2026-12-26T09:50:45.052Z` (same cycle/innings — **`59,646s` = `16h 34m 06s`** gap!)
-   - `9021`: `2026-12-26T09:50:47.032Z` (`+1.98s`), `9022`: `+2.499s`, `9023`: `+2.499s`.
-   - **Verdict:** Zero missing sequence numbers and zero rollover bugs — pure **Render free-instance sleep/suspension** freezing the process until inbound traffic woke it. Always-live continuity is `BLOCKED` until the owner moves to a non-sleeping plan through **31 January 2027**.
-2. **Same-origin WebSocket origin validation bug caught & fixed:**
-   - When `APP_ORIGIN` was set to dev origin `http://localhost:5173`, `backend/src/server.ts` + `websocket-server.ts` rejected same-origin `http://127.0.0.1:3029` browser upgrades with `403`. Fixed to always permit same-origin upgrades (`Origin` host === `Host` header) alongside `allowedOrigins` and CLI clients omitting `Origin`, while blocking foreign cross-origin browsers (`403`).
-3. **Redis reconnect recovery bug fixed across all 4 Redis modules:**
-   - `redis-bridge.ts`, `chat-rate-limit.ts`, `simulator-lease.ts`, and `ai.quota.redis.ts` previously set `connected = false` on `'error'` permanently. All 4 now restore readiness on `'ready'`.
-4. **Long-running reliability improvements:**
-   - `simulator.service.ts`: freshness monitoring, `gapsOverThreshold` (`>3000ms`), `stalled` watchdog warning, safe timer re-arm, and public-safe `GET /api/health/status` (preserving exact `/api/health` → `{"status":"ok"}` and `/api/health/ready` → `{"status":"ready"}`).
-   - `demo-simulator-runner.ts`: bounded `cycleCache`/`inningsCache` (`64` entries).
-   - `pool.ts`: TCP `keepAlive: true` (`10s` initial delay).
-   - `ask.service.ts`: live `REPEATABLE READ READ ONLY` snapshot reads.
-   - `logger.ts`: added redaction for `ai_secondary_api_key`, `vapid_private_key`, `redis_url`, `p256dh`, `auth`, `push_endpoint`.
-   - `frontend/vite.config.ts` & `sw.js`: added `ContextualMatchStrip` chunk to `sw-assets.json` (`krikbuzz-shell-v5`).
-   - `MatchHeroScoreboard.tsx`, `WicketAlertsToggle.tsx`, `PredictionPanel.tsx`, `FanChatPanel.tsx`, `LiveOverviewPage.tsx`: honest stale-score delay pill (`>=12s`), reload-persistent push subscription state, offline read-only write disables, and discoverable `"Time Machine"` header link.
+**Assessment Date:** 27 December 2026
+**Branch:** `feature/final-zero-cost-hardening` (from `origin/main` `093bf4b`; **uncommitted, not deployed**)
+**Public Deployment:** `https://krikbuzz-live-nip0.onrender.com` *(not modified during this run; live AI calls = `0`)*
 
 ---
 
-## 2. Earlier verification results before keyed-v2
+## 1. Root Causes Fixed in This Hardening Pass
 
-These are historical checks. See the opening summary for the latest local and Render evidence.
+1. **Innings-transition mismatch (`179/8 — Need 1 off 120` → `0/0 — Need 180 off 120`):**
+   - At the final delivery of Innings 1 (`seq = S`), `MatchSessionContext.tsx` and `LiveMatchPreview.tsx` picked `stream.latestBall.score` (`179/8, inningsNumber: 1`) because `stream.lastSeq >= snapshot.lastSeq`, while reading Innings 2 `snapshot.targetRuns = 180` and `remainingLegalBalls = 120`.
+   - Fixed with shared pure `shared/src/live-state.ts` (`reconcileLiveMatchState`, `shouldAcceptScorecardSnapshot`, optional explicit `maxWickets` override) guaranteeing every displayed field comes from one consistent `(cycleId, inningsNumber, lastSeq)` state, wired across `MatchSessionContext.tsx`, `LiveMatchPreview.tsx`, `ContextualMatchStrip.tsx`, `LiveOverviewPage.tsx`, `AskPage.tsx`, and `ScorecardPage.tsx`.
+   - Expanded `scorecard.repository.ts` cache key with `inningsNumber`, `status`, and active crease player IDs.
+2. **Simulator timing & wake-from-sleep anti-burst:**
+   - Folded normal fast-path ticks (~75–80% of deliveries) into ONE atomic CTE (`balls` + `ball_commentary` + `innings` + `matches`), saving 2 remote DB RTTs/ball.
+   - Reset `next_delivery_at` / `nextDeadlineMs` to `now + interval` when behind schedule (`> interval`) so host wake never fires burst deliveries.
+   - Added bounded `p50`/`p95`/`p99` tick/DB/scheduling percentiles and separated `activeGapsOverThreshold` from `downtimeGaps`.
+3. **AI commentary validator false positives, prompt cost & fallback quality:**
+   - Production sample (`129` AI, `55` fallback after provider success, `18,025` prompt / `4,154` completion tokens across `31` successes = `~13,004.8` neurons/day projected).
+   - Compacted `cloudflareBatchFormat` prompt (preserving all 4 `CLOUDFLARE_STYLE_EXAMPLES` and strict factual guards).
+   - Fixed 4 reproducible false positives caught by `scripts/eval-ai-commentary.mjs` (`"defence from <batter>"`, `"Without"`/`"End"`, `secondaryExtraRuns` on `no_ball + bye/leg_bye`, verified `chaseWon`) **plus 1 additional false positive caught by the independent held-out suite `scripts/eval-ai-heldout.mjs`**: `"for 4 runs total"` on `no_ball + 3` (`contradicted_boundary` guard on `for 4` / `for 6`).
+   - Added `unsupported_temporal_claim` guard and FNV-1a-seeded natural fallback commentary covering 24 delivery scenarios (`48/48` unique lines; `300/300` exhaustive combinations passed).
+4. **Commentary latency, fair anti-starvation backlog & quota honesty:**
+   - Separated live (`<= 60s`) vs recovery (`> 60s`) delivery-to-commentary delay, added rolling `5m`/`15m` `p50`/`p95`/`p99` (bounded `<= 512` samples), split `currentOldestPendingAgeMs` from `lifetimeMaxBacklogAgeMs`.
+   - Replaced strict `liveFirst` sorting with **fair weighted `ROW_NUMBER()` slot reservation** (`staleSlots = max(1, floor(limit / 3))`, `freshSlots = max(1, limit - staleSlots)`) preventing permanent starvation of >60s rows under continuous live traffic.
+   - Updated `scripts/ai-preflight.mjs` so obsolete pre-few-shot `163/100` data can never trigger `budgetSufficientForFullCommentary: true` alone; surfaces `CLOUDFLARE_AI_RPD=1000` default bottleneck and `OBSOLETE_HISTORICAL_SAMPLE_ONLY` / `CONSERVATIVE_NEURON_BUDGET_INSUFFICIENT` warnings.
+5. **Graceful Docker/SIGTERM shutdown bug caught during local container runtime test:**
+   - `realtimeHub.close()` waited indefinitely inside `wss.close()` on lingering sockets in `wss.clients`, hitting the 10s `forceExitTimer` (`10,378ms`, exit code `1`).
+   - Updated `backend/src/realtime/websocket-server.ts` to close `wss.clients` with a `250ms` grace period before `terminate()` and a `1s` safety cap, hardened `backend/src/realtime/redis-bridge.ts` unsubscribe/quit cleanup, and phased `backend/src/server.ts` shutdown (producers → resources with per-step timeouts → HTTP server → PG pool). Result: **`372ms`, exit code `0`**.
+6. **Ask AI, grammar & asymmetric `maxWickets`:**
+   - Added `extras` deterministic intent (`total extras`, `wides`, `no-balls`, `byes`, `leg-byes`) on both live and historical paths.
+   - Fixed singular/plural grammar (`1 run`, `1 ball`, `1 delivery`, `1 wicket`).
+   - Aligned `maxWickets` across `shared/src/cricket/match.ts`, `snapshot.repository.ts`, `ask.service.ts`, and `shared/src/live-state.ts`.
+7. **Frontend test warnings:**
+   - Wrapped voice callback invocations in `act(...)` in `AskTheMatchPanel.test.tsx`; stubbed `window.scrollTo` in `frontend/src/test/setup.ts`.
 
-| Gate | Target | Result |
+---
+
+## 2. Freshly Verified Local Results (2026-12-27 — Post-Review Fixes)
+
+| Gate | Scope | Result |
 | --- | --- | --- |
-| `npm run lint` | Local tree | **PASS** (`0` errors, `0` warnings) |
-| `npm run format:check` | Local tree | **PASS** (Prettier clean) |
+| `npm run lint` | Entire workspace | **PASS** (`0` errors, `0` warnings) |
+| `npm run format:check` | Entire workspace | **PASS** (Prettier clean) |
 | `npm run typecheck` | `shared`, `backend`, `frontend` | **PASS** |
-| `npm test` | Local tree | **PASS — `184/184`** (`shared`: `25`, `backend`: `129`, `frontend`: `30`) |
-| `npm run build` | Local tree | **PASS** (`7.03s`, `sw-assets.json` 7 assets) |
-| `npm audit` & `npm audit --omit=dev` | Lockfile | **PASS** (`found 0 vulnerabilities`) |
-| `npm run deploy:preflight -- --check-db` | `krikbuzz_test@55432` | **PASS** (`11 PASS, 0 WARN, 0 FAIL, 0 UNVERIFIED`) |
-| `npm run ai:preflight` | Local redacted config | **PASS** (`routingMode: primary_only`, `sum 15/500`, gap `5,640 RPD`) |
-| `npm run test:integration` | `krikbuzz_test@55432` | **PASS** (`1×201`/`19×409`, `50` fans P99 `409.87ms`, settle `18.1ms`, chat `5×201`/`429`/`422`, RBAC `401`/`403`) |
-| `node scripts/test-predeploy-db.mjs` | `krikbuzz_test@55432` | **PASS** (`60/60` reads / `0` torn reads; rollover `#7`→`#248` invariant) |
-| `node scripts/test-commentary-recovery.mjs` | `krikbuzz_test@55432` | **PASS** (`0` dup claims, `lateFallbackBlocked: true`, `missing: 0`) |
-| `node scripts/test-redis-two-instances.mjs` | `krikbuzz_test@55432` + `krikbuzz-redis` | **PASS** (`50` clients, `seq 511–516`, `0` defects, incl. `distributedCloudflareNeuronsPassed: true`) |
-| `npm run benchmark:ws` | Local single-process | **PASS** (`1,500/1,500`, P50 `5.475ms`, P99 `13.285ms`, max `14.016ms`) |
-| `scripts/krikbuzz-links.mjs` | Isolated `127.0.0.1:3029` | **PASS** (`Unique issues: 0`) |
-| `scripts/post-deploy-verify.ps1 -AllowLocalHttp` | Isolated `127.0.0.1:3029` | **PASS** (`smoke` `10/0/1`, `browser` `9/9` across 7 viewports, Time Machine `#314` `wsCount: 1`, offline `13` assets / `0` `/api`) |
-| `npx playwright test --workers=1` | Isolated `3117` / `krikbuzz_test` | **PASS — `11/11` `ok`** *(cancelled cleanly after Windows pipe hang)* |
-| `npm run test:e2e:live` | Isolated `3127` / `krikbuzz_test` | **PASS — `1/1` `ok` (`6.3s`)** *(cancelled cleanly after Windows pipe hang)* |
-| Public `post-deploy-verify.ps1 -RunBenchmark` | `https://krikbuzz-live-nip0.onrender.com` (`da6571f`) | **PASS** (`smoke` `10/0/1`, `browser` `9/9` across 7 viewports, `#10114` `wsCount: 1`, offline `12` assets / `0` `/api`, **`50×30` `wss://` `1,500/1,500`**, P50 `76.25ms`, P95 `89.25ms`, P99 `360.25ms`, max raw `361.25ms`, `upperBoundMaxMs: 556.5ms`, `intervalsOver3000Ms: 0`) |
-| Public `12s` reconnect check | `https://krikbuzz-live-nip0.onrender.com` (`da6571f`) | **PASS** (`10522→10527`, `restCount: 5`, `replayedMatchedRest: true`, `2` live frames, `0` gaps/dups) |
-| Historical `#5764` probe | `https://krikbuzz-live-nip0.onrender.com` (`da6571f`) | **PASS** (`34/3`, `4.4 ov`, `cycle=24`, `inn=2`, `Ask: direct_db verified=5764`) |
-| GitHub Actions CI (`da6571f`) | `main` | **PASS** (run `51759896389`, `2026-12-25T09:04:09Z`) |
+| Single-worker Vitest (`--maxWorkers=1`) | `shared` / `backend` / `frontend` | **PASS — `243/243`** (`shared`: `40`, `backend`: `168`, `frontend`: `35`, zero warnings) |
+| `npm run build` | `shared`, `backend`, `frontend` | **PASS** (Vite `5.13s`) |
+| `npm audit` & `npm audit --omit=dev` | Lockfile (`--audit-level=low`) | **PASS** (`found 0 vulnerabilities` — prior run this branch, dependencies unchanged) |
+| `node scripts/eval-ai-commentary.mjs` | Expanded template eval (~100+ patterns × 5 player triples) | **PASS — `551/551` (`100%`)**, `0` FP, `0` FN, `48/48` unique fallbacks |
+| `node scripts/eval-ai-heldout.mjs` | Held-out adversarial + cross-ball + fallback matrix | **PASS — `40/40`**, `0` FP, `0` FN, cross-ball caught, `300/300` exhaustive fallbacks |
+| `npm run ai:preflight -- --self-test` | Offline capacity gating (incl. `3/120 + 1/6000 = 1560/day`) | **PASS** (`27.08%`, `budgetSufficientForFullCommentary: false`) |
+| `npm run ai:cloudflare:preflight -- --self-test` | Offline self-test | **PASS** |
+| `npm run deploy:preflight` | Local env (no `--check-db`) | **PASS** (`10 PASS, 0 WARN, 0 FAIL, 1 UNVERIFIED` — prior run this branch) |
+| `npm run test:integration` | `krikbuzz_test@55432` | **PASS** (`20×` race `1×201/19×409`, `50` fans P99, settle `19.7ms`, chat `5×201/429/422`, RBAC `401/403`) |
+| `node scripts/test-predeploy-db.mjs` | `krikbuzz_test@55432` | **PASS** (`60/60` reads / `0` torn reads; rollover `#7→#248` invariant) |
+| `node scripts/test-commentary-recovery.mjs` | `krikbuzz_test@55432` | **PASS** (`20/20`, `0` dup claims, `lateFallbackBlocked: true`) |
+| `node scripts/test-commentary-backlog-starvation.mjs` | `krikbuzz_test@55432` (`70×4` concurrent + fairness + guards) | **PASS** (`0` overlaps, `0` short rounds, `0` ownership mismatches; `10/10` stale FIFO; 8/8 guards) |
+| `node scripts/test-redis-two-instances.mjs` | `krikbuzz_test` + `krikbuzz-redis` | **PASS** (`50` clients, `seq 249–254`, `0` defects, all 5 distributed checks passed) |
+| `node scripts/test-hardening-lease-and-timing.mjs` | Default `6379` AND non-default `16379` | **PASS** (autoRenew 2.8× TTL, stale clear, timer stop, proxy disconnect/recovery, CTE rollback, SIGKILL takeover) |
+| `node scripts/measure-local-cadence.mjs` (`20` balls @ `2500ms`) | Real-time bounded drain (`krikbuzz_test` + Redis) | **PASS** (`50.06s`, `0` > 3s, max WS `2516.72ms`, initial & final `20/20` fallback, `0` missing/pending/failed/blank) |
+| `node scripts/measure-local-cadence.mjs` (`500` balls @ `250ms`) | **Accelerated** bounded drain (separate from real-time) | **PASS** (`126.15s`, `3` cycles, initial `498` fb + `2` pending → final `500/500` fb in `1,032ms`, `0` missing/failed/blank) |
+| Earlier real-time 500-ball soak (`2500ms`, pre-drain script) | `seq 786–1285`, `1,249.96s` | `0` > 3s, max WS `2590.28ms`, drift `-7.61ms`, snapshot `498` fb + `2` pending *(final status of those 2 rows: unknown)* |
+| `npm run benchmark:ws` (`50×30`) | Single-process harness | **PASS** (`1,500/1,500`, P50 `3.021ms`, P95 `4.741ms`, P99 `5.348ms`, max `5.682ms`, `0` defects) |
+| `node scripts/benchmark-db-storage-local.mjs` | Isolated temp schema in `krikbuzz_test` | **PASS** (`25.86 → 23.13 MB/day`, `10.57%` total saved, `32.1%` `balls` index saved, rollback verified; proposed only) |
+| `docker compose` + `caddy validate` | `APP_DOMAIN=krikbuzz.example.local` / unset check | **PASS** (`Valid configuration`, unset exits `1`, zero secrets exposed to Caddy) |
+| `npx playwright test --workers=1` | Disposable temp copy (`os.tmpdir()\kb-pw-verify`, port `3131`) | **PASS — `11/11` (`23.5s`)** *(zero real-repo screenshots modified)* |
 
 ---
 
-## 3. Sustainable AI Commentary Capacity Analysis
+## 3. Cloudflare Neuron Cost Comparison (`eval-ai-commentary.mjs`, Offline Estimates)
 
-From `npm run ai:preflight`:
-- **Delivery cadence:** `2500ms` → `24` balls/min = **`34,560` balls/day**
-- **6-ball batching:** reduces calls by `83.3%` → **`>= 4 RPM / 5,760 RPD`** lower bound *(before retries, partial flushes, moderation, Ask, and summaries)*.
-- **Gemini budget example:** `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500`, `moderation: 6/200`, `ask: 4/140`, `commentary: 4/120`, `summary: 1/40` (`sum == 15/500`, no spare request allowance).
-- **Gemini-only gap:** `remainingGapRpm: 0`, **`remainingGapRpd: 5,640`** → **`2.08%` max daily AI coverage** batched (`0.35%` unbatched).
-- **Optional 3-provider commentary failover chain (`ai.router.ts`, `openai-compatible.client.ts`, `cloudflare.client.ts`, `cloudflare.budget.ts`):** disabled by default (`AI_ROUTING_MODE=primary_only`, `AI_SECONDARY_ENABLED=false`, `CLOUDFLARE_AI_ENABLED=false`). Wired **strictly for allowlisted ball-fact commentary** (never chat, user IDs, or Ask questions). In `failover` mode the chain runs **`Gemini → Groq/OpenAI-compatible → Cloudflare Workers AI → deterministic fallback`**.
-- **Cloudflare Workers AI.** The keyed-v2 probe accepted six of six lines using 163 input tokens and 100 output tokens. With a dedicated 6 RPM, 6,000 RPD and 8,500 neurons per day, the full-batch model projects enough capacity to attempt every delivery. See [assumptions and production checks](AI_COMMENTARY.md).
+| Strategy | Batches/Day | Est. Prompt Tok | Est. Out Tok (Concise / Cons.) | Daily Neurons (Concise / Cons.) | Delta vs Prod (`13,004.8`) | Fits `8,500` Cap (Concise / Cons.) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **Prod baseline (`batch=6`)** | 5,760 | 581.5 (meas.) | 134.0 (meas.) | **13,004.8** | — | No |
+| Compact `batch=4` (`11s` wait) | 8,640 | 282 | 64 / 76 | 9,374.0 / 10,427.2 | −27.9% | No / No |
+| **Compact `batch=6` (`16s` wait)** | 5,760 | 336 | 94 / 112 | **8,484.3** / 9,537.5 | **−34.8%** | **Yes** / No |
+| **Compact `batch=8` (`21s` wait)** | 4,320 | 381 | 124 / 148 | **7,979.4** / 9,032.6 | **−38.6%** | **Yes** / No |
+| Compact `batch=10` (`26s` wait) | 3,456 | 428 | 154 / 184 | 7,687.2 / 8,740.4 | −40.9% | Yes / No |
+| Compact `batch=12` (`31s` wait) | 2,880 | 475 | 184 / 220 | 7,492.4 / 8,545.6 | −42.4% | Yes / No |
+
+> **Honest caveat:** These are offline heuristic token estimates at published Granite rates (`1,542` in / `10,158` out neurons per 1M tokens). Real production coverage depends on actual model token usage and validator acceptance rate — keep `maxPartialRetries = 0` to preserve neuron headroom, and verify with one authorized live probe after merge.
 
 ---
 
-## 4. Exact Render Env Changes & Owner Actions
+## 4. Database Free-Tier Storage Projections & Azure Readiness
 
-1. **Always-on hosting (resolves `seq 9019→9020` sleep gap):** upgrade the Render Web Service from free-sleeping to a non-sleeping plan (or deploy the same single-origin Node 22 build on an always-on host) through **31 January 2027**. After upgrading, run a real **20-minute zero-traffic idle test** (`~480` balls expected, every gap `<= 3s`).
-2. **Optional Render env vars for new local hardening (never commit secrets):**
-   - `SIMULATOR_STALL_THRESHOLD_MS=15000`
-   - `AI_COMMENTARY_MAX_BATCH_SIZE=12`
-   - `REDIS_KEY_PREFIX=krikbuzz:`
-   - `AI_ROUTING_MODE=primary_only` (default) / `failover` (only after supplying secondary provider credentials)
-   - `AI_SECONDARY_ENABLED=false` (set `true` only with `AI_SECONDARY_BASE_URL`, `AI_SECONDARY_API_KEY`, `AI_SECONDARY_MODEL`, `AI_SECONDARY_RPM`, `AI_SECONDARY_RPD`)
-   - `APP_ORIGIN=https://krikbuzz-live-nip0.onrender.com` *(optional — same-origin upgrades now always succeed)*
-   - Ensure `AI_MODERATION_RPM=6`, `AI_MODERATION_RPD=200`, `AI_ASK_RPM=4`, `AI_ASK_RPD=140`, `AI_COMMENTARY_RPM=4`, `AI_COMMENTARY_RPD=120`, `AI_SUMMARY_RPM=1`, `AI_SUMMARY_RPD=40`, `AI_PROVIDER_RPM=15`, `AI_PROVIDER_RPD=500` match your authorized tier.
-3. **Consenting HTTPS mobile device checks:**
-   - **B1 PWA:** Open `https://krikbuzz-live-nip0.onrender.com/matches/demo/scorecard`, wait 5s, enable Airplane Mode, close tab, reopen URL → confirm cached scorecard, timestamp, stale banner, disabled writes.
-   - **B2 Push:** Sign in as disposable fan, tap **Wicket alerts**, grant permission, lock phone, wait for a live wicket → confirm background alert arrives and tapping opens `/matches/demo/commentary?seq=N`.
-   - **B3 Voice Ask:** Open `/matches/demo/ask`, test **EN (`en-IN`)** and **HI (`hi-IN`)** mic, verify editable transcript before Send, Cancel, mic denial, and optional TTS playback.
-4. **Opt-in public mutation verification plan (NOT executed automatically):**
-   - Run only with explicit approval: `powershell -NoProfile -File .\scripts\post-deploy-verify.ps1 -BaseUrl "https://krikbuzz-live-nip0.onrender.com" -AllowedHosts "krikbuzz-live-nip0.onrender.com" -AllowMutations -RunBenchmark` (creates disposable `smoke-*@krikbuzz.test` fan accounts verifying signup `201`, login `200`, fan `/simulate` `403`, prediction `201`/`409`, chat `422` without leak, and independent `5/10s` `429` window).
-5. **Secret hygiene:** If any prior DB password was ever pasted in an earlier chat session, rotate it privately in Supabase and update `DATABASE_URL` on Render + local `backend/.env`.
+- **Scope included vs excluded:** Storage measurements cover **`balls` + `ball_commentary` heaps and indexes only** (`3,456` synthetic rows scaled `10×` to `34,560`/day). Excluded: `match_cycles` (~144/day), `innings` (~288/day), `innings_summaries` (~288/day), `predictions`/`chat_messages` (fan-activity dependent), `users`, `push_subscriptions`, and PostgreSQL WAL/bloat/autovacuum overhead.
+- **Current Supabase free tier (500 MB):** **`25.86 MB/day`** (`181.02 MB` / 7d, `775.78 MB` / 30d, `1,551.56 MB` / 60d → **`~19.3` days** before overhead).
+- **After reviewed `003_drop_duplicate_ball_indexes.sql.proposed` (rollback verified on isolated temp schema; NOT applied to public/prod):** **`23.13 MB/day`** (`161.88 MB` / 7d, `693.75 MB` / 30d, `1,387.50 MB` / 60d → **`~21.6` days**, **`10.57%` total saved**, `balls` index bytes `892,928 → 606,208` = `32.1%` saved). `EXPLAIN` plans switched cleanly from `idx_balls_match_seq` / `idx_balls_innings_order` to unique constraint indexes `balls_match_id_seq_key` / `balls_innings_id_over_number_delivery_index_key`.
+- **Docker container verification (local `krikbuzz-live:local-verify`, `367.77 MB`):** Non-root `krikbuzz` (`uid=100`), `0` forbidden files/secrets in image, Compose YAML valid with env override, non-local plain-TCP `DATABASE_URL` rejected, Redis AOF persisted across restart, `/api/health` + `/api/health/ready` + `/ws` contiguous across restart (`[1, 2] → [3, 4]`), graceful `SIGTERM` exit code **`0`** in **`372ms`** (down from `10,143ms` / exit `1`).
+- **Azure for Students (30 Dec 2026+):** Official offer provides `$100` credit / 12 months (no card, spending limit enabled), `750 hrs/mo` Linux VM on **`Standard_B1s`**, **`B2ats_v2`**, or **`B2pts_v2`** (note: **`Standard_B1ms` is NOT a free VM SKU**), and `750 hrs/mo` PostgreSQL Flexible Server **`Standard_B1ms`** (`32 GB` data + `32 GB` backup, HA disabled → **`~1,383 days`** at `23.13 MB/day` for `balls` + `ball_commentary` excluding other tables/WAL). Ready templates: `Dockerfile`, `.dockerignore`, `docker-compose.azure.yml`, `deploy/Caddyfile`. Remember to monitor Standard Public IP and Managed Disk charges and **deallocate** unused VMs.

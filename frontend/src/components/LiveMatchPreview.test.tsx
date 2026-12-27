@@ -29,6 +29,7 @@ function makeScorecard(lastSeq: number, runs: number, batterRuns: number, batter
   return {
     matchId: 'demo',
     cycleId: 'cycle-1',
+    cycleNumber: 1,
     title: 'Mumbai Mariners vs Bengaluru Blaze (Simulated Demo)',
     status: 'live',
     inningsNumber: 1,
@@ -611,6 +612,7 @@ describe('LiveMatchPreview throttled scorecard reconciliation (Part A #2)', () =
           JSON.stringify({
             ...makeScorecard(1, 4, 4),
             cycleId: 'cycle-2',
+            cycleNumber: 2,
             wickets: 0,
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -712,5 +714,138 @@ describe('LiveMatchPreview throttled scorecard reconciliation (Part A #2)', () =
       expect(screen.getByLabelText('0/0')).toBeInTheDocument();
     });
     expect(screen.queryByLabelText('170/4')).not.toBeInTheDocument();
+  });
+
+  it('shows Updating crease instead of stale batter while stream leads snapshot, and retries when older response does not satisfy pending seq', async () => {
+    mockStreamState = { ...mockStreamState, lastSeq: 10, latestBall: null };
+    let scorecardCalls = 0;
+    let resolveSecond: ((r: Response) => void) | null = null;
+    let resolveThird: ((r: Response) => void) | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes('/scorecard')) {
+        scorecardCalls += 1;
+        if (scorecardCalls === 1) {
+          return Promise.resolve(
+            new Response(JSON.stringify(makeScorecard(10, 20, 12)), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (scorecardCalls === 2) {
+          return new Promise<Response>((res) => {
+            resolveSecond = res;
+          });
+        }
+        return new Promise<Response>((res) => {
+          resolveThird = res;
+        });
+      }
+      if (url.includes('/commentary')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ matchId: 'demo', cycleId: 'cycle-1', items: [], nextBeforeSeq: null }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/leaderboard')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ matchId: 'demo', cycleNumber: 1, leaderboard: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/chat')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ messages: [], nextCursor: null }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/summaries')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ summaries: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ enabled: false, publicKey: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    const { rerender } = renderPreview();
+    await waitFor(() => expect(screen.getByLabelText('20/1')).toBeInTheDocument());
+
+    // Stream advances to seq 12 wicket -> score shows 20/2 immediately, crease shows Updating crease
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 12,
+      latestBall: {
+        type: 'ball',
+        matchId: 'demo',
+        seq: 12,
+        cycleId: 'cycle-1',
+        inningsNumber: 1,
+        overNumber: 1,
+        legalBallCount: 5,
+        isWicket: true,
+        score: {
+          inningsNumber: 1,
+          totalRuns: 20,
+          wickets: 2,
+          legalBalls: 11,
+          overs: '1.5',
+          runRate: 10.91,
+        },
+      },
+    };
+    rerender(
+      <AuthProvider>
+        <MatchUiProvider>
+          <BrowserRouter>
+            <LiveMatchPreview matchId="demo" />
+          </BrowserRouter>
+        </MatchUiProvider>
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('20/2')).toBeInTheDocument();
+      expect(screen.getByText(/Updating crease/i)).toBeInTheDocument();
+    });
+    expect(scorecardCalls).toBe(2);
+
+    // Delayed response #2 returns ONLY seq 11 (< pending seq 12) -> MUST NOT clear pending refresh!
+    await act(async () => {
+      resolveSecond?.(
+        new Response(JSON.stringify(makeScorecard(11, 20, 12)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(scorecardCalls).toBe(3), { timeout: 2500 });
+
+    await act(async () => {
+      resolveThird?.(
+        new Response(JSON.stringify({ ...makeScorecard(12, 20, 12), wickets: 2 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(screen.queryByText(/Updating crease/i)).not.toBeInTheDocument());
   });
 });

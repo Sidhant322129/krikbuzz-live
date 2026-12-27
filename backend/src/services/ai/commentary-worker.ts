@@ -30,6 +30,14 @@ export interface CommentaryWorkerOptions {
   pollIntervalMs?: number;
 }
 
+export interface RollingLatencySummary {
+  count: number;
+  p50: number;
+  p95: number;
+  p99: number;
+  max: number;
+}
+
 export interface CommentaryWorkerMetrics {
   batchesProcessed: number;
   partialBatchesProcessed: number;
@@ -58,6 +66,22 @@ export interface CommentaryWorkerMetrics {
   maxGenerationLatencyMs: number;
   avgDeliveryToCommentaryDelayMs: number;
   maxDeliveryToCommentaryDelayMs: number;
+  /** Live delivery-to-commentary delay (deliveries <= 60s old when persisted). */
+  avgLiveDelayMs: number;
+  maxLiveDelayMs: number;
+  liveDeliveriesProcessed: number;
+  /** Historical recovery delay (deliveries > 60s old when persisted, e.g. post-sleep/restart). */
+  avgRecoveryDelayMs: number;
+  maxRecoveryDelayMs: number;
+  recoveryDeliveriesProcessed: number;
+  rolling5mGenLatency: RollingLatencySummary;
+  rolling15mGenLatency: RollingLatencySummary;
+  rolling5mLiveDelay: RollingLatencySummary;
+  rolling15mLiveDelay: RollingLatencySummary;
+  /** Current oldest pending delivery age in PostgreSQL (drops back to 0 once backlog drains). */
+  currentOldestPendingAgeMs: number;
+  /** Lifetime high-water mark of oldest pending age seen by this process. */
+  lifetimeMaxBacklogAgeMs: number;
   maxBacklogAgeMs: number;
   aiCoveragePct: number;
   aiCoveragePctPersisted: number;
@@ -98,6 +122,8 @@ function rowToContext(row: CommentaryRow): CommentaryContext {
     batterRuns: row.batter_runs,
     extraRuns: row.extra_runs,
     extraType: row.extra_type,
+    secondaryExtraType: row.secondary_extra_type ?? 'none',
+    secondaryExtraRuns: row.secondary_extra_runs ?? 0,
     totalRuns: row.total_runs,
     isWicket: row.is_wicket,
     wicketType: row.wicket_type,
@@ -153,13 +179,60 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   let failedDeliveries = 0;
   let missingCommentary = 0;
   let quotaRejections = 0;
+  const RECOVERY_AGE_THRESHOLD_MS = 60_000;
+  const MAX_ROLLING_SAMPLES = 512;
+  const FIVE_MIN_MS = 5 * 60_000;
+  const FIFTEEN_MIN_MS = 15 * 60_000;
   let genLatencySumMs = 0;
   let genLatencySamples = 0;
   let maxGenLatencyMs = 0;
   let delaySumMs = 0;
   let delaySamples = 0;
   let maxDelayMs = 0;
+  let liveDelaySumMs = 0;
+  let liveDelaySamples = 0;
+  let maxLiveDelayMs = 0;
+  let recoveryDelaySumMs = 0;
+  let recoveryDelaySamples = 0;
+  let maxRecoveryDelayMs = 0;
+  let currentOldestPendingAgeMs = 0;
   let maxBacklogAgeMs = 0;
+  const genLatencyWindow: Array<{ tsMs: number; valMs: number }> = [];
+  const liveDelayWindow: Array<{ tsMs: number; valMs: number }> = [];
+
+  function pushWindowSample(
+    buf: Array<{ tsMs: number; valMs: number }>,
+    tsMs: number,
+    valMs: number,
+  ): void {
+    buf.push({ tsMs, valMs });
+    if (buf.length > MAX_ROLLING_SAMPLES) buf.shift();
+    const cutoff = tsMs - FIFTEEN_MIN_MS;
+    while (buf.length > 0 && buf[0]!.tsMs < cutoff) buf.shift();
+  }
+
+  function summarizeWindow(
+    buf: ReadonlyArray<{ tsMs: number; valMs: number }>,
+    windowMs: number,
+    nowMs: number,
+  ): RollingLatencySummary {
+    const cutoff = nowMs - windowMs;
+    const vals: number[] = [];
+    for (const s of buf) {
+      if (s.tsMs >= cutoff) vals.push(s.valMs);
+    }
+    if (vals.length === 0) return { count: 0, p50: 0, p95: 0, p99: 0, max: 0 };
+    vals.sort((a, b) => a - b);
+    const pick = (p: number) =>
+      vals[Math.min(vals.length - 1, Math.max(0, Math.ceil(vals.length * p) - 1))]!;
+    return {
+      count: vals.length,
+      p50: Math.round(pick(0.5)),
+      p95: Math.round(pick(0.95)),
+      p99: Math.round(pick(0.99)),
+      max: Math.round(vals[vals.length - 1]!),
+    };
+  }
 
   async function processGroup(rows: CommentaryRow[], leaseToken: string): Promise<number> {
     if (rows.length === 0) return 0;
@@ -191,6 +264,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         genLatencySumMs += lat;
         genLatencySamples += 1;
         if (lat > maxGenLatencyMs) maxGenLatencyMs = lat;
+        pushWindowSample(genLatencyWindow, Date.now(), lat);
       }
     }
 
@@ -237,6 +311,16 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
           delaySumMs += delay;
           delaySamples += 1;
           if (delay > maxDelayMs) maxDelayMs = delay;
+          if (delay > RECOVERY_AGE_THRESHOLD_MS) {
+            recoveryDelaySumMs += delay;
+            recoveryDelaySamples += 1;
+            if (delay > maxRecoveryDelayMs) maxRecoveryDelayMs = delay;
+          } else {
+            liveDelaySumMs += delay;
+            liveDelaySamples += 1;
+            if (delay > maxLiveDelayMs) maxLiveDelayMs = delay;
+            pushWindowSample(liveDelayWindow, nowMs, delay);
+          }
         }
         options.onCommentaryReady?.({
           type: 'commentary_ready',
@@ -266,6 +350,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
     if (options.repository.getPendingBacklogState) {
       const backlog = await options.repository.getPendingBacklogState(options.matchId);
       pendingDeliveries = backlog.pendingCount;
+      currentOldestPendingAgeMs = backlog.pendingCount > 0 ? backlog.oldestPendingAgeMs : 0;
       if (backlog.oldestPendingAgeMs > maxBacklogAgeMs) {
         maxBacklogAgeMs = backlog.oldestPendingAgeMs;
       }
@@ -304,10 +389,12 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
 
       const leaseToken = crypto.randomBytes(6).toString('hex');
       const claimLimit = forceFlush ? batchSize : effectiveBatchSize;
+      const prioritizeLive = !forceFlush && currentOldestPendingAgeMs > RECOVERY_AGE_THRESHOLD_MS;
       const claimed = await options.repository.claimPendingCommentary(
         options.matchId,
         claimLimit,
         leaseToken,
+        prioritizeLive ? { liveFirst: true } : undefined,
       );
       if (claimed.length === 0) {
         consecutiveErrors = 0;
@@ -435,6 +522,19 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         avgDeliveryToCommentaryDelayMs:
           delaySamples > 0 ? Math.round(delaySumMs / delaySamples) : 0,
         maxDeliveryToCommentaryDelayMs: Math.round(maxDelayMs),
+        avgLiveDelayMs: liveDelaySamples > 0 ? Math.round(liveDelaySumMs / liveDelaySamples) : 0,
+        maxLiveDelayMs: Math.round(maxLiveDelayMs),
+        liveDeliveriesProcessed: liveDelaySamples,
+        avgRecoveryDelayMs:
+          recoveryDelaySamples > 0 ? Math.round(recoveryDelaySumMs / recoveryDelaySamples) : 0,
+        maxRecoveryDelayMs: Math.round(maxRecoveryDelayMs),
+        recoveryDeliveriesProcessed: recoveryDelaySamples,
+        rolling5mGenLatency: summarizeWindow(genLatencyWindow, FIVE_MIN_MS, Date.now()),
+        rolling15mGenLatency: summarizeWindow(genLatencyWindow, FIFTEEN_MIN_MS, Date.now()),
+        rolling5mLiveDelay: summarizeWindow(liveDelayWindow, FIVE_MIN_MS, Date.now()),
+        rolling15mLiveDelay: summarizeWindow(liveDelayWindow, FIFTEEN_MIN_MS, Date.now()),
+        currentOldestPendingAgeMs: Math.round(currentOldestPendingAgeMs),
+        lifetimeMaxBacklogAgeMs: Math.round(maxBacklogAgeMs),
         maxBacklogAgeMs: Math.round(maxBacklogAgeMs),
         aiCoveragePct: denom > 0 ? Number(((totalGenerated * 100) / denom).toFixed(2)) : 0,
         aiCoveragePctPersisted:

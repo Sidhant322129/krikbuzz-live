@@ -28,6 +28,7 @@ export interface FullScorecardResponse {
   cycleId: string | null;
   cycleNumber: number;
   oversPerInnings: number;
+  maxWickets?: number;
   inningsNumber: number;
   totalRuns: number;
   wickets: number;
@@ -140,6 +141,11 @@ interface CycleBallRow {
 interface CacheEntry {
   cycleId: string | null;
   lastSeq: number;
+  inningsNumber: number;
+  status: string;
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  currentBowlerId: string | null;
   hasAuthoritativeState?: boolean;
   data: Omit<FullScorecardResponse, 'recentBalls'>;
   recentBalls?: PersistedBall[];
@@ -399,6 +405,15 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
         : currentState.lastSeq === match.lastSeq),
     );
 
+    const homeSquad = squadByTeam.get(homeTeam.id) ?? [];
+    const awaySquad = squadByTeam.get(awayTeam.id) ?? [];
+    const squadDerivedMaxWickets =
+      homeSquad.length >= 2 && awaySquad.length >= 2
+        ? Math.min(10, homeSquad.length - 1, awaySquad.length - 1)
+        : 10;
+    const resolvedMaxWickets = currentState?.config.maxWickets ?? squadDerivedMaxWickets;
+    const ballsPerOver = currentState?.config.ballsPerOver ?? 6;
+
     const innings: ScorecardInnings[] = inningsRes.rows.map((inn) => {
       const useAuthoritativeState =
         inn.status === 'live' &&
@@ -417,8 +432,8 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
         persistedLegalBalls: inn.legal_balls,
         targetRuns: inn.target_runs,
         balls: ballsByInnings.get(inn.id) ?? [],
-        ballsPerOver: currentState?.config.ballsPerOver ?? 6,
-        ...(currentState?.config.maxWickets ? { maxWickets: currentState.config.maxWickets } : {}),
+        ballsPerOver,
+        maxWickets: resolvedMaxWickets,
         ...(useAuthoritativeState && currentState
           ? {
               strikerId: currentState.currentInnings.strikerId,
@@ -438,7 +453,13 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
       secondInnings && derivedTarget !== null
         ? calculateRequiredRunRate(derivedTarget, secondInnings.totalRuns, remainingLegalBalls)
         : null;
-    const result = computeScorecardResult(firstInnings, secondInnings, match.oversPerInnings);
+    const result = computeScorecardResult(
+      firstInnings,
+      secondInnings,
+      match.oversPerInnings,
+      ballsPerOver,
+      resolvedMaxWickets,
+    );
     const ballsByInningsNum = new Map<number, ScorecardBallInput[]>();
     for (const innRow of inningsRes.rows) {
       ballsByInningsNum.set(innRow.innings_number, ballsByInnings.get(innRow.id) ?? []);
@@ -454,6 +475,7 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
 
     const data: Omit<FullScorecardResponse, 'recentBalls'> = {
       ...base,
+      maxWickets: resolvedMaxWickets,
       homeTeam,
       awayTeam,
       targetRuns: derivedTarget,
@@ -472,7 +494,13 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
       recentBalls: PersistedBall[],
     ): Promise<FullScorecardResponse> {
       const cached = cache.get(match.id);
-      if (cached && cached.cycleId === match.currentCycleId && cached.lastSeq === match.lastSeq) {
+      if (
+        cached &&
+        cached.cycleId === match.currentCycleId &&
+        cached.lastSeq === match.lastSeq &&
+        cached.inningsNumber === match.inningsNumber &&
+        cached.status === match.status
+      ) {
         return {
           ...cached.data,
           recentBalls,
@@ -483,6 +511,11 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
       cache.set(match.id, {
         cycleId: match.currentCycleId,
         lastSeq: match.lastSeq,
+        inningsNumber: match.inningsNumber,
+        status: match.status,
+        strikerId: null,
+        nonStrikerId: null,
+        currentBowlerId: null,
         data: built.data,
         recentBalls: built.recentBalls,
       });
@@ -500,12 +533,20 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
           return null;
         }
         const match = mapMatchRow(row);
+        const curStrikerId = row.current_state?.currentInnings.strikerId ?? null;
+        const curNonStrikerId = row.current_state?.currentInnings.nonStrikerId ?? null;
+        const curBowlerId = row.current_state?.currentInnings.currentBowlerId ?? null;
 
         const cached = cache.get(match.id);
         if (
           cached &&
           cached.cycleId === match.currentCycleId &&
           cached.lastSeq === match.lastSeq &&
+          cached.inningsNumber === match.inningsNumber &&
+          cached.status === match.status &&
+          cached.strikerId === curStrikerId &&
+          cached.nonStrikerId === curNonStrikerId &&
+          cached.currentBowlerId === curBowlerId &&
           cached.recentBalls !== undefined &&
           (cached.hasAuthoritativeState || !row.current_state)
         ) {
@@ -522,6 +563,11 @@ export function createScorecardRepository(pool: PgPool): ScorecardRepository {
         cache.set(match.id, {
           cycleId: match.currentCycleId,
           lastSeq: match.lastSeq,
+          inningsNumber: match.inningsNumber,
+          status: match.status,
+          strikerId: curStrikerId,
+          nonStrikerId: curNonStrikerId,
+          currentBowlerId: curBowlerId,
           hasAuthoritativeState: Boolean(row.current_state),
           data: built.data,
           recentBalls: built.recentBalls,

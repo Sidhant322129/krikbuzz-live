@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../context/AuthContext';
@@ -64,15 +64,19 @@ describe('AskTheMatchPanel voice input (B3)', () => {
 
     // 2. Permission denied shows clear fallback message
     await user.click(screen.getByRole('button', { name: 'Ask with voice' }));
-    instances[1]?.onerror?.({ error: 'not-allowed' });
+    act(() => {
+      instances[1]?.onerror?.({ error: 'not-allowed' });
+    });
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/microphone permission denied/i);
     });
 
     // 3. Transcript populates input and waits for explicit user confirmation
     await user.click(screen.getByRole('button', { name: 'Ask with voice' }));
-    instances[2]?.onresult?.({
-      results: [[{ transcript: 'Who is the top scorer?' }]],
+    act(() => {
+      instances[2]?.onresult?.({
+        results: [[{ transcript: 'Who is the top scorer?' }]],
+      });
     });
     await waitFor(() => {
       expect(screen.getByLabelText('Ask a factual question about the match')).toHaveValue(

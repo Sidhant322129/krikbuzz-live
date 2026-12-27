@@ -92,7 +92,7 @@ powershell -NoProfile -File scripts/post-deploy-verify.ps1 `
 ```
 It sequentially executes `scripts/deploy-preflight.mjs`, `scripts/smoke-public.mjs` (`redirect: 'error'`), `scripts/verify-deployed-browser.mjs` (guest nav across `320, 360, 390, 430, 768, 1024, 1440px`, Match Time Machine, offline PWA scorecard with zero `/api` cached), and optionally `scripts/benchmark-ws-remote.mjs` (`50×30`). See [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md) for the full preflight checklist, `seq 9019→9020` sleep-gap analysis, and secondary AI provider setup.
 
-Or run individual checks directly:
+# Or run individual checks directly:
 ```powershell
 npm run ai:preflight
 npm run deploy:preflight
@@ -106,3 +106,19 @@ curl.exe -sS https://<domain>/api/matches/demo/scorecard
 # - Confirm offline PWA reload after online visit
 # - Confirm Voice Ask (en-IN, hi-IN) and Web Push (once VAPID_SUBJECT is set) on consenting HTTPS phone
 ```
+
+## 7. Future Zero-Additional-Cost Azure for Students Readiness (NOT Deployed — 30 Dec 2026+)
+
+Repository templates prepared for cutover once academic credits activate (**do not deploy or retire Render/Supabase until independently verified**):
+- `Dockerfile` & `.dockerignore`: multi-stage Node 22 Alpine image running as non-root `krikbuzz` user with `/api/health` `HEALTHCHECK`.
+- `docker-compose.azure.yml`: `app` + persistent AOF `redis` (preserves daily Cloudflare neuron budget across container restarts) + `caddy` TLS reverse proxy (auto-HTTPS + native `/ws` WebSocket forwarding; requires explicit `APP_DOMAIN` host var and never receives `backend.env` secrets).
+- `deploy/Caddyfile`: reverse proxy template parameterized by `{$APP_DOMAIN}`.
+- **Optional custom database CA mount:** If connecting to a PostgreSQL server requiring a custom CA certificate, mount it read-only into `app` (`volumes: - /etc/krikbuzz/db-ca.crt:/etc/krikbuzz/db-ca.crt:ro`) and set `SUPABASE_CA_CERT_PATH=/etc/krikbuzz/db-ca.crt`. Always keep strict TLS verification enabled (`rejectUnauthorized: true`).
+- `backend/src/db/migrations/003_drop_duplicate_ball_indexes.sql.proposed` + `.rollback.sql.proposed`: reviewed duplicate-index optimization (benchmarked strictly on isolated `krikbuzz_test`: `26.02 → 23.28 MB/day`, `10.51%` total saved, `31.8%` `balls` index saved; never auto-applied).
+
+### Key Azure for Students Cost Controls (Verify in Portal Before Provisioning)
+- **Account terms:** $100 USD credit / 12 months, no credit card required, spending limit enabled (subscription disables on exhaustion unless manually upgraded to Pay-As-You-Go).
+- **12-month free services (official Microsoft Azure for Students terms — verify in portal before provisioning):** `750 hrs/mo` Linux VM on **`Standard_B1s`**, **`B2ats_v2`** (AMD), or **`B2pts_v2`** (Arm), plus `750 hrs/mo` Azure Database for PostgreSQL Flexible Server **`Standard_B1ms`** (1 vCore, 2 GiB RAM, `<= 32 GB` data + `32 GB` backup; **keep High Availability disabled**). **`Standard_B1ms` is NOT a free VM SKU** — do not provision a B1ms VM expecting free-service eligibility.
+- **Hidden credit drains to watch:** Standard Public IPs carry hourly charges when provisioned/attached (delete unused IPs); Managed Disks beyond free allowances draw credit even when a VM is stopped (**deallocate**, do not only stop, when idle).
+- **Blue/green cutover:** Keep existing Supabase as temporary database fallback while testing Azure VM; cut DNS/submitted URL only after running `scripts/post-deploy-verify.ps1` and a 20-minute idle simulator test.
+- **Archival policy design (optional, never auto-run):** At `23.28 MB/day`, Azure PostgreSQL `32 GB` holds `~1,375` continuous days vs Supabase 500 MB free (`~21.5` days after dropping duplicate indexes). If retaining Supabase long-term, export old completed `match_cycles` + `balls` + `ball_commentary` to compressed JSON/object storage before any owner-approved retention prune so Match Time Machine links remain restorable.

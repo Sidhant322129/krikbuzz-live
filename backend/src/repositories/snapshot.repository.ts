@@ -265,7 +265,12 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
       const bowlingTeam = teamById.get(anchor.bowling_team_id) ?? awayTeam;
       const battingSquad = squadByTeam.get(anchor.batting_team_id) ?? [];
       const bowlingSquad = squadByTeam.get(anchor.bowling_team_id) ?? [];
-      const maxWickets = battingSquad.length >= 2 ? Math.min(10, battingSquad.length - 1) : 10;
+      const maxWickets =
+        battingSquad.length >= 2 && bowlingSquad.length >= 2
+          ? Math.min(10, battingSquad.length - 1, bowlingSquad.length - 1)
+          : battingSquad.length >= 2
+            ? Math.min(10, battingSquad.length - 1)
+            : 10;
 
       // Determine historical completion strictly from deliveries committed through `seq`
       // — never from live match status or future deliveries.
@@ -339,6 +344,8 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
             batterRuns: anchor.batter_runs,
             extraRuns: anchor.extra_runs,
             extraType: anchor.extra_type,
+            secondaryExtraType: anchor.secondary_extra_type ?? 'none',
+            secondaryExtraRuns: anchor.secondary_extra_runs ?? 0,
             totalRuns: anchor.total_runs,
             isWicket: anchor.is_wicket,
             wicketType: anchor.wicket_type,

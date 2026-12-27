@@ -12,6 +12,8 @@ interface AtTheCreaseCardProps {
   currentPartnership: ScorecardPartnership | null;
   /** Authoritative striker ID; never infer striker from array index. */
   strikerId?: string | null;
+  /** True while stream leads REST snapshot and active crease figures are syncing. */
+  creaseUpdating?: boolean;
   isLive?: boolean;
   layout?: 'vertical' | 'horizontal';
   headerAction?: ReactNode;
@@ -36,6 +38,7 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
   currentBowler,
   currentPartnership,
   strikerId = null,
+  creaseUpdating = false,
   isLive = true,
   layout = 'vertical',
   headerAction,
@@ -74,7 +77,9 @@ export const AtTheCreaseCard = memo(function AtTheCreaseCard({
 
       {currentBatters.length === 0 && !currentBowler ? (
         <p className="py-3 text-xs text-[var(--kb-text-muted)]">
-          Batter and bowler figures appear once the first ball is bowled.
+          {creaseUpdating
+            ? 'Updating crease — syncing latest batters, bowler & partnership…'
+            : 'Batter and bowler figures appear once the first ball is bowled.'}
         </p>
       ) : isHorizontal ? (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">

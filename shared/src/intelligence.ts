@@ -80,6 +80,7 @@ export const askIntentSchema = z.enum([
   'batting_team',
   'bowling_team',
   'boundary_count',
+  'extras',
   'last_over',
   'last_delivery',
   'last_n_balls_summary',

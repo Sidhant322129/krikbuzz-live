@@ -1,0 +1,11 @@
+-- ROLLBACK (NOT YET APPLIED): Restores the two duplicate B-tree indexes dropped by
+-- 003_drop_duplicate_ball_indexes.sql.proposed if ever needed.
+-- NOTE: In PostgreSQL production, prefer CREATE INDEX CONCURRENTLY outside a transaction block.
+--
+-- DO NOT APPLY without explicit user approval.
+
+CREATE INDEX IF NOT EXISTS idx_balls_match_seq
+  ON public.balls (match_id, seq);
+
+CREATE INDEX IF NOT EXISTS idx_balls_innings_order
+  ON public.balls (innings_id, over_number, delivery_index);

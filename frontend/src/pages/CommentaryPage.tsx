@@ -159,6 +159,9 @@ export function CommentaryPage() {
               currentBatters={ctx.currentBatters}
               currentBowler={ctx.currentBowler}
               currentPartnership={ctx.currentPartnership}
+              strikerId={ctx.strikerId}
+              creaseUpdating={ctx.creaseUpdating}
+              isLive={ctx.activeInningsData?.status === 'live'}
             />
 
             {lastCompletedOver && (

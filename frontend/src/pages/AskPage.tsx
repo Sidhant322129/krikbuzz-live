@@ -53,7 +53,7 @@ export function AskPage() {
               </p>
               <p className="kb-num mt-1 text-xs text-[var(--kb-hero-muted)]">
                 CRR {ctx.runRate.toFixed(2)}
-                {ctx.snapshot.targetRuns ? ` · Target ${ctx.snapshot.targetRuns}` : ''}
+                {ctx.targetRuns !== null ? ` · Target ${ctx.targetRuns}` : ''}
               </p>
             </section>
 
@@ -63,6 +63,7 @@ export function AskPage() {
               currentBowler={ctx.currentBowler}
               currentPartnership={ctx.currentPartnership}
               strikerId={ctx.strikerId}
+              creaseUpdating={ctx.creaseUpdating}
               isLive={ctx.activeInningsData?.status === 'live'}
             />
 

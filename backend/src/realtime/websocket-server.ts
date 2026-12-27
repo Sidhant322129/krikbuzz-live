@@ -188,8 +188,30 @@ export function attachWebSocketServer(options: AttachWebSocketOptions): Realtime
         }
         registry.unregister(conn);
       }
+      for (const ws of wss.clients) {
+        try {
+          ws.close(1001, 'Server shutting down');
+        } catch {
+          ws.terminate();
+        }
+      }
+      const terminateTimer = setTimeout(() => {
+        for (const ws of wss.clients) {
+          ws.terminate();
+        }
+      }, 250);
+      terminateTimer.unref?.();
       await new Promise<void>((resolve) => {
-        wss.close(() => resolve());
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(terminateTimer);
+          resolve();
+        };
+        const safety = setTimeout(finish, 1000);
+        safety.unref?.();
+        wss.close(() => finish());
       });
     },
   };

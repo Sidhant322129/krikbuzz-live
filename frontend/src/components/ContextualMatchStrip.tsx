@@ -18,6 +18,8 @@ export function ContextualMatchStrip({ showBackToLive = true }: { showBackToLive
     overs,
     runRate,
     runsNeeded,
+    targetRuns,
+    remainingLegalBalls,
     badge,
     recentBalls,
   } = useMatchSession();
@@ -44,9 +46,9 @@ export function ContextualMatchStrip({ showBackToLive = true }: { showBackToLive
         <span className="kb-num hidden text-xs text-[var(--kb-text-muted)] sm:inline">
           · RR {runRate.toFixed(2)}
         </span>
-        {runsNeeded !== null && snapshot.targetRuns && (
+        {runsNeeded !== null && targetRuns !== null && (
           <span className="hidden text-xs font-bold text-[var(--kb-four-text)] md:inline">
-            · Need {runsNeeded} off {snapshot.remainingLegalBalls ?? '—'}
+            · Need {runsNeeded} off {remainingLegalBalls}
           </span>
         )}
         {lastChip && (

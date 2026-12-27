@@ -190,7 +190,10 @@ export function estimateDailyCloudflareCoverage({
     rpm * 1440,
     Math.ceil(deliveriesPerDay / batchSize),
   );
-  const projectedAcceptedBalls = Math.min(deliveriesPerDay, safeMaxBatchesPerDay * acceptedCount);
+  const projectedAcceptedBalls = Math.min(
+    deliveriesPerDay,
+    Math.floor(safeMaxBatchesPerDay * acceptedCount),
+  );
   const fullTierMaxBatchesPerDay = neuronsPerBatch > 0 ? Math.floor(10_000 / neuronsPerBatch) : 0;
   const safeBallsPerDay = Math.min(deliveriesPerDay, safeMaxBatchesPerDay * batchSize);
   const fullTierBallsPerDay = fullTierMaxBatchesPerDay * batchSize;

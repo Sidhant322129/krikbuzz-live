@@ -44,7 +44,10 @@ export interface SimulatorStatusSnapshot {
   readonly lastBallAgeMs: number | null;
   readonly lastGapMs: number | null;
   readonly maxObservedGapMs: number;
+  readonly maxActiveGapMs: number;
   readonly gapsOverThreshold: number;
+  readonly activeGapsOverThreshold: number;
+  readonly downtimeGaps: number;
   readonly gapThresholdMs: number;
   readonly totalTicks: number;
   readonly totalCommitted: number;
@@ -52,11 +55,20 @@ export interface SimulatorStatusSnapshot {
   readonly lastLeaseWaitMs: number | null;
   readonly maxLeaseWaitMs: number;
   readonly lastDbMs: number | null;
+  readonly p50DbMs: number;
+  readonly p95DbMs: number;
+  readonly p99DbMs: number;
   readonly maxDbMs: number;
   readonly lastTickDurationMs: number | null;
+  readonly p50TickDurationMs: number;
   readonly p95TickDurationMs: number;
+  readonly p99TickDurationMs: number;
   readonly maxTickDurationMs: number;
   readonly lastWakeLagMs: number | null;
+  readonly p50SchedulingDelayMs: number;
+  readonly p95SchedulingDelayMs: number;
+  readonly p99SchedulingDelayMs: number;
+  readonly maxSchedulingDelayMs: number;
   readonly maxWakeLagMs: number;
   readonly consecutiveFailures: number;
   readonly lastErrorCode: string | null;
@@ -101,7 +113,10 @@ export function createMatchSimulatorService(
   let lastCommittedSeq: number | null = null;
   let lastGapMs: number | null = null;
   let maxObservedGapMs = 0;
+  let maxActiveGapMs = 0;
   let gapsOverThreshold = 0;
+  let activeGapsOverThreshold = 0;
+  let downtimeGaps = 0;
   let totalTicks = 0;
   let totalCommitted = 0;
   let notDueRetries = 0;
@@ -109,19 +124,27 @@ export function createMatchSimulatorService(
   let maxLeaseWaitMs = 0;
   let lastDbMs: number | null = null;
   let maxDbMs = 0;
+  const MAX_TIMING_SAMPLES = 128;
+  const dbSamplesMs: number[] = [];
   let lastTickDurationMs: number | null = null;
   let maxTickDurationMs = 0;
   const tickSamplesMs: number[] = [];
+  const wakeLagSamplesMs: number[] = [];
   let expectedWakeAtMs: number | null = null;
   let lastWakeLagMs: number | null = null;
   let maxWakeLagMs = 0;
   let lastErrorCode: string | null = null;
 
-  function computeP95(samples: readonly number[]): number {
+  function computePercentile(samples: readonly number[], percentile: number): number {
     if (samples.length === 0) return 0;
     const sorted = [...samples].sort((a, b) => a - b);
-    const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * percentile) - 1));
     return sorted[idx]!;
+  }
+
+  function pushSample(buf: number[], val: number): void {
+    buf.push(val);
+    if (buf.length > MAX_TIMING_SAMPLES) buf.shift();
   }
 
   function computeStalled(nowMs: number = Date.now()): boolean {
@@ -168,6 +191,7 @@ export function createMatchSimulatorService(
       if (expectedWakeAtMs !== null) {
         const lagMs = Math.max(0, Math.round(performance.now() - expectedWakeAtMs));
         lastWakeLagMs = lagMs;
+        pushSample(wakeLagSamplesMs, lagMs);
         if (lagMs > maxWakeLagMs) maxWakeLagMs = lagMs;
       }
       void executeScheduledTick();
@@ -187,8 +211,7 @@ export function createMatchSimulatorService(
       const tickMs = Math.max(0, Math.round(performance.now() - tickStart));
       lastTickDurationMs = tickMs;
       if (tickMs > maxTickDurationMs) maxTickDurationMs = tickMs;
-      tickSamplesMs.push(tickMs);
-      if (tickSamplesMs.length > 64) tickSamplesMs.shift();
+      pushSample(tickSamplesMs, tickMs);
       if (typeof result.leaseWaitMs === 'number') {
         const lw = Math.max(0, Math.round(result.leaseWaitMs));
         lastLeaseWaitMs = lw;
@@ -197,6 +220,7 @@ export function createMatchSimulatorService(
       if (typeof result.dbDurationMs === 'number') {
         const db = Math.max(0, Math.round(result.dbDurationMs));
         lastDbMs = db;
+        pushSample(dbSamplesMs, db);
         if (db > maxDbMs) maxDbMs = db;
       }
       if (!result.applied && result.reason === 'not_due') {
@@ -211,7 +235,17 @@ export function createMatchSimulatorService(
           const gapMs = Math.max(0, committedAtMs - lastSuccessAtMs);
           lastGapMs = gapMs;
           if (gapMs > maxObservedGapMs) maxObservedGapMs = gapMs;
-          if (gapMs > gapThresholdMs) gapsOverThreshold += 1;
+          if (gapMs > stallThresholdMs) {
+            // Separate infrastructure sleep/restart downtime from active-service jitter.
+            downtimeGaps += 1;
+            gapsOverThreshold += 1;
+          } else {
+            if (gapMs > maxActiveGapMs) maxActiveGapMs = gapMs;
+            if (gapMs > gapThresholdMs) {
+              activeGapsOverThreshold += 1;
+              gapsOverThreshold += 1;
+            }
+          }
         }
         lastSuccessAtMs = committedAtMs;
         totalCommitted += 1;
@@ -232,9 +266,11 @@ export function createMatchSimulatorService(
           scheduleNext(waitMs);
         } else {
           // Deadline-aware scheduling: advance from prior deadline so DB latency does not drift
-          // intervals outward, while clamping to >= now + 50ms so we never burst-fire catch-up balls.
+          // intervals outward. If waking far behind schedule (host sleep/pause), reset to a full
+          // interval from now so we never fire catch-up bursts.
           const candidate = (nextDeadlineMs ?? now) + options.intervalMs;
-          nextDeadlineMs = Math.max(now + 50, candidate);
+          nextDeadlineMs =
+            candidate < now ? now + options.intervalMs : Math.max(now + 50, candidate);
           scheduleNext(nextDeadlineMs - now);
         }
       }
@@ -347,7 +383,10 @@ export function createMatchSimulatorService(
         lastBallAgeMs: lastSuccessAtMs !== null ? Math.max(0, nowMs - lastSuccessAtMs) : null,
         lastGapMs,
         maxObservedGapMs,
+        maxActiveGapMs,
         gapsOverThreshold,
+        activeGapsOverThreshold,
+        downtimeGaps,
         gapThresholdMs,
         totalTicks,
         totalCommitted,
@@ -355,11 +394,20 @@ export function createMatchSimulatorService(
         lastLeaseWaitMs,
         maxLeaseWaitMs,
         lastDbMs,
+        p50DbMs: computePercentile(dbSamplesMs, 0.5),
+        p95DbMs: computePercentile(dbSamplesMs, 0.95),
+        p99DbMs: computePercentile(dbSamplesMs, 0.99),
         maxDbMs,
         lastTickDurationMs,
-        p95TickDurationMs: computeP95(tickSamplesMs),
+        p50TickDurationMs: computePercentile(tickSamplesMs, 0.5),
+        p95TickDurationMs: computePercentile(tickSamplesMs, 0.95),
+        p99TickDurationMs: computePercentile(tickSamplesMs, 0.99),
         maxTickDurationMs,
         lastWakeLagMs,
+        p50SchedulingDelayMs: computePercentile(wakeLagSamplesMs, 0.5),
+        p95SchedulingDelayMs: computePercentile(wakeLagSamplesMs, 0.95),
+        p99SchedulingDelayMs: computePercentile(wakeLagSamplesMs, 0.99),
+        maxSchedulingDelayMs: maxWakeLagMs,
         maxWakeLagMs,
         consecutiveFailures,
         lastErrorCode,

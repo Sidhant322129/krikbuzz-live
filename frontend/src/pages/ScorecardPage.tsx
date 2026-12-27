@@ -157,9 +157,9 @@ export function ScorecardPage() {
             innings={inningsList}
             homeTeam={ctx.snapshot.homeTeam}
             awayTeam={ctx.snapshot.awayTeam}
-            targetRuns={ctx.snapshot.targetRuns}
-            requiredRunRate={ctx.snapshot.requiredRunRate}
-            result={ctx.snapshot.result}
+            targetRuns={ctx.targetRuns}
+            requiredRunRate={ctx.requiredRunRate}
+            result={ctx.result}
             currentInningsNumber={ctx.inningsNumber}
             selectedInningsNumber={ctx.selectedScorecardInnings}
             onSelectInningsNumber={ctx.setSelectedScorecardInnings}

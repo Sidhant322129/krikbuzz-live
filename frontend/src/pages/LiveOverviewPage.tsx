@@ -171,14 +171,14 @@ export function LiveOverviewPage() {
               wickets={ctx.wickets}
               overs={ctx.overs}
               runRate={ctx.runRate}
-              requiredRunRate={ctx.snapshot.requiredRunRate}
-              remainingLegalBalls={ctx.snapshot.remainingLegalBalls}
-              targetRuns={ctx.snapshot.targetRuns}
+              requiredRunRate={ctx.requiredRunRate}
+              remainingLegalBalls={ctx.remainingLegalBalls}
+              targetRuns={ctx.targetRuns}
               runsNeeded={ctx.runsNeeded}
               chaseProgress={ctx.chaseProgress}
-              result={ctx.snapshot.result}
+              result={ctx.result}
               recentBalls={ctx.recentBalls}
-              isFreeHit={Boolean(ctx.stream.latestBall?.freeHitDelivery)}
+              isFreeHit={ctx.isFreeHit}
               status={ctx.stream.status}
               badge={ctx.badge}
               activeEvent={ctx.activeEvent}
@@ -208,6 +208,7 @@ export function LiveOverviewPage() {
               currentBowler={ctx.currentBowler}
               currentPartnership={ctx.currentPartnership}
               strikerId={ctx.strikerId}
+              creaseUpdating={ctx.creaseUpdating}
               isLive={ctx.activeInningsData?.status === 'live'}
               layout="horizontal"
               headerAction={<CardHeaderAction to={`${base}/scorecard`} label="Full scorecard" />}
@@ -378,10 +379,10 @@ export function LiveOverviewPage() {
               <span className="kb-num">
                 CRR <strong className="text-white">{ctx.runRate.toFixed(2)}</strong>
               </span>
-              {ctx.snapshot.targetRuns && ctx.runsNeeded !== null && (
+              {ctx.targetRuns !== null && ctx.runsNeeded !== null && (
                 <span className="kb-num">
                   Need <strong className="text-[var(--kb-lime)]">{ctx.runsNeeded}</strong> off{' '}
-                  <strong className="text-white">{ctx.snapshot.remainingLegalBalls ?? '—'}</strong>
+                  <strong className="text-white">{ctx.remainingLegalBalls}</strong>
                 </span>
               )}
             </div>
@@ -406,6 +407,7 @@ export function LiveOverviewPage() {
             currentBowler={ctx.currentBowler}
             currentPartnership={ctx.currentPartnership}
             strikerId={ctx.strikerId}
+            creaseUpdating={ctx.creaseUpdating}
             isLive={ctx.activeInningsData?.status === 'live'}
             layout="horizontal"
           />

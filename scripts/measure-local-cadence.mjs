@@ -21,7 +21,9 @@ if (
 }
 const PORT = 3045;
 const TARGET_DELIVERIES = Number(process.env.TARGET_DELIVERIES ?? 120);
-const INTERVAL_MS = 2500;
+const INTERVAL_MS = Number(process.env.SIMULATOR_INTERVAL_MS ?? 2500);
+const FINAL_DRAIN_TIMEOUT_MS = Number(process.env.FINAL_DRAIN_TIMEOUT_MS ?? 45_000);
+const FAIL_ON_OVER_3000 = process.env.FAIL_ON_OVER_3000 !== 'false';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -95,6 +97,17 @@ async function main() {
     const startSeq = sc.lastSeq;
 
     const events = [];
+    const inningsSeen = new Set();
+    const cyclesSeen = new Set();
+    const inningsTransitions = [];
+    const cycleRollovers = [];
+    let lastCycleId = sc.cycleId ?? null;
+    let lastInningsNum = sc.inningsNumber ?? null;
+    if (lastCycleId) cyclesSeen.add(lastCycleId);
+    if (lastInningsNum !== null) inningsSeen.add(`${lastCycleId}:${lastInningsNum}`);
+    const startMemRes = process.memoryUsage();
+    const serverStartRssMb = proc.pid ? null : null;
+
     ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?matchId=demo&since=${startSeq}`);
     await new Promise((res, rej) => {
       ws.on('open', res);
@@ -103,6 +116,30 @@ async function main() {
     ws.on('message', (data) => {
       const msg = JSON.parse(String(data));
       if (msg.type === 'ball' && typeof msg.seq === 'number' && msg.seq > startSeq) {
+        if (msg.cycleId && lastCycleId && msg.cycleId !== lastCycleId) {
+          cycleRollovers.push({ seq: msg.seq, from: lastCycleId, to: msg.cycleId });
+        }
+        if (
+          typeof msg.inningsNumber === 'number' &&
+          lastInningsNum !== null &&
+          (msg.inningsNumber !== lastInningsNum || msg.cycleId !== lastCycleId)
+        ) {
+          inningsTransitions.push({
+            seq: msg.seq,
+            fromCycle: lastCycleId,
+            toCycle: msg.cycleId ?? null,
+            fromInnings: lastInningsNum,
+            toInnings: msg.inningsNumber,
+          });
+        }
+        if (msg.cycleId) {
+          lastCycleId = msg.cycleId;
+          cyclesSeen.add(msg.cycleId);
+        }
+        if (typeof msg.inningsNumber === 'number') {
+          lastInningsNum = msg.inningsNumber;
+          inningsSeen.add(`${msg.cycleId ?? ''}:${msg.inningsNumber}`);
+        }
         events.push({
           seq: msg.seq,
           recvMs: performance.now(),
@@ -111,11 +148,13 @@ async function main() {
       }
     });
 
-    const maxWaitMs = TARGET_DELIVERIES * INTERVAL_MS + 45_000;
+    const maxWaitMs = TARGET_DELIVERIES * INTERVAL_MS + 90_000;
     const deadline = Date.now() + maxWaitMs;
+    const startWallMs = Date.now();
     while (events.length < TARGET_DELIVERIES && Date.now() < deadline) {
       await sleep(500);
     }
+    const elapsedWallMs = Date.now() - startWallMs;
 
     assert.ok(
       events.length >= TARGET_DELIVERIES,
@@ -123,6 +162,8 @@ async function main() {
     );
 
     const status = await (await fetch(`http://127.0.0.1:${PORT}/api/health/status`)).json();
+    const endMemRes = process.memoryUsage();
+    void serverStartRssMb;
     const slice = events.slice(0, TARGET_DELIVERIES);
     const recvGaps = [];
     const committedGaps = [];
@@ -140,51 +181,128 @@ async function main() {
       }
     }
 
-    const dbRes = await pool.query(
-      `SELECT b.seq, b.bowled_at, c.ball_id AS comm_ball_id
-       FROM balls b
-       LEFT JOIN ball_commentary c ON c.ball_id = b.id
-       WHERE b.match_id = 'demo' AND b.seq > $1 AND b.seq <= $2
-       ORDER BY b.seq ASC`,
-      [startSeq, slice[slice.length - 1].seq],
-    );
-    const dbGaps = [];
-    let missingCommentary = 0;
-    for (let i = 0; i < dbRes.rows.length; i++) {
-      if (!dbRes.rows[i].comm_ball_id) missingCommentary += 1;
-      if (i > 0) {
-        dbGaps.push(
-          new Date(dbRes.rows[i].bowled_at).getTime() -
-            new Date(dbRes.rows[i - 1].bowled_at).getTime(),
-        );
+    const endSeq = slice[slice.length - 1].seq;
+    const queryWindowCommentary = async () => {
+      const res = await pool.query(
+        `SELECT b.seq, b.bowled_at, c.ball_id AS comm_ball_id, c.status AS comm_status,
+                c.source AS comm_source, c.commentary_text AS comm_text
+         FROM balls b
+         LEFT JOIN ball_commentary c ON c.ball_id = b.id
+         WHERE b.match_id = 'demo' AND b.seq > $1 AND b.seq <= $2
+         ORDER BY b.seq ASC`,
+        [startSeq, endSeq],
+      );
+      const counts = {
+        totalRows: res.rows.length,
+        missingRows: 0,
+        pending: 0,
+        failed: 0,
+        blank: 0,
+        fallback: 0,
+        generated: 0,
+        other: 0,
+      };
+      const gaps = [];
+      for (let i = 0; i < res.rows.length; i++) {
+        const r = res.rows[i];
+        if (!r.comm_ball_id) counts.missingRows += 1;
+        else if (r.comm_status === 'pending') counts.pending += 1;
+        else if (r.comm_status === 'failed') counts.failed += 1;
+        else if (!r.comm_text || String(r.comm_text).trim().length === 0) counts.blank += 1;
+        else if (r.comm_status === 'fallback') counts.fallback += 1;
+        else if (r.comm_status === 'generated') counts.generated += 1;
+        else counts.other += 1;
+        if (i > 0) {
+          gaps.push(
+            new Date(r.bowled_at).getTime() - new Date(res.rows[i - 1].bowled_at).getTime(),
+          );
+        }
       }
+      return { counts, dbGaps: gaps };
+    };
+
+    // Snapshot timing + commentary immediately after collecting ball #TARGET_DELIVERIES.
+    const initialSnap = await queryWindowCommentary();
+    const dbGaps = initialSnap.dbGaps;
+    const missingDeliveries = Math.max(0, slice.length - initialSnap.counts.totalRows);
+
+    // Bounded final drain strictly over [startSeq + 1 .. endSeq] while worker finishes pending rows.
+    const drainStartMs = Date.now();
+    let finalSnap = initialSnap;
+    const drainDeadline = drainStartMs + FINAL_DRAIN_TIMEOUT_MS;
+    while (finalSnap.counts.pending > 0 && Date.now() < drainDeadline) {
+      await sleep(500);
+      finalSnap = await queryWindowCommentary();
     }
+    const finalDrainDurationMs = Date.now() - drainStartMs;
+
+    const expectedSpanMs = (slice.length - 1) * INTERVAL_MS;
+    const actualSpanMs = slice[slice.length - 1].recvMs - slice[0].recvMs;
+    const cumulativeDriftMs = Number((actualSpanMs - expectedSpanMs).toFixed(2));
+    const recvStats = stats(recvGaps);
+    const committedStats = stats(committedGaps);
+    const dbStats = stats(dbGaps);
+    const timingViolations =
+      FAIL_ON_OVER_3000 && INTERVAL_MS <= 2500
+        ? recvStats.over3000 + committedStats.over3000 + dbStats.over3000
+        : 0;
 
     console.log(
       JSON.stringify(
         {
+          runMode: INTERVAL_MS === 2500 ? 'real-time' : 'accelerated',
           deliveriesMeasured: slice.length,
-          seqRange: `${slice[0].seq}-${slice[slice.length - 1].seq}`,
+          seqRange: `${slice[0].seq}-${endSeq}`,
           intervalMs: INTERVAL_MS,
+          elapsedWallSec: Number((elapsedWallMs / 1000).toFixed(2)),
+          cumulativeDriftMs,
+          missingDeliveries,
           dupOrOutOfOrder,
-          missingCommentary,
-          recvGapStatsMs: stats(recvGaps),
-          committedGapStatsMs: stats(committedGaps),
-          dbBowledAtGapStatsMs: stats(dbGaps),
+          initialCommentarySnapshot: initialSnap.counts,
+          finalDrainCommentarySnapshot: finalSnap.counts,
+          finalDrainDurationMs,
+          finalDrainTimeoutMs: FINAL_DRAIN_TIMEOUT_MS,
+          distinctCycles: cyclesSeen.size,
+          cycleRollovers,
+          distinctInnings: inningsSeen.size,
+          inningsTransitions,
+          harnessMemoryMb: {
+            rssStart: Number((startMemRes.rss / 1_048_576).toFixed(2)),
+            rssEnd: Number((endMemRes.rss / 1_048_576).toFixed(2)),
+            heapStart: Number((startMemRes.heapUsed / 1_048_576).toFixed(2)),
+            heapEnd: Number((endMemRes.heapUsed / 1_048_576).toFixed(2)),
+          },
+          serverMemoryMeasured: false,
+          recvGapStatsMs: recvStats,
+          committedGapStatsMs: committedStats,
+          dbBowledAtGapStatsMs: dbStats,
+          timingViolations,
           simulatorStatus: {
             totalTicks: status.simulator.totalTicks,
             totalCommitted: status.simulator.totalCommitted,
             notDueRetries: status.simulator.notDueRetries,
             gapsOverThreshold: status.simulator.gapsOverThreshold,
+            activeGapsOverThreshold: status.simulator.activeGapsOverThreshold,
+            downtimeGaps: status.simulator.downtimeGaps,
             maxObservedGapMs: status.simulator.maxObservedGapMs,
+            maxActiveGapMs: status.simulator.maxActiveGapMs,
             lastLeaseWaitMs: status.simulator.lastLeaseWaitMs,
             maxLeaseWaitMs: status.simulator.maxLeaseWaitMs,
             lastDbMs: status.simulator.lastDbMs,
+            p50DbMs: status.simulator.p50DbMs,
+            p95DbMs: status.simulator.p95DbMs,
+            p99DbMs: status.simulator.p99DbMs,
             maxDbMs: status.simulator.maxDbMs,
             lastTickDurationMs: status.simulator.lastTickDurationMs,
+            p50TickDurationMs: status.simulator.p50TickDurationMs,
             p95TickDurationMs: status.simulator.p95TickDurationMs,
+            p99TickDurationMs: status.simulator.p99TickDurationMs,
             maxTickDurationMs: status.simulator.maxTickDurationMs,
             lastWakeLagMs: status.simulator.lastWakeLagMs,
+            p50SchedulingDelayMs: status.simulator.p50SchedulingDelayMs,
+            p95SchedulingDelayMs: status.simulator.p95SchedulingDelayMs,
+            p99SchedulingDelayMs: status.simulator.p99SchedulingDelayMs,
+            maxSchedulingDelayMs: status.simulator.maxSchedulingDelayMs,
             maxWakeLagMs: status.simulator.maxWakeLagMs,
           },
         },
@@ -193,7 +311,16 @@ async function main() {
       ),
     );
 
-    if (dupOrOutOfOrder > 0 || missingCommentary > 0) {
+    if (
+      missingDeliveries > 0 ||
+      dupOrOutOfOrder > 0 ||
+      finalSnap.counts.missingRows > 0 ||
+      finalSnap.counts.pending > 0 ||
+      finalSnap.counts.failed > 0 ||
+      finalSnap.counts.blank > 0 ||
+      finalSnap.counts.other > 0 ||
+      timingViolations > 0
+    ) {
       process.exitCode = 1;
     }
   } finally {

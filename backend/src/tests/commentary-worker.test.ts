@@ -234,4 +234,150 @@ describe('CommentaryWorker & provider-wide quota cap (M6)', () => {
     });
     expect(JSON.stringify(metrics.fallbackReasons)).not.toContain('unexpected_secret_like_code');
   });
+
+  it('activates liveFirst backlog mode when oldest pending exceeds 60s and tracks live vs recovery latencies and bounded rolling windows', async () => {
+    const staleDate = new Date(Date.now() - 120_000);
+    const freshDate = new Date(Date.now() - 2_000);
+    const staleRow = { ...makeRow(1, 'c1'), bowled_at: staleDate };
+    const freshRow = { ...makeRow(2, 'c1'), bowled_at: freshDate };
+
+    const claimCalls: Array<unknown[] | undefined> = [];
+    let callIdx = 0;
+    const repo: CommentaryRepository = {
+      getPendingBacklogState: vi.fn(async () => ({
+        pendingCount: callIdx === 0 ? 12 : 0,
+        oldestPendingAgeMs: callIdx === 0 ? 120_000 : 0,
+      })),
+      claimPendingCommentary: vi.fn(async (_matchId, _limit, _token, opts) => {
+        claimCalls.push([_limit, opts]);
+        callIdx += 1;
+        return callIdx === 1 ? [staleRow, freshRow] : [];
+      }),
+      saveCommentaryBySeq: vi.fn(async () => true),
+      listPendingCommentary: vi.fn(async () => []),
+      listCommentary: vi.fn(async () => ({
+        matchId: 'demo',
+        cycleId: 'c1',
+        items: [],
+        nextBeforeSeq: null,
+      })),
+      getCommentaryCoverageStats: vi.fn(async () => ({
+        total: 2,
+        pending: 0,
+        generated: 2,
+        fallback: 0,
+        failed: 0,
+        missing: 0,
+        oldestPendingAgeMs: 0,
+        aiCoveragePct: 100,
+      })),
+      getPlayerNames: vi.fn(async () => new Map()),
+    };
+
+    const generateForBatch = vi.fn(async (ctxs) => {
+      const m = new Map();
+      for (const c of ctxs) {
+        m.set(c.seq, {
+          text: `Line #${c.seq}`,
+          source: 'ai' as const,
+          status: 'generated' as const,
+          modelName: 'mock',
+          errorCode: null,
+          providerInvoked: true,
+          providerAttempts: 1,
+          providerSucceeded: true,
+          providerLatencyMs: 250,
+        });
+      }
+      return m;
+    });
+
+    const worker = createCommentaryWorker({
+      matchId: 'demo',
+      repository: repo,
+      service: { generateForBatch, generateForDelivery: vi.fn() },
+      logger: createLogger('silent'),
+      batchSize: 6,
+      maxBatchSize: 6,
+    });
+
+    await worker.drainOnce(false);
+    expect(claimCalls[0]).toEqual([6, { liveFirst: true }]);
+
+    const m1 = worker.getMetrics();
+    expect(m1.liveDeliveriesProcessed).toBe(1);
+    expect(m1.recoveryDeliveriesProcessed).toBe(1);
+    expect(m1.avgLiveDelayMs).toBeLessThan(60_000);
+    expect(m1.avgRecoveryDelayMs).toBeGreaterThanOrEqual(60_000);
+    expect(m1.rolling5mGenLatency.count).toBe(1);
+    expect(m1.rolling5mGenLatency.p50).toBe(250);
+    expect(m1.rolling5mLiveDelay.count).toBe(1);
+    expect(m1.currentOldestPendingAgeMs).toBe(120_000);
+    expect(m1.lifetimeMaxBacklogAgeMs).toBe(120_000);
+
+    // After backlog drains, currentOldestPendingAgeMs drops to 0 while lifetime high-water mark stays.
+    await worker.drainOnce(false);
+    const m2 = worker.getMetrics();
+    expect(m2.currentOldestPendingAgeMs).toBe(0);
+    expect(m2.lifetimeMaxBacklogAgeMs).toBe(120_000);
+  });
+
+  it('bounds rolling latency window samples at 512 entries under heavy load', async () => {
+    let seqCounter = 1;
+    const repo: CommentaryRepository = {
+      claimPendingCommentary: vi.fn(async () => [
+        { ...makeRow(seqCounter++), bowled_at: new Date() },
+      ]),
+      saveCommentaryBySeq: vi.fn(async () => true),
+      listPendingCommentary: vi.fn(async () => []),
+      listCommentary: vi.fn(async () => ({
+        matchId: 'demo',
+        cycleId: 'c1',
+        items: [],
+        nextBeforeSeq: null,
+      })),
+      getCommentaryCoverageStats: vi.fn(async () => ({
+        total: 0,
+        pending: 0,
+        generated: 0,
+        fallback: 0,
+        failed: 0,
+        missing: 0,
+        oldestPendingAgeMs: 0,
+        aiCoveragePct: 0,
+      })),
+      getPlayerNames: vi.fn(async () => new Map()),
+    };
+
+    const generateForDelivery = vi.fn(async (ctx) => ({
+      text: `Line #${ctx.seq}`,
+      source: 'ai' as const,
+      status: 'generated' as const,
+      modelName: 'mock',
+      errorCode: null,
+      providerInvoked: true,
+      providerAttempts: 1,
+      providerSucceeded: true,
+      providerLatencyMs: ctx.seq,
+    }));
+
+    const worker = createCommentaryWorker({
+      matchId: 'demo',
+      repository: repo,
+      service: { generateForBatch: vi.fn(), generateForDelivery },
+      logger: createLogger('silent'),
+      batchSize: 1,
+    });
+
+    for (let i = 0; i < 600; i++) {
+      await worker.drainOnce(true);
+    }
+
+    const metrics = worker.getMetrics();
+    expect(metrics.rolling5mGenLatency.count).toBe(512);
+    expect(metrics.rolling15mGenLatency.count).toBe(512);
+    expect(metrics.rolling5mLiveDelay.count).toBe(512);
+    expect(metrics.rolling5mGenLatency.max).toBe(600);
+    expect(metrics.batchSizes.length).toBeLessThanOrEqual(200);
+  });
 });

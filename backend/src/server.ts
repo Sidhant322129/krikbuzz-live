@@ -451,6 +451,34 @@ broadcastMatchEvent = (msg) => {
 
 let shuttingDown = false;
 
+function withShutdownTimeout(name: string, task: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const t = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        logger.warn('Graceful shutdown step timed out; continuing', { step: name, timeoutMs: ms });
+        resolve();
+      }
+    }, ms);
+    t.unref?.();
+    task
+      .catch((err) => {
+        logger.warn('Graceful shutdown step failed; continuing', {
+          step: name,
+          error: err instanceof Error ? err.message : 'Unknown error',
+        });
+      })
+      .finally(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(t);
+          resolve();
+        }
+      });
+  });
+}
+
 function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -463,32 +491,59 @@ function shutdown(signal: NodeJS.Signals): void {
   }, 10_000);
   forceExitTimer.unref();
 
-  const stopAll = Promise.all([
-    simulator ? simulator.stop() : Promise.resolve(),
-    commentaryWorker ? commentaryWorker.stop() : Promise.resolve(),
-    simulatorLease ? simulatorLease.close() : Promise.resolve(),
-    chatRateLimiter.close ? chatRateLimiter.close() : Promise.resolve(),
-    aiQuotaCoordinator.close(),
-    secondaryQuotaCoordinator ? secondaryQuotaCoordinator.close() : Promise.resolve(),
-    cloudflareQuotaCoordinator ? cloudflareQuotaCoordinator.close() : Promise.resolve(),
-    cloudflareNeuronBudget ? cloudflareNeuronBudget.close() : Promise.resolve(),
-    redisBridge.close(),
-    realtimeHub.close(),
+  // Phase 1: stop active producers before closing shared Redis/lease/WS resources.
+  const stopProducers = Promise.allSettled([
+    simulator ? withShutdownTimeout('simulator', simulator.stop(), 3000) : Promise.resolve(),
+    commentaryWorker
+      ? withShutdownTimeout('commentaryWorker', commentaryWorker.stop(), 3000)
+      : Promise.resolve(),
   ]);
 
-  void stopAll.finally(() => {
-    server.closeAllConnections?.();
-    server.close((err) => {
-      clearTimeout(forceExitTimer);
-      if (err) {
-        logger.error('Error while closing HTTP server', { error: err.message });
-        void closePool(dbPool, logger).finally(() => process.exit(1));
-        return;
-      }
-      logger.info('HTTP server closed cleanly');
-      void closePool(dbPool, logger).finally(() => process.exit(0));
+  void stopProducers
+    .then(() => {
+      server.closeAllConnections?.();
+      return Promise.allSettled([
+        simulatorLease
+          ? withShutdownTimeout('simulatorLease', simulatorLease.close(), 2000)
+          : Promise.resolve(),
+        chatRateLimiter.close
+          ? withShutdownTimeout('chatRateLimiter', chatRateLimiter.close(), 2000)
+          : Promise.resolve(),
+        withShutdownTimeout('aiQuotaCoordinator', aiQuotaCoordinator.close(), 2000),
+        secondaryQuotaCoordinator
+          ? withShutdownTimeout(
+              'secondaryQuotaCoordinator',
+              secondaryQuotaCoordinator.close(),
+              2000,
+            )
+          : Promise.resolve(),
+        cloudflareQuotaCoordinator
+          ? withShutdownTimeout(
+              'cloudflareQuotaCoordinator',
+              cloudflareQuotaCoordinator.close(),
+              2000,
+            )
+          : Promise.resolve(),
+        cloudflareNeuronBudget
+          ? withShutdownTimeout('cloudflareNeuronBudget', cloudflareNeuronBudget.close(), 2000)
+          : Promise.resolve(),
+        withShutdownTimeout('redisBridge', redisBridge.close(), 2000),
+        withShutdownTimeout('realtimeHub', realtimeHub.close(), 2000),
+      ]);
+    })
+    .finally(() => {
+      server.closeAllConnections?.();
+      server.close((err) => {
+        clearTimeout(forceExitTimer);
+        if (err) {
+          logger.error('Error while closing HTTP server', { error: err.message });
+          void closePool(dbPool, logger).finally(() => process.exit(1));
+          return;
+        }
+        logger.info('HTTP server closed cleanly');
+        void closePool(dbPool, logger).finally(() => process.exit(0));
+      });
     });
-  });
 }
 
 server.on('error', (err: NodeJS.ErrnoException) => {

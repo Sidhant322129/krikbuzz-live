@@ -8,13 +8,14 @@ import {
   Target,
   WifiOff,
 } from 'lucide-react';
-import type {
-  BallWsMessage,
-  MyPredictionsResponse,
-  ScorecardInnings,
-  ScorecardMatchResult,
-  ScorecardTeamInfo,
-  WsConnectionState,
+import {
+  reconcileLiveMatchState,
+  shouldAcceptScorecardSnapshot,
+  type MyPredictionsResponse,
+  type ScorecardInnings,
+  type ScorecardMatchResult,
+  type ScorecardTeamInfo,
+  type WsConnectionState,
 } from '@krikbuzz/shared';
 import { useMatchStream } from '../hooks/useMatchStream';
 import { usePreferences } from '../hooks/usePreferences';
@@ -50,6 +51,9 @@ const InningsSummaryCard = lazy(() =>
 interface ScorecardSnapshot {
   matchId: string;
   cycleId?: string | null;
+  cycleNumber?: number;
+  oversPerInnings?: number;
+  maxWickets?: number;
   title: string;
   status: string;
   inningsNumber?: number;
@@ -73,6 +77,9 @@ interface ScorecardSnapshot {
     extraType: string;
     totalRuns: number;
     isWicket: boolean;
+    overNumber?: number;
+    inningsNumber?: number;
+    cycleId?: string;
   }>;
 }
 
@@ -164,7 +171,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   const reconcileLastAtRef = useRef(0);
   const reconcilePendingSeqRef = useRef(0);
   const reconcilePendingCycleRef = useRef<string | null>(null);
+  const reconcileRolloverAttemptsRef = useRef(0);
   const reconcileTimerRef = useRef<number | null>(null);
+  const snapshotRef = useRef<ScorecardSnapshot | null>(null);
   const snapshotCycleRef = useRef<string | null>(null);
   const prevStreamStatusRef = useRef<WsConnectionState | null>(null);
   const prevBatterRunsRef = useRef<{ cycleId: string; runs: Map<string, number> } | null>(null);
@@ -200,25 +209,21 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     };
   }, [matchId]);
 
-  const applyScorecardData = useCallback((data: ScorecardSnapshot) => {
-    const cycleChanged =
-      snapshotCycleRef.current !== null &&
-      Boolean(data.cycleId) &&
-      snapshotCycleRef.current !== data.cycleId;
-
+  const applyScorecardData = useCallback((data: ScorecardSnapshot): boolean => {
+    if (!shouldAcceptScorecardSnapshot(snapshotRef.current, data)) {
+      return false;
+    }
+    snapshotRef.current = data;
     if (data.cycleId) {
       snapshotCycleRef.current = data.cycleId;
     }
-
-    setSnapshot((prev) => {
-      if (!prev || cycleChanged) return data;
-      return prev.lastSeq > data.lastSeq ? prev : data;
-    });
+    setSnapshot(data);
     setOfflineSyncedAt(null);
     void saveOfflineScorecard({
       ...data,
       cycleId: data.cycleId ?? null,
     });
+    return true;
   }, []);
 
   // Initial scorecard snapshot load.
@@ -248,6 +253,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
         const cached = await loadOfflineScorecard(matchId);
         if (controller.signal.aborted) return;
         if (cached) {
+          snapshotRef.current = cached;
           snapshotCycleRef.current = cached.cycleId ?? null;
           setSnapshot(cached);
           setInitialStreamSince((prev) => (prev === null ? cached.lastSeq : prev));
@@ -338,12 +344,14 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
   // Throttled scorecard reconciler: at most 1 request in flight, ~1s interval,
   // never aborts an in-flight request when rapid balls arrive, and always catches up
   // with a trailing fetch if a newer seq arrived during flight.
+  const MAX_ROLLOVER_RETRIES = 4;
+
   const runScorecardReconcile = useCallback(async () => {
     if (reconcileInFlightRef.current || !mountedRef.current) return;
 
     reconcileInFlightRef.current = true;
     reconcileLastAtRef.current = Date.now();
-    const targetSeq = reconcilePendingSeqRef.current;
+    let shouldRetryRollover = false;
 
     const controller = new AbortController();
     reconcileAbortRef.current = controller;
@@ -358,17 +366,22 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       const data = (await res.json()) as ScorecardSnapshot;
       if (!mountedRef.current || controller.signal.aborted) return;
       if (typeof data.totalRuns === 'number' && typeof data.lastSeq === 'number') {
-        applyScorecardData(data);
+        const accepted = applyScorecardData(data);
+        const pendingCycle = reconcilePendingCycleRef.current;
         const cycleMatchesPending =
-          !reconcilePendingCycleRef.current ||
-          !data.cycleId ||
-          data.cycleId === reconcilePendingCycleRef.current;
-        if (
-          cycleMatchesPending &&
-          reconcilePendingSeqRef.current <= Math.max(targetSeq, data.lastSeq)
-        ) {
+          !pendingCycle || (Boolean(data.cycleId) && data.cycleId === pendingCycle);
+        // Never clear a newer pending refresh from an older response!
+        if (accepted && cycleMatchesPending && data.lastSeq >= reconcilePendingSeqRef.current) {
           reconcilePendingSeqRef.current = 0;
           reconcilePendingCycleRef.current = null;
+          reconcileRolloverAttemptsRef.current = 0;
+        } else if (pendingCycle && !cycleMatchesPending) {
+          reconcileRolloverAttemptsRef.current += 1;
+          shouldRetryRollover = reconcileRolloverAttemptsRef.current <= MAX_ROLLOVER_RETRIES;
+          if (!shouldRetryRollover) {
+            reconcilePendingSeqRef.current = 0;
+            reconcilePendingCycleRef.current = null;
+          }
         }
       }
     } catch {
@@ -377,7 +390,11 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       reconcileInFlightRef.current = false;
       if (mountedRef.current && reconcilePendingSeqRef.current > 0) {
         const elapsed = Date.now() - reconcileLastAtRef.current;
-        const delay = Math.max(0, SCORECARD_RECONCILE_THROTTLE_MS - elapsed);
+        const backoff =
+          shouldRetryRollover && reconcileRolloverAttemptsRef.current > 0
+            ? Math.min(8000, 1000 * 2 ** (reconcileRolloverAttemptsRef.current - 1))
+            : SCORECARD_RECONCILE_THROTTLE_MS;
+        const delay = Math.max(0, backoff - elapsed);
         if (reconcileTimerRef.current !== null) {
           window.clearTimeout(reconcileTimerRef.current);
         }
@@ -398,6 +415,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     if (!cycleChanged && stream.lastSeq <= snapshot.lastSeq) return;
 
     if (cycleChanged) {
+      if (reconcilePendingCycleRef.current !== incomingCycle) {
+        reconcileRolloverAttemptsRef.current = 0;
+      }
       reconcilePendingCycleRef.current = incomingCycle;
       reconcilePendingSeqRef.current = stream.lastSeq;
     } else {
@@ -509,60 +529,64 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [prefs.focusMode, prefs.motionReduced, toggleFocusMode, setFocusMode, setActiveSectionId]);
 
-  const streamMatchesSnapshotCycle =
-    !stream.latestBall?.cycleId ||
-    !snapshot?.cycleId ||
-    stream.latestBall.cycleId === snapshot.cycleId;
+  const reconciled = useMemo(
+    () =>
+      reconcileLiveMatchState({
+        snapshot,
+        streamBalls: stream.balls,
+        streamLastSeq: stream.lastSeq,
+        streamLatestBall: stream.latestBall,
+        maxRecentBalls: prefs.lowDataMode ? 6 : 12,
+      }),
+    [snapshot, stream.balls, stream.lastSeq, stream.latestBall, prefs.lowDataMode],
+  );
 
-  const activeInningsData = useMemo(() => {
-    if (!snapshot?.innings || snapshot.innings.length === 0) return null;
-    if (!streamMatchesSnapshotCycle) {
-      return null;
+  useEffect(() => {
+    if (!snapshot || !reconciled.needsImmediateReconcile) return;
+    if (reconcileRolloverAttemptsRef.current > MAX_ROLLOVER_RETRIES) return;
+    if (reconcileInFlightRef.current) return;
+    const elapsed = Date.now() - reconcileLastAtRef.current;
+    if (elapsed >= SCORECARD_RECONCILE_THROTTLE_MS) {
+      void runScorecardReconcile();
+      return;
     }
-    const latestInningsNo = stream.latestBall?.score?.inningsNumber ?? snapshot.inningsNumber ?? 1;
-    return snapshot.innings.find((i) => i.inningsNumber === latestInningsNo) ?? null;
-  }, [
-    snapshot?.innings,
-    snapshot?.inningsNumber,
-    streamMatchesSnapshotCycle,
-    stream.latestBall?.score?.inningsNumber,
-  ]);
+    if (reconcileTimerRef.current !== null) return;
+    reconcileTimerRef.current = window.setTimeout(() => {
+      reconcileTimerRef.current = null;
+      if (mountedRef.current) void runScorecardReconcile();
+    }, SCORECARD_RECONCILE_THROTTLE_MS - elapsed);
+  }, [snapshot, reconciled.needsImmediateReconcile, runScorecardReconcile]);
 
-  const isInningsLive = activeInningsData?.status === 'live';
-  const strikerId = isInningsLive ? (activeInningsData?.strikerId ?? null) : null;
-  const nonStrikerId = isInningsLive ? (activeInningsData?.nonStrikerId ?? null) : null;
-
-  const currentBatters = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return [];
-    const activeRows = activeInningsData.batting.filter((b) => b.status === 'batting');
-    if (strikerId || nonStrikerId) {
-      const ordered = [];
-      if (strikerId) {
-        const s = activeRows.find((b) => b.playerId === strikerId);
-        if (s) ordered.push(s);
-      }
-      if (nonStrikerId && nonStrikerId !== strikerId) {
-        const ns = activeRows.find((b) => b.playerId === nonStrikerId);
-        if (ns) ordered.push(ns);
-      }
-      return ordered;
-    }
-    return activeRows.slice(0, 2);
-  }, [activeInningsData, isInningsLive, strikerId, nonStrikerId]);
-
-  const currentBowler = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return null;
-    if (!activeInningsData.currentBowlerId) return null;
-    return (
-      activeInningsData.bowling.find((b) => b.playerId === activeInningsData.currentBowlerId) ??
-      null
-    );
-  }, [activeInningsData, isInningsLive]);
-
-  const currentPartnership = useMemo(() => {
-    if (!activeInningsData || !isInningsLive) return null;
-    return activeInningsData.partnerships.find((p) => p.isCurrent) ?? null;
-  }, [activeInningsData, isInningsLive]);
+  const {
+    activeInningsData,
+    strikerId,
+    currentBatters,
+    currentBowler,
+    currentPartnership,
+    totalRuns,
+    wickets,
+    overs,
+    runRate,
+    inningsNumber,
+    lastSeq: currentSeq,
+    cycleId: currentCycleId,
+    recentBalls: recent,
+    homeCode,
+    awayCode,
+    battingCode,
+    cleanTitle,
+    targetRuns,
+    remainingLegalBalls,
+    requiredRunRate,
+    runsNeeded,
+    chaseProgress,
+    isFreeHit,
+    creaseUpdating,
+    result,
+  } = reconciled;
+  const isInningsLive = Boolean(
+    activeInningsData && activeInningsData.status === 'live' && !reconciled.isInningsCompleted,
+  );
 
   if (loadError) {
     return (
@@ -582,48 +606,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
     return <ScoreboardSkeleton />;
   }
 
-  const latestScore =
-    streamMatchesSnapshotCycle && stream.latestBall?.score && stream.lastSeq >= snapshot.lastSeq
-      ? stream.latestBall.score
-      : undefined;
-  const totalRuns = latestScore?.totalRuns ?? snapshot.totalRuns;
-  const wickets = latestScore?.wickets ?? snapshot.wickets;
-  const overs = latestScore?.overs ?? snapshot.overs;
-  const runRate = latestScore?.runRate ?? snapshot.runRate;
-  const inningsNumber = latestScore?.inningsNumber ?? snapshot.inningsNumber ?? 1;
-  const currentSeq = Math.max(stream.lastSeq, snapshot.lastSeq);
-  const currentCycleId = streamMatchesSnapshotCycle
-    ? (stream.latestBall?.cycleId ?? snapshot.cycleId ?? null)
-    : (snapshot.cycleId ?? null);
   const badge = STATUS_STYLE[stream.status];
-
-  const mergedMap = new Map<
-    number,
-    BallWsMessage | { seq: number; totalRuns: number; extraType: string; isWicket: boolean }
-  >();
-  for (const b of snapshot.recentBalls) mergedMap.set(b.seq, b);
-  for (const b of stream.balls) {
-    if (!snapshot.cycleId || !b.cycleId || b.cycleId === snapshot.cycleId) {
-      mergedMap.set(b.seq, b);
-    }
-  }
-  const recent = [...mergedMap.values()]
-    .sort((a, b) => b.seq - a.seq)
-    .slice(0, prefs.lowDataMode ? 6 : 12);
-
-  const teamParts = snapshot.title.split(/\s+vs\.?\s+/i);
-  const homeCode =
-    snapshot.homeTeam?.shortCode ?? (teamParts[0]?.trim().slice(0, 3) || 'T1').toUpperCase();
-  const awayCode =
-    snapshot.awayTeam?.shortCode ?? (teamParts[1]?.trim().slice(0, 3) || 'T2').toUpperCase();
-  const cleanTitle = snapshot.title.replace(/\s*\(Simulated Demo\)\s*/i, '');
-
-  const runsNeeded =
-    snapshot.targetRuns && snapshot.targetRuns > totalRuns ? snapshot.targetRuns - totalRuns : null;
-  const chaseProgress =
-    snapshot.targetRuns && snapshot.targetRuns > 0
-      ? Math.min(100, Math.round((totalRuns / snapshot.targetRuns) * 100))
-      : null;
 
   const handleShare = async () => {
     const outcome = await shareOrDownloadScorecard({
@@ -635,9 +618,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
       wickets,
       overs,
       runRate,
-      targetRuns: snapshot.targetRuns,
-      requiredRunRate: snapshot.requiredRunRate,
-      resultSummary: snapshot.result?.summary,
+      targetRuns,
+      requiredRunRate,
+      resultSummary: result?.summary,
       lastSeq: currentSeq,
     });
     if (outcome !== 'unsupported') {
@@ -669,7 +652,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
           <div className="mx-auto flex h-11 max-w-[1220px] items-center justify-between gap-3 px-3.5 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5 text-xs sm:text-sm">
               <span className="rounded-full bg-[var(--kb-accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--kb-accent-text)]">
-                {homeCode}
+                {battingCode}
               </span>
               <span className="kb-num font-bold text-[var(--kb-text)]">
                 {totalRuns}/{wickets}
@@ -678,9 +661,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
               <span className="kb-num hidden text-xs text-[var(--kb-text-muted)] sm:inline">
                 · RR {runRate.toFixed(2)}
               </span>
-              {runsNeeded !== null && (
+              {runsNeeded !== null && targetRuns !== null && (
                 <span className="hidden text-xs font-bold text-[var(--kb-four-text)] md:inline">
-                  · Need {runsNeeded}
+                  · Need {runsNeeded} off {remainingLegalBalls}
                 </span>
               )}
             </div>
@@ -732,14 +715,14 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
             wickets={wickets}
             overs={overs}
             runRate={runRate}
-            requiredRunRate={snapshot.requiredRunRate}
-            remainingLegalBalls={snapshot.remainingLegalBalls}
-            targetRuns={snapshot.targetRuns}
+            requiredRunRate={requiredRunRate}
+            remainingLegalBalls={remainingLegalBalls}
+            targetRuns={targetRuns}
             runsNeeded={runsNeeded}
             chaseProgress={chaseProgress}
-            result={snapshot.result}
+            result={result}
             recentBalls={recent}
-            isFreeHit={Boolean(stream.latestBall?.freeHitDelivery)}
+            isFreeHit={isFreeHit}
             status={stream.status}
             badge={badge}
             activeEvent={activeEvent}
@@ -789,14 +772,14 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 wickets={wickets}
                 overs={overs}
                 runRate={runRate}
-                requiredRunRate={snapshot.requiredRunRate}
-                remainingLegalBalls={snapshot.remainingLegalBalls}
-                targetRuns={snapshot.targetRuns}
+                requiredRunRate={requiredRunRate}
+                remainingLegalBalls={remainingLegalBalls}
+                targetRuns={targetRuns}
                 runsNeeded={runsNeeded}
                 chaseProgress={chaseProgress}
-                result={snapshot.result}
+                result={result}
                 recentBalls={recent}
-                isFreeHit={Boolean(stream.latestBall?.freeHitDelivery)}
+                isFreeHit={isFreeHit}
                 status={stream.status}
                 badge={badge}
                 activeEvent={activeEvent}
@@ -839,6 +822,7 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 currentBowler={currentBowler}
                 currentPartnership={currentPartnership}
                 strikerId={strikerId}
+                creaseUpdating={creaseUpdating}
                 isLive={isInningsLive}
               />
             </div>
@@ -902,9 +886,9 @@ export function LiveMatchPreview({ matchId = 'demo' }: { matchId?: string }) {
                 innings={snapshot.innings ?? []}
                 homeTeam={snapshot.homeTeam}
                 awayTeam={snapshot.awayTeam}
-                targetRuns={snapshot.targetRuns}
-                requiredRunRate={snapshot.requiredRunRate}
-                result={snapshot.result}
+                targetRuns={targetRuns}
+                requiredRunRate={requiredRunRate}
+                result={result}
                 currentInningsNumber={inningsNumber}
               />
             </Suspense>

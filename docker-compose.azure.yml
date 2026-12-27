@@ -1,0 +1,85 @@
+# Azure for Students single-VM Compose template (NOT deployed — ready for 30 Dec 2026+)
+# Runs Node.js app + Redis (localhost only) + Caddy TLS reverse proxy (HTTP/HTTPS + WSS).
+# Connect DATABASE_URL to Azure PostgreSQL Flexible Server (Standard_B1ms free tier, HA disabled, <= 32 GB)
+# OR temporarily retain existing Supabase Pooler URL during blue/green cutover.
+#
+# Supply secrets exclusively via host-side /etc/krikbuzz/backend.env (chmod 600, never committed).
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        'redis-server',
+        '--appendonly',
+        'yes',
+        '--maxmemory',
+        '64mb',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
+    volumes:
+      - redis_data:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 15s
+    env_file:
+      - /etc/krikbuzz/backend.env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '3001'
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    # Optional read-only custom database CA mount when connecting to a DB requiring a custom CA
+    # (keep TLS verification enabled; NEVER set rejectUnauthorized: false):
+    # volumes:
+    #   - ${DB_CA_HOST_PATH:-/etc/krikbuzz/db-ca.crt}:${SUPABASE_CA_CERT_PATH:-/etc/krikbuzz/db-ca.crt}:ro
+    networks:
+      - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      # Explicit host variable only — never pass backend.env / app secrets to Caddy.
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN must be set}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  redis_data:

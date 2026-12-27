@@ -254,6 +254,8 @@ export interface CloudflareBallFact {
   outcome: string;
   runs?: number;
   extras?: number;
+  secondaryExtra?: string;
+  secondaryExtras?: number;
   dismissed?: string;
   how?: string;
   freeHit?: true;
@@ -281,6 +283,14 @@ export function cloudflareBatchFormat(batch: readonly CommentaryContext[]) {
     } else if (ball.extraType !== 'none') {
       fact.outcome = ball.extraType.replace('_', ' ');
       fact.extras = ball.extraRuns;
+      if (
+        ball.secondaryExtraType &&
+        ball.secondaryExtraType !== 'none' &&
+        (ball.secondaryExtraRuns ?? 0) > 0
+      ) {
+        fact.secondaryExtra = ball.secondaryExtraType.replace('_', ' ');
+        fact.secondaryExtras = ball.secondaryExtraRuns;
+      }
       if (ball.batterRuns > 0) fact.runs = ball.batterRuns;
     } else if (ball.boundaryType === 'six' || ball.batterRuns === 6) {
       fact.outcome = 'six';
@@ -301,16 +311,19 @@ export function cloudflareBatchFormat(batch: readonly CommentaryContext[]) {
     return [keys[index], fact];
   });
 
-  const exampleLines = CLOUDFLARE_STYLE_EXAMPLES.map(
-    (ex) => `In: ${JSON.stringify(ex.input)} => Out: "${ex.output}"`,
-  ).join('\n');
+  const exampleLines = CLOUDFLARE_STYLE_EXAMPLES.map((ex) => {
+    const label =
+      ex.input.outcome === 'wicket'
+        ? `${ex.input.batter}/${ex.input.bowler} w:${ex.input.how}`
+        : `${ex.input.batter}/${ex.input.bowler} ${ex.input.outcome}`;
+    return `${label}=>"${ex.output}"`;
+  }).join('\n');
 
   return {
     keys,
     systemInstruction:
-      `Write ${batch.length} natural cricket broadcast commentary lines.\n` +
-      `Return ONLY a JSON object with keys ${keys.join(', ')}, where each value is one plain-English sentence (6-12 words).\n` +
-      `Rules: batter hits/scores/defends; bowler bowls/concedes/dismisses. For run out, state only who is run out (do not credit the bowler). When outcome is wicket, state the dismissal method (how: bowled, caught, lbw, run out, stumped, hit wicket). Vary sentence openings and verbs. Do NOT repeat JSON, braces, quotes, or labels like batter:, bowler:, result:, outcome:, runs:, type:, or out:. Mention a dismissal only when outcome is wicket. Never invent bowling speed, bowling style (pace, spin, swing, seam), delivery variations (e.g., well-disguised), shot directions (e.g., over the bowler's head), fielders, edges, drops, appeals, reviews, overs, scores, weather, or milestones.\n` +
+      `Write ${batch.length} cricket lines (5-9 words). JSON keys: ${keys.join(',')}.\n` +
+      `Batter hits/scores; bowler bowls/concedes/dismisses. Run out: name only out player. Wicket: state the dismissal method (how). No JSON/labels (batter:,bowler:,result:). No invented speed/style (well-disguised,pace,spin), shot direction, fielders, overs, scores, or milestones.\n` +
       `Examples:\n${exampleLines}`,
     prompt: JSON.stringify(Object.fromEntries(facts)),
     jsonSchema: {
@@ -468,10 +481,13 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
     },
 
     estimateRequestNeurons(request: AiStructuredRequest): number {
-      // Hold enough for byte-level tokenization, role overhead and the entire output.
+      // Hold enough for byte-level tokenization, role overhead, and bounded batch output.
       const wire = request.commentaryBatch
         ? cloudflareBatchFormat(request.commentaryBatch)
         : request;
+      const effectiveMaxTokens = request.commentaryBatch
+        ? Math.min(maxOutputTokens, Math.max(80, request.commentaryBatch.length * 36))
+        : maxOutputTokens;
       const inputBound =
         Buffer.byteLength(wire.systemInstruction) +
         Buffer.byteLength(wire.prompt) +
@@ -479,7 +495,7 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
         128;
       return calculateCloudflareNeurons(
         inputBound,
-        maxOutputTokens,
+        effectiveMaxTokens,
         inputNeuronsPer1M,
         outputNeuronsPer1M,
       );
@@ -508,13 +524,16 @@ export function createCloudflareProvider(options: CloudflareClientOptions): Clou
         ? cloudflareBatchFormat(request.commentaryBatch)
         : null;
       const wire = batchFormat ?? request;
+      const effectiveMaxTokens = request.commentaryBatch
+        ? Math.min(maxOutputTokens, Math.max(80, request.commentaryBatch.length * 36))
+        : maxOutputTokens;
       const payload: Record<string, unknown> = {
         messages: [
           { role: 'system', content: wire.systemInstruction },
           { role: 'user', content: wire.prompt },
         ],
         temperature: 0,
-        max_tokens: maxOutputTokens,
+        max_tokens: effectiveMaxTokens,
         response_format: wire.jsonSchema
           ? { type: 'json_schema', json_schema: wire.jsonSchema }
           : { type: 'json_object' },

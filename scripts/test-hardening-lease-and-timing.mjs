@@ -72,6 +72,7 @@ async function createTcpProxy(targetHost, targetPort) {
       return;
     }
     const upstream = net.connect(targetPort, targetHost);
+    upstream.setTimeout(5000, () => upstream.destroy(new Error('proxy upstream connect timeout')));
     sockets.add(clientSock);
     sockets.add(upstream);
     clientSock.pipe(upstream);
@@ -148,8 +149,9 @@ async function testAutoRenewExpiryDisconnectAndShutdown(redis) {
   await sleep(1300);
   assert.equal(await redis.get(key), null, 'closed lease timer must not recreate key');
 
-  // 4. Safe handling of Redis disconnection and recovery via local TCP proxy
-  const proxy = await createTcpProxy('127.0.0.1', 6379);
+  // 4. Safe handling of Redis disconnection and recovery via local TCP proxy (uses validated host/port)
+  const redisPort = Number(parsedRedis.port || 6379);
+  const proxy = await createTcpProxy(parsedRedis.hostname, redisPort);
   const proxiedPrefix = `krikbuzz:test:proxy:${Date.now()}:`;
   const proxiedKey = `${proxiedPrefix}simulator:leader:drop-check`;
   const leaseP = await createRedisSimulatorLease({
@@ -450,7 +452,10 @@ async function main() {
   const pgMod = await import('pg');
   const Pool = pgMod.default?.Pool ?? pgMod.Pool;
   const pool = new Pool({ connectionString: DB_URL, max: 3 });
-  const redis = createClient({ url: REDIS_URL });
+  const redis = createClient({
+    url: REDIS_URL,
+    socket: { connectTimeout: 5000 },
+  });
   await redis.connect();
   try {
     await assertConnectedDatabaseIsTest(pool);

@@ -317,239 +317,335 @@ export function createDemoSimulatorRunner(pool: PgPool) {
       const deliveryIndex = inningsBefore.currentOver.deliveryEvents + 1;
       const legalBallCount = inningsBefore.currentOver.legalBalls + (isLegal ? 1 : 0);
 
-      // Persist complete lossless delivery row + atomic pending commentary job in ONE round-trip CTE
-      // inside the SELECT ... FOR UPDATE transaction (identical atomicity, 1 fewer remote DB RTT per ball).
-      await client.query(
-        `WITH inserted_ball AS (
-           INSERT INTO balls (
-             match_id, match_cycle_id, innings_id, seq, over_number, delivery_index,
-             legal_ball_count, striker_id, non_striker_id, bowler_id,
-             batter_runs, extra_runs, extra_type, total_runs,
-             is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
-             secondary_extra_type, secondary_extra_runs, completed_runs,
-             boundary_type, batters_crossed, free_hit_delivery, next_batter_id
-           ) VALUES (
-             $1, $2, $3, $4, $5, $6,
-             $7, $8, $9, $10,
-             $11, $12, $13, $14,
-             $15, $16, $17, $18,
-             $19, $20, $21,
-             $22, $23, $24, $25
-           )
-           RETURNING id
-         )
-         INSERT INTO ball_commentary (ball_id, status, source)
-         SELECT id, 'pending', 'none' FROM inserted_ball
-         ON CONFLICT (ball_id) DO NOTHING`,
-        [
-          match.id,
-          cycleId,
-          activeInningsId,
-          nextSeq,
-          overNumber,
-          deliveryIndex,
-          legalBallCount,
-          delivery.strikerId,
-          delivery.nonStrikerId,
-          delivery.bowlerId,
-          delivery.batterRuns,
-          delivery.extraRuns,
-          delivery.extraType,
-          totalRunsOnBall,
-          Boolean(delivery.isWicket),
-          delivery.wicketType ?? null,
-          delivery.dismissedPlayerId ?? null,
-          isLegal,
-          delivery.secondaryExtraType ?? 'none',
-          delivery.secondaryExtraRuns ?? 0,
-          delivery.completedRuns ?? null,
-          delivery.boundary ?? 'none',
-          Boolean(delivery.battersCrossed),
-          inningsBefore.freeHitActive,
-          delivery.nextBatterId ?? null,
-        ],
-      );
-
       // Determine updated innings stats for the innings that was just bowled
       const inningsJustBowled =
         events.some((e) => e.type === 'INNINGS_COMPLETED') && inningsBefore.inningsNumber === 1
           ? stateAfter.firstInnings!
           : stateAfter.currentInnings;
 
-      await client.query(
-        `UPDATE innings
-         SET total_runs = $1,
-             wickets = $2,
-             legal_balls = $3,
-             status = $4,
-             updated_at = NOW()
-         WHERE id = $5`,
-        [
-          inningsJustBowled.totalRuns,
-          inningsJustBowled.wickets,
-          inningsJustBowled.legalBalls,
-          inningsJustBowled.completed ? 'completed' : 'live',
-          activeInningsId,
-        ],
-      );
-
       const overCompletedEvent = events.find((e) => e.type === 'OVER_COMPLETED');
       const overStartedEvent = events.find((e) => e.type === 'OVER_STARTED');
       const inningsCompletedEvent = events.find((e) => e.type === 'INNINGS_COMPLETED');
-
-      let predictionLockedMsg: PredictionLockedWsMessage | undefined;
-      if (overStartedEvent) {
-        const lockedResult = await lockOverPredictionsInTx(client, {
-          cycleId,
-          inningsNumber: overStartedEvent.inningsNumber,
-          overNumber: overStartedEvent.overNumber,
-        });
-        predictionLockedMsg = {
-          type: 'prediction_locked',
-          matchId: match.id,
-          cycleId,
-          inningsNumber: overStartedEvent.inningsNumber,
-          overNumber: overStartedEvent.overNumber,
-          lockedCount: lockedResult.lockedCount,
-          distribution: lockedResult.distribution,
-          lockedAt: new Date().toISOString(),
-        };
-      }
-
-      // Settle completed over OR mid-over innings termination (early chase / all-out).
-      // Scoped strictly to the ORIGINAL cycleId BEFORE any demo cycle rollover!
-      let overSettledMsg: OverSettledWsMessage | undefined;
-      let leaderboardUpdatedMsg: LeaderboardUpdatedWsMessage | undefined;
       const shouldSettleOver =
         Boolean(overCompletedEvent) ||
         (Boolean(inningsCompletedEvent) && inningsBefore.currentOver.deliveryEvents >= 0);
 
-      if (shouldSettleOver) {
-        const settleRuns = overCompletedEvent
-          ? overCompletedEvent.overRuns
-          : inningsJustBowled.currentOver.runs;
-        const settleInningsNumber = overCompletedEvent
-          ? overCompletedEvent.inningsNumber
-          : inningsJustBowled.inningsNumber;
-        const settleOverNumber = overCompletedEvent ? overCompletedEvent.overNumber : overNumber;
-
-        const settled = await settleOverPredictionsInTx(client, {
-          cycleId,
-          inningsNumber: settleInningsNumber,
-          overNumber: settleOverNumber,
-          actualRuns: settleRuns,
-        });
-
-        overSettledMsg = {
-          type: 'over_settled',
-          matchId: match.id,
-          cycleId,
-          inningsNumber: settleInningsNumber,
-          overNumber: settleOverNumber,
-          actualRuns: settleRuns,
-          actualBucket: settled.actualBucket,
-          settledCount: settled.settledCount,
-          exactCount: settled.exactCount,
-          adjacentCount: settled.adjacentCount,
-          isPartialOver: !overCompletedEvent,
-          settledAt: new Date().toISOString(),
-        };
-
-        if (settled.settledCount > 0) {
-          const leaderboard = await queryLeaderboardForCycle(client, cycleId);
-          leaderboardUpdatedMsg = {
-            type: 'leaderboard_updated',
-            matchId: match.id,
-            cycleId,
-            cycleNumber,
-            leaderboard,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-      }
-
+      let predictionLockedMsg: PredictionLockedWsMessage | undefined;
+      let overSettledMsg: OverSettledWsMessage | undefined;
+      let leaderboardUpdatedMsg: LeaderboardUpdatedWsMessage | undefined;
       let nextCycleId = cycleId;
       let persistedState: MatchState = stateAfter;
+      const intervalSec = Math.max(0.25, opts.nextIntervalMs / 1000);
 
-      // If innings 1 completed, create innings 2 row immediately
-      if (
-        inningsCompletedEvent &&
-        inningsBefore.inningsNumber === 1 &&
-        stateAfter.phase !== 'completed'
-      ) {
-        const inn2 = stateAfter.currentInnings;
+      const isFastPathTick =
+        !overStartedEvent &&
+        !shouldSettleOver &&
+        !inningsCompletedEvent &&
+        stateAfter.phase !== 'completed';
+
+      if (isFastPathTick) {
+        // Fast path (~75-80% of deliveries): persist ball + pending commentary + innings + match
+        // in ONE atomic PostgreSQL CTE statement, cutting 2 full remote DB round-trips per ball
+        // while preserving identical transaction atomicity, locking, and wake-from-sleep anti-burst.
         await client.query(
-          `INSERT INTO innings (match_cycle_id, innings_number, batting_team_id, bowling_team_id, target_runs, status)
-           VALUES ($1, 2, $2, $3, $4, 'live')
-           ON CONFLICT (match_cycle_id, innings_number) DO NOTHING`,
-          [cycleId, inn2.battingTeamId, inn2.bowlingTeamId, inn2.targetRuns],
+          `WITH inserted_ball AS (
+             INSERT INTO balls (
+               match_id, match_cycle_id, innings_id, seq, over_number, delivery_index,
+               legal_ball_count, striker_id, non_striker_id, bowler_id,
+               batter_runs, extra_runs, extra_type, total_runs,
+               is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
+               secondary_extra_type, secondary_extra_runs, completed_runs,
+               boundary_type, batters_crossed, free_hit_delivery, next_batter_id
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8, $9, $10,
+               $11, $12, $13, $14,
+               $15, $16, $17, $18,
+               $19, $20, $21,
+               $22, $23, $24, $25
+             )
+             RETURNING id
+           ),
+           inserted_commentary AS (
+             INSERT INTO ball_commentary (ball_id, status, source)
+             SELECT id, 'pending', 'none' FROM inserted_ball
+             ON CONFLICT (ball_id) DO NOTHING
+           ),
+           updated_innings AS (
+             UPDATE innings
+             SET total_runs = $26,
+                 wickets = $27,
+                 legal_balls = $28,
+                 status = $29,
+                 updated_at = NOW()
+             WHERE id = $3
+           )
+           UPDATE matches
+           SET last_seq = $4,
+               current_cycle_id = $2,
+               current_state = $30::jsonb,
+               next_delivery_at = CASE
+                 WHEN $31 THEN NOW() + make_interval(secs => $32)
+                 WHEN next_delivery_at < NOW() - make_interval(secs => $32)
+                   THEN NOW() + make_interval(secs => $32)
+                 ELSE GREATEST(
+                   NOW() + INTERVAL '50 milliseconds',
+                   next_delivery_at + make_interval(secs => $32)
+                 )
+               END,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            match.id,
+            cycleId,
+            activeInningsId,
+            nextSeq,
+            overNumber,
+            deliveryIndex,
+            legalBallCount,
+            delivery.strikerId,
+            delivery.nonStrikerId,
+            delivery.bowlerId,
+            delivery.batterRuns,
+            delivery.extraRuns,
+            delivery.extraType,
+            totalRunsOnBall,
+            Boolean(delivery.isWicket),
+            delivery.wicketType ?? null,
+            delivery.dismissedPlayerId ?? null,
+            isLegal,
+            delivery.secondaryExtraType ?? 'none',
+            delivery.secondaryExtraRuns ?? 0,
+            delivery.completedRuns ?? null,
+            delivery.boundary ?? 'none',
+            Boolean(delivery.battersCrossed),
+            inningsBefore.freeHitActive,
+            delivery.nextBatterId ?? null,
+            inningsJustBowled.totalRuns,
+            inningsJustBowled.wickets,
+            inningsJustBowled.legalBalls,
+            inningsJustBowled.completed ? 'completed' : 'live',
+            JSON.stringify(persistedState),
+            opts.force,
+            intervalSec,
+          ],
         );
-      }
-
-      // If match completed, archive result on current cycle & roll over to next cycle WITHOUT resetting last_seq
-      if (stateAfter.phase === 'completed' && stateAfter.result) {
+      } else {
+        // Persist complete lossless delivery row + atomic pending commentary job in ONE round-trip CTE
+        // inside the SELECT ... FOR UPDATE transaction.
         await client.query(
-          `UPDATE match_cycles
-           SET status = 'completed',
-               winner_team_id = $1,
-               result_type = $2,
-               result_margin = $3,
-               result_summary = $4,
-               completed_at = NOW()
+          `WITH inserted_ball AS (
+             INSERT INTO balls (
+               match_id, match_cycle_id, innings_id, seq, over_number, delivery_index,
+               legal_ball_count, striker_id, non_striker_id, bowler_id,
+               batter_runs, extra_runs, extra_type, total_runs,
+               is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
+               secondary_extra_type, secondary_extra_runs, completed_runs,
+               boundary_type, batters_crossed, free_hit_delivery, next_batter_id
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8, $9, $10,
+               $11, $12, $13, $14,
+               $15, $16, $17, $18,
+               $19, $20, $21,
+               $22, $23, $24, $25
+             )
+             RETURNING id
+           )
+           INSERT INTO ball_commentary (ball_id, status, source)
+           SELECT id, 'pending', 'none' FROM inserted_ball
+           ON CONFLICT (ball_id) DO NOTHING`,
+          [
+            match.id,
+            cycleId,
+            activeInningsId,
+            nextSeq,
+            overNumber,
+            deliveryIndex,
+            legalBallCount,
+            delivery.strikerId,
+            delivery.nonStrikerId,
+            delivery.bowlerId,
+            delivery.batterRuns,
+            delivery.extraRuns,
+            delivery.extraType,
+            totalRunsOnBall,
+            Boolean(delivery.isWicket),
+            delivery.wicketType ?? null,
+            delivery.dismissedPlayerId ?? null,
+            isLegal,
+            delivery.secondaryExtraType ?? 'none',
+            delivery.secondaryExtraRuns ?? 0,
+            delivery.completedRuns ?? null,
+            delivery.boundary ?? 'none',
+            Boolean(delivery.battersCrossed),
+            inningsBefore.freeHitActive,
+            delivery.nextBatterId ?? null,
+          ],
+        );
+
+        await client.query(
+          `UPDATE innings
+           SET total_runs = $1,
+               wickets = $2,
+               legal_balls = $3,
+               status = $4,
+               updated_at = NOW()
            WHERE id = $5`,
           [
-            stateAfter.result.winnerTeamId,
-            stateAfter.result.type,
-            stateAfter.result.margin,
-            stateAfter.result.summary,
-            cycleId,
+            inningsJustBowled.totalRuns,
+            inningsJustBowled.wickets,
+            inningsJustBowled.legalBalls,
+            inningsJustBowled.completed ? 'completed' : 'live',
+            activeInningsId,
           ],
         );
 
-        const nextCycleRes = await client.query<CycleRow>(
-          `INSERT INTO match_cycles (match_id, cycle_number, status)
-           VALUES (
-             $1,
-             (SELECT COALESCE(MAX(cycle_number), 0) + 1 FROM match_cycles WHERE match_id = $1),
-             'live'
-           )
-           RETURNING id, cycle_number`,
-          [match.id],
-        );
-        nextCycleId = nextCycleRes.rows[0]!.id;
-        setBounded(cycleCache, nextCycleId, nextCycleRes.rows[0]!.cycle_number);
+        if (overStartedEvent) {
+          const lockedResult = await lockOverPredictionsInTx(client, {
+            cycleId,
+            inningsNumber: overStartedEvent.inningsNumber,
+            overNumber: overStartedEvent.overNumber,
+          });
+          predictionLockedMsg = {
+            type: 'prediction_locked',
+            matchId: match.id,
+            cycleId,
+            inningsNumber: overStartedEvent.inningsNumber,
+            overNumber: overStartedEvent.overNumber,
+            lockedCount: lockedResult.lockedCount,
+            distribution: lockedResult.distribution,
+            lockedAt: new Date().toISOString(),
+          };
+        }
 
-        const freshState = await createFreshMatchStateFromDb(client, match, rosterCache);
-        persistedState = { ...freshState, lastSeq: nextSeq };
+        // Settle completed over OR mid-over innings termination (early chase / all-out).
+        // Scoped strictly to the ORIGINAL cycleId BEFORE any demo cycle rollover!
+        if (shouldSettleOver) {
+          const settleRuns = overCompletedEvent
+            ? overCompletedEvent.overRuns
+            : inningsJustBowled.currentOver.runs;
+          const settleInningsNumber = overCompletedEvent
+            ? overCompletedEvent.inningsNumber
+            : inningsJustBowled.inningsNumber;
+          const settleOverNumber = overCompletedEvent ? overCompletedEvent.overNumber : overNumber;
+
+          const settled = await settleOverPredictionsInTx(client, {
+            cycleId,
+            inningsNumber: settleInningsNumber,
+            overNumber: settleOverNumber,
+            actualRuns: settleRuns,
+          });
+
+          overSettledMsg = {
+            type: 'over_settled',
+            matchId: match.id,
+            cycleId,
+            inningsNumber: settleInningsNumber,
+            overNumber: settleOverNumber,
+            actualRuns: settleRuns,
+            actualBucket: settled.actualBucket,
+            settledCount: settled.settledCount,
+            exactCount: settled.exactCount,
+            adjacentCount: settled.adjacentCount,
+            isPartialOver: !overCompletedEvent,
+            settledAt: new Date().toISOString(),
+          };
+
+          if (settled.settledCount > 0) {
+            const leaderboard = await queryLeaderboardForCycle(client, cycleId);
+            leaderboardUpdatedMsg = {
+              type: 'leaderboard_updated',
+              matchId: match.id,
+              cycleId,
+              cycleNumber,
+              leaderboard,
+              updatedAt: new Date().toISOString(),
+            };
+          }
+        }
+
+        // If innings 1 completed, create innings 2 row immediately
+        if (
+          inningsCompletedEvent &&
+          inningsBefore.inningsNumber === 1 &&
+          stateAfter.phase !== 'completed'
+        ) {
+          const inn2 = stateAfter.currentInnings;
+          await client.query(
+            `INSERT INTO innings (match_cycle_id, innings_number, batting_team_id, bowling_team_id, target_runs, status)
+             VALUES ($1, 2, $2, $3, $4, 'live')
+             ON CONFLICT (match_cycle_id, innings_number) DO NOTHING`,
+            [cycleId, inn2.battingTeamId, inn2.bowlingTeamId, inn2.targetRuns],
+          );
+        }
+
+        // If match completed, archive result on current cycle & roll over to next cycle WITHOUT resetting last_seq
+        if (stateAfter.phase === 'completed' && stateAfter.result) {
+          await client.query(
+            `UPDATE match_cycles
+             SET status = 'completed',
+                 winner_team_id = $1,
+                 result_type = $2,
+                 result_margin = $3,
+                 result_summary = $4,
+                 completed_at = NOW()
+             WHERE id = $5`,
+            [
+              stateAfter.result.winnerTeamId,
+              stateAfter.result.type,
+              stateAfter.result.margin,
+              stateAfter.result.summary,
+              cycleId,
+            ],
+          );
+
+          const nextCycleRes = await client.query<CycleRow>(
+            `INSERT INTO match_cycles (match_id, cycle_number, status)
+             VALUES (
+               $1,
+               (SELECT COALESCE(MAX(cycle_number), 0) + 1 FROM match_cycles WHERE match_id = $1),
+               'live'
+             )
+             RETURNING id, cycle_number`,
+            [match.id],
+          );
+          nextCycleId = nextCycleRes.rows[0]!.id;
+          setBounded(cycleCache, nextCycleId, nextCycleRes.rows[0]!.cycle_number);
+
+          const freshState = await createFreshMatchStateFromDb(client, match, rosterCache);
+          persistedState = { ...freshState, lastSeq: nextSeq };
+
+          await client.query(
+            `INSERT INTO innings (match_cycle_id, innings_number, batting_team_id, bowling_team_id, status)
+             VALUES ($1, 1, $2, $3, 'live')`,
+            [
+              nextCycleId,
+              freshState.currentInnings.battingTeamId,
+              freshState.currentInnings.bowlingTeamId,
+            ],
+          );
+        }
 
         await client.query(
-          `INSERT INTO innings (match_cycle_id, innings_number, batting_team_id, bowling_team_id, status)
-           VALUES ($1, 1, $2, $3, 'live')`,
-          [
-            nextCycleId,
-            freshState.currentInnings.battingTeamId,
-            freshState.currentInnings.bowlingTeamId,
-          ],
+          `UPDATE matches
+           SET last_seq = $1,
+               current_cycle_id = $2,
+               current_state = $3::jsonb,
+               next_delivery_at = CASE
+                 WHEN $6 THEN NOW() + make_interval(secs => $4)
+                 WHEN next_delivery_at < NOW() - make_interval(secs => $4)
+                   THEN NOW() + make_interval(secs => $4)
+                 ELSE GREATEST(
+                   NOW() + INTERVAL '50 milliseconds',
+                   next_delivery_at + make_interval(secs => $4)
+                 )
+               END,
+               updated_at = NOW()
+           WHERE id = $5`,
+          [nextSeq, nextCycleId, JSON.stringify(persistedState), intervalSec, match.id, opts.force],
         );
       }
-
-      const intervalSec = Math.max(0.25, opts.nextIntervalMs / 1000);
-      await client.query(
-        `UPDATE matches
-         SET last_seq = $1,
-             current_cycle_id = $2,
-             current_state = $3::jsonb,
-             next_delivery_at = CASE
-               WHEN $6 THEN NOW() + make_interval(secs => $4)
-               ELSE GREATEST(
-                 NOW() + INTERVAL '50 milliseconds',
-                 next_delivery_at + make_interval(secs => $4)
-               )
-             END,
-             updated_at = NOW()
-         WHERE id = $5`,
-        [nextSeq, nextCycleId, JSON.stringify(persistedState), intervalSec, match.id, opts.force],
-      );
 
       const notification: CommittedBallNotification = {
         applied: true,

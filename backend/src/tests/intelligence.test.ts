@@ -73,8 +73,8 @@ describe('Commentary service & hallucination guards (M6)', () => {
     expect(buildFallbackCommentary({ ...BASE_CTX, batterRuns: 6, boundaryType: 'six' })).toContain(
       'SIX',
     );
-    expect(buildFallbackCommentary({ ...BASE_CTX, batterRuns: 0, boundaryType: 'none' })).toContain(
-      'Dot ball',
+    expect(buildFallbackCommentary({ ...BASE_CTX, batterRuns: 0, boundaryType: 'none' })).toMatch(
+      /dot ball/i,
     );
     expect(
       buildFallbackCommentary({
@@ -85,7 +85,7 @@ describe('Commentary service & hallucination guards (M6)', () => {
         totalRuns: 1,
         boundaryType: 'none',
       }),
-    ).toContain('Wide');
+    ).toMatch(/wide/i);
     expect(
       buildFallbackCommentary({
         ...BASE_CTX,
@@ -95,7 +95,7 @@ describe('Commentary service & hallucination guards (M6)', () => {
         totalRuns: 1,
         boundaryType: 'none',
       }),
-    ).toContain('No-ball');
+    ).toMatch(/no-ball/i);
     expect(
       buildFallbackCommentary({
         ...BASE_CTX,
@@ -272,7 +272,7 @@ describe('Grounded Ask the Match & Hallucination Prevention (M6)', () => {
       boundaryType: 'none',
     };
     const fb = buildFallbackCommentary(runOutCtx);
-    expect(fb).toContain('Rohit Sharma is run out');
+    expect(fb).toMatch(/Rohit Sharma.*run out/i);
     expect(fb).not.toContain('Mitchell Starc dismisses');
 
     const badAiProvider: AiProvider = {
@@ -409,5 +409,74 @@ describe('Grounded Ask the Match & Hallucination Prevention (M6)', () => {
     expect(summary.summaryText).toContain('158/6');
     expect(summary.highlights[1]).toContain('Virat Kohli');
     expect(summary.highlights[2]).toContain('Mitchell Starc');
+  });
+
+  it('rejects all 5 review semantic/extras false acceptances and accepts factual counterparts', async () => {
+    const { validateCommentaryText } = await import('../services/ai/commentary.service.js');
+    const cBase = {
+      matchId: 'm1',
+      cycleId: 'c1',
+      seq: 5,
+      inningsNumber: 1,
+      overNumber: 0,
+      legalBallCount: 5,
+      batterName: 'Arun',
+      bowlerName: 'Ravi',
+      batterRuns: 0,
+      extraRuns: 0,
+      extraType: 'none' as const,
+      secondaryExtraType: 'none' as const,
+      secondaryExtraRuns: 0,
+      totalRuns: 0,
+      isWicket: false,
+      wicketType: null,
+      boundaryType: 'none' as const,
+      freeHitDelivery: false,
+    };
+
+    // 1. Dot ball cannot claim finding the boundary
+    expect(validateCommentaryText(cBase, 'Arun finds the boundary off Ravi.')).not.toBeNull();
+    expect(validateCommentaryText(cBase, 'Arun defends solidly off Ravi for no run.')).toBeNull();
+
+    // 2. One wide with zero batter runs cannot credit Arun with a single
+    const wide1 = { ...cBase, extraType: 'wide' as const, extraRuns: 1, totalRuns: 1 };
+    expect(validateCommentaryText(wide1, 'Arun takes a single off Ravi.')).not.toBeNull();
+    expect(validateCommentaryText(wide1, 'Wide from Ravi, 1 extra run added.')).toBeNull();
+
+    // 3. No-ball + four off the bat: 5 is team total, NOT batter runs
+    const nbFour = {
+      ...cBase,
+      extraType: 'no_ball' as const,
+      extraRuns: 1,
+      batterRuns: 4,
+      totalRuns: 5,
+      boundaryType: 'four' as const,
+    };
+    expect(validateCommentaryText(nbFour, 'Arun scores 5 runs off Ravi.')).not.toBeNull();
+    expect(
+      validateCommentaryText(nbFour, 'Arun hits four off Ravi, five in total with the no-ball.'),
+    ).toBeNull();
+
+    // 4. Two normal batter runs cannot claim "two wides" (plural!)
+    const twoBat = { ...cBase, batterRuns: 2, totalRuns: 2 };
+    expect(validateCommentaryText(twoBat, 'Ravi concedes two wides.')).not.toBeNull();
+    expect(validateCommentaryText(twoBat, 'Arun picks up two runs off Ravi.')).toBeNull();
+
+    // 5. Plain no-ball without secondary extra cannot claim leg-bye (while real no_ball+leg_bye CAN)
+    const plainNb = { ...cBase, extraType: 'no_ball' as const, extraRuns: 1, totalRuns: 1 };
+    expect(validateCommentaryText(plainNb, 'Ravi bowls a no-ball with a leg-bye.')).not.toBeNull();
+    expect(validateCommentaryText(plainNb, 'No-ball from Ravi, 1 extra run added.')).toBeNull();
+
+    const realNbLb = {
+      ...cBase,
+      extraType: 'no_ball' as const,
+      extraRuns: 2,
+      secondaryExtraType: 'leg_bye' as const,
+      secondaryExtraRuns: 1,
+      totalRuns: 2,
+    };
+    expect(
+      validateCommentaryText(realNbLb, 'No-ball from Ravi with 1 leg-bye, 2 runs total.'),
+    ).toBeNull();
   });
 });

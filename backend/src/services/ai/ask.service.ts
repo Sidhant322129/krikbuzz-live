@@ -102,6 +102,13 @@ export interface AskSnapshotData {
   partnerships?: ScorecardPartnership[];
   sixes: number;
   fours: number;
+  extras?: {
+    total: number;
+    wides: number;
+    noBalls: number;
+    byes: number;
+    legByes: number;
+  };
   players: Array<{ id: string; name: string }>;
   batters: Array<{
     playerId: string;
@@ -441,6 +448,13 @@ export function classifyDeterministicIntent(question: string): {
     return { intent: 'target' };
   }
   if (
+    /\b(extras?|wides?|no[- ]?balls?|byes?|leg[- ]?byes?|kitn[ie]\s+(?:extras?|wides?|no[- ]?balls?|byes?))\b/i.test(
+      q,
+    )
+  ) {
+    return { intent: 'extras' };
+  }
+  if (
     /\b(six(?:es)?|6s|four(?:s)?|4s|boundar(?:y|ies)|chhakk[ae]|chakk[ae]|chauk[ae]|chok[ae]|छक्क[ाे]?|चौक[ाे]?)\b/i.test(
       q,
     )
@@ -603,7 +617,7 @@ export function buildGroundedAnswer(
       // Fallback for snapshots lacking overDetails array (legacy unit fixtures)
       if (intent === 'last_over' && snap.lastOverNumber !== null && snap.lastOverRuns !== null) {
         return {
-          answer: `${scopePrefix}Over ${snap.lastOverNumber + 1}: ${snap.lastOverRuns} runs and ${snap.lastOverWickets} wicket${snap.lastOverWickets === 1 ? '' : 's'}.`,
+          answer: `${scopePrefix}Over ${snap.lastOverNumber + 1}: ${snap.lastOverRuns} run${snap.lastOverRuns === 1 ? '' : 's'} and ${snap.lastOverWickets} wicket${snap.lastOverWickets === 1 ? '' : 's'}.`,
           intent: 'last_over',
           source: 'direct_db',
           evidence: {
@@ -659,7 +673,7 @@ export function buildGroundedAnswer(
     }
 
     return {
-      answer: `${scopePrefix}Over ${targetZeroBased + 1}: ${ov.runs} runs and ${ov.wickets} wicket${ov.wickets === 1 ? '' : 's'} (${ov.fours} four${ov.fours === 1 ? '' : 's'}, ${ov.sixes} six${ov.sixes === 1 ? '' : 'es'}).`,
+      answer: `${scopePrefix}Over ${targetZeroBased + 1}: ${ov.runs} run${ov.runs === 1 ? '' : 's'} and ${ov.wickets} wicket${ov.wickets === 1 ? '' : 's'} (${ov.fours} four${ov.fours === 1 ? '' : 's'}, ${ov.sixes} six${ov.sixes === 1 ? '' : 'es'}).`,
       intent: 'last_over',
       source: 'direct_db',
       evidence: {
@@ -916,7 +930,7 @@ export function buildGroundedAnswer(
       const tied = sorted.filter((p) => p.runs === top.runs);
       const text =
         tied.length > 1
-          ? `${scopePrefix}Highest partnerships in Innings ${snap.inningsNumber} (tied at ${top.runs} runs): ${tied
+          ? `${scopePrefix}Highest partnerships in Innings ${snap.inningsNumber} (tied at ${top.runs} run${top.runs === 1 ? '' : 's'}): ${tied
               .map(
                 (p) =>
                   `${p.batter1Name} & ${p.batter2Name} (${p.runs} off ${p.balls}${p.isCurrent ? ', unbroken' : ''})`,
@@ -954,7 +968,7 @@ export function buildGroundedAnswer(
           ? `${scopePrefix}Highest strike rate in Innings ${snap.inningsNumber} (tied at ${top.sr.toFixed(2)}): ${tied
               .map((b) => `${b.name} (${b.runs} off ${b.ballsFaced})`)
               .join(' and ')}.`
-          : `${scopePrefix}Highest strike rate in Innings ${snap.inningsNumber}: ${top.name} at ${top.sr.toFixed(2)} (${top.runs} runs off ${top.ballsFaced} balls).`;
+          : `${scopePrefix}Highest strike rate in Innings ${snap.inningsNumber}: ${top.name} at ${top.sr.toFixed(2)} (${top.runs} run${top.runs === 1 ? '' : 's'} off ${top.ballsFaced} ball${top.ballsFaced === 1 ? '' : 's'}).`;
       return {
         answer: text,
         intent,
@@ -1136,8 +1150,8 @@ export function buildGroundedAnswer(
       const lastSeq = slice[slice.length - 1]!.seq;
       const prefixNote =
         slice.length < requestedN
-          ? `Last ${slice.length} recorded deliveries (fewer than ${requestedN} bowled so far)`
-          : `Last ${requestedN} deliveries`;
+          ? `Last ${slice.length} recorded ${slice.length === 1 ? 'delivery' : 'deliveries'} (fewer than ${requestedN} bowled so far)`
+          : `Last ${requestedN} ${requestedN === 1 ? 'delivery' : 'deliveries'}`;
       return {
         answer: `${scopePrefix}${prefixNote} in Innings ${snap.inningsNumber}: ${runs} run${runs === 1 ? '' : 's'}, ${wickets} wicket${wickets === 1 ? '' : 's'}, ${fours} four${fours === 1 ? '' : 's'}, ${sixes} six${sixes === 1 ? '' : 'es'}${extras > 0 ? `, ${extras} extra${extras === 1 ? '' : 's'}` : ''} (seqs #${firstSeq}–#${lastSeq}).`,
         intent,
@@ -1205,12 +1219,12 @@ export function buildGroundedAnswer(
       const mom = snap.recentMomentum;
       const momText =
         mom && mom.legalBalls > 0
-          ? ` Recent momentum (last ${mom.legalBalls} legal balls): ${mom.runs} runs, ${mom.wickets} wicket${mom.wickets === 1 ? '' : 's'}.`
+          ? ` Recent momentum (last ${mom.legalBalls} legal ball${mom.legalBalls === 1 ? '' : 's'}): ${mom.runs} run${mom.runs === 1 ? '' : 's'}, ${mom.wickets} wicket${mom.wickets === 1 ? '' : 's'}.`
           : '';
       if (chaseOutcome.status === 'not_applicable') {
         const teamLabel = snap.battingTeam?.shortCode ?? 'Batting team';
         return {
-          answer: `${scopePrefix}No win probability model is configured, so here is the factual Innings ${snap.inningsNumber} situation: ${teamLabel} is ${snap.totalRuns}/${snap.wickets} in ${oversLabel} overs (${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining, ${remainingBalls} legal balls left, CRR ${crr.toFixed(2)}).${momText}`,
+          answer: `${scopePrefix}No win probability model is configured, so here is the factual Innings ${snap.inningsNumber} situation: ${teamLabel} is ${snap.totalRuns}/${snap.wickets} in ${oversLabel} overs (${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining, ${remainingBalls} legal ball${remainingBalls === 1 ? '' : 's'} left, CRR ${crr.toFixed(2)}).${momText}`,
           intent,
           source: 'direct_db',
           evidence: { ...baseEvidence, toolName: 'getChaseStatus' },
@@ -1249,7 +1263,7 @@ export function buildGroundedAnswer(
             ? `CRR exceeds RRR by ${Math.abs(gap).toFixed(2)}, keeping ${batLabel} ahead of the required rate.`
             : `CRR and RRR are within ${Math.abs(gap).toFixed(2)} runs/over (tight chase).`;
       return {
-        answer: `${scopePrefix}No win probability model is configured — factual chase analysis for Innings ${snap.inningsNumber} (${batLabel} ${snap.totalRuns}/${snap.wickets}, ${oversLabel} ov): ${chaseOutcome.runsNeeded} runs needed from ${remainingBalls} legal balls with ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining. CRR ${crr.toFixed(2)} vs RRR ${rrr.toFixed(2)}. ${pressureNote}${momText}`,
+        answer: `${scopePrefix}No win probability model is configured — factual chase analysis for Innings ${snap.inningsNumber} (${batLabel} ${snap.totalRuns}/${snap.wickets}, ${oversLabel} ov): ${chaseOutcome.runsNeeded} run${chaseOutcome.runsNeeded === 1 ? '' : 's'} needed from ${remainingBalls} legal ball${remainingBalls === 1 ? '' : 's'} with ${wicketsLeft} wicket${wicketsLeft === 1 ? '' : 's'} remaining. CRR ${crr.toFixed(2)} vs RRR ${rrr.toFixed(2)}. ${pressureNote}${momText}`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getChaseStatus' },
@@ -1272,8 +1286,8 @@ export function buildGroundedAnswer(
       const tied = sorted.filter((b) => b.runs === top.runs);
       const text =
         tied.length > 1
-          ? `${scopePrefix}Top scorers (tied): ${tied.map((b) => `${b.name} (${b.runs} off ${b.ballsFaced} balls)`).join(' and ')}.`
-          : `${scopePrefix}${top.name} leads with ${top.runs} runs from ${top.ballsFaced} balls faced (extras excluded).`;
+          ? `${scopePrefix}Top scorers (tied): ${tied.map((b) => `${b.name} (${b.runs} off ${b.ballsFaced} ball${b.ballsFaced === 1 ? '' : 's'})`).join(' and ')}.`
+          : `${scopePrefix}${top.name} leads with ${top.runs} run${top.runs === 1 ? '' : 's'} from ${top.ballsFaced} ball${top.ballsFaced === 1 ? '' : 's'} faced (extras excluded).`;
       return {
         answer: text,
         intent,
@@ -1299,7 +1313,7 @@ export function buildGroundedAnswer(
       const text =
         tied.length > 1
           ? `${scopePrefix}Most wickets (tied): ${tied.map((b) => `${b.name} (${b.wickets}/${b.runsConceded})`).join(' and ')}.`
-          : `${scopePrefix}${top.name} leads with ${top.wickets} wicket${top.wickets === 1 ? '' : 's'} for ${top.runsConceded} runs in ${formatOvers(top.legalBalls)} overs.`;
+          : `${scopePrefix}${top.name} leads with ${top.wickets} wicket${top.wickets === 1 ? '' : 's'} for ${top.runsConceded} run${top.runsConceded === 1 ? '' : 's'} in ${formatOvers(top.legalBalls)} overs.`;
       return {
         answer: text,
         intent,
@@ -1313,7 +1327,7 @@ export function buildGroundedAnswer(
         answer:
           snap.legalBalls === 0
             ? `${scopePrefix}Current run rate is 0.00 because no legal deliveries have been bowled yet.`
-            : `${scopePrefix}Current run rate is ${crr.toFixed(2)} (${snap.totalRuns} runs in ${formatOvers(snap.legalBalls)} overs).`,
+            : `${scopePrefix}Current run rate is ${crr.toFixed(2)} (${snap.totalRuns} run${snap.totalRuns === 1 ? '' : 's'} in ${formatOvers(snap.legalBalls)} overs).`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getCurrentRunRate' },
@@ -1354,7 +1368,7 @@ export function buildGroundedAnswer(
       }
       const rrr = calculateRequiredRunRate(snap.targetRuns!, snap.totalRuns, remainingBalls);
       return {
-        answer: `${scopePrefix}Required run rate is ${rrr.toFixed(2)} (${chaseOutcome.runsNeeded} runs needed from ${remainingBalls} legal balls).`,
+        answer: `${scopePrefix}Required run rate is ${rrr.toFixed(2)} (${chaseOutcome.runsNeeded} run${chaseOutcome.runsNeeded === 1 ? '' : 's'} needed from ${remainingBalls} legal ball${remainingBalls === 1 ? '' : 's'}).`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getRequiredRunRate' },
@@ -1408,7 +1422,7 @@ export function buildGroundedAnswer(
         };
       }
       return {
-        answer: `${scopePrefix}${chaseOutcome.runsNeeded} runs are needed from ${remainingBalls} legal balls to reach ${snap.targetRuns}.`,
+        answer: `${scopePrefix}${chaseOutcome.runsNeeded} run${chaseOutcome.runsNeeded === 1 ? '' : 's'} ${chaseOutcome.runsNeeded === 1 ? 'is' : 'are'} needed from ${remainingBalls} legal ball${remainingBalls === 1 ? '' : 's'} to reach ${snap.targetRuns}.`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getRemainingRuns' },
@@ -1429,15 +1443,42 @@ export function buildGroundedAnswer(
         };
       }
       return {
-        answer: `${scopePrefix}${remainingBalls} legal balls remain in Innings ${snap.inningsNumber} (${oversLabel} of ${snap.oversPerInnings}.0 overs bowled).`,
+        answer: `${scopePrefix}${remainingBalls} legal ball${remainingBalls === 1 ? '' : 's'} remain${remainingBalls === 1 ? 's' : ''} in Innings ${snap.inningsNumber} (${oversLabel} of ${snap.oversPerInnings}.0 overs bowled).`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getRemainingBalls' },
       };
 
+    case 'extras': {
+      const ex = snap.extras ?? { total: 0, wides: 0, noBalls: 0, byes: 0, legByes: 0 };
+      const qLower = question.toLowerCase();
+      if (/\b(?:wides?)\b/.test(qLower) && !/\b(extras?|no[- ]?balls?|byes?)\b/.test(qLower)) {
+        return {
+          answer: `${scopePrefix}Innings ${snap.inningsNumber} has ${ex.wides} wide run${ex.wides === 1 ? '' : 's'}.`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getExtrasBreakdown' },
+        };
+      }
+      if (/\bno[- ]?balls?\b/.test(qLower) && !/\b(extras?|wides?|byes?)\b/.test(qLower)) {
+        return {
+          answer: `${scopePrefix}Innings ${snap.inningsNumber} has ${ex.noBalls} no-ball extra run${ex.noBalls === 1 ? '' : 's'}.`,
+          intent,
+          source: 'direct_db',
+          evidence: { ...baseEvidence, toolName: 'getExtrasBreakdown' },
+        };
+      }
+      return {
+        answer: `${scopePrefix}Innings ${snap.inningsNumber} has ${ex.total} extra${ex.total === 1 ? '' : 's'} (wides: ${ex.wides}, no-balls: ${ex.noBalls}, byes: ${ex.byes}, leg-byes: ${ex.legByes}).`,
+        intent,
+        source: 'direct_db',
+        evidence: { ...baseEvidence, toolName: 'getExtrasBreakdown' },
+      };
+    }
+
     case 'boundary_count':
       return {
-        answer: `${scopePrefix}Innings ${snap.inningsNumber} has ${snap.fours} four${snap.fours === 1 ? '' : 's'} and ${snap.sixes} six${snap.sixes === 1 ? '' : 'es'} (${snap.fours + snap.sixes} boundaries total).`,
+        answer: `${scopePrefix}Innings ${snap.inningsNumber} has ${snap.fours} four${snap.fours === 1 ? '' : 's'} and ${snap.sixes} six${snap.sixes === 1 ? '' : 'es'} (${snap.fours + snap.sixes} ${snap.fours + snap.sixes === 1 ? 'boundary' : 'boundaries'} total).`,
         intent,
         source: 'direct_db',
         evidence: { ...baseEvidence, toolName: 'getBoundaryCount' },
@@ -1453,7 +1494,7 @@ export function buildGroundedAnswer(
         };
       }
       return {
-        answer: `${scopePrefix}Over ${snap.lastOverNumber + 1}: ${snap.lastOverRuns} runs and ${snap.lastOverWickets} wicket${snap.lastOverWickets === 1 ? '' : 's'}.`,
+        answer: `${scopePrefix}Over ${snap.lastOverNumber + 1}: ${snap.lastOverRuns} run${snap.lastOverRuns === 1 ? '' : 's'} and ${snap.lastOverWickets} wicket${snap.lastOverWickets === 1 ? '' : 's'}.`,
         intent,
         source: 'direct_db',
         evidence: {
@@ -1517,7 +1558,10 @@ export function buildGroundedAnswer(
       const bat = snap.batters.find((b) => b.playerId === matched.id);
       const bowl = snap.bowlers.find((b) => b.playerId === matched.id);
       const parts: string[] = [];
-      if (bat) parts.push(`${bat.runs} runs off ${bat.ballsFaced} balls`);
+      if (bat)
+        parts.push(
+          `${bat.runs} run${bat.runs === 1 ? '' : 's'} off ${bat.ballsFaced} ball${bat.ballsFaced === 1 ? '' : 's'}`,
+        );
       if (bowl && bowl.legalBalls > 0) {
         parts.push(
           `bowling ${bowl.wickets}/${bowl.runsConceded} in ${formatOvers(bowl.legalBalls)} overs`,
@@ -1917,7 +1961,11 @@ async function loadMatchSnapshot(
     const histBattingSquad = squadByTeam.get(firstRow.batting_team_id) ?? [];
     const histBowlingSquad = squadByTeam.get(firstRow.bowling_team_id) ?? [];
     const histMaxWickets =
-      histBattingSquad.length >= 2 ? Math.min(10, histBattingSquad.length - 1) : 10;
+      histBattingSquad.length >= 2 && histBowlingSquad.length >= 2
+        ? Math.min(10, histBattingSquad.length - 1, histBowlingSquad.length - 1)
+        : histBattingSquad.length >= 2
+          ? Math.min(10, histBattingSquad.length - 1)
+          : 10;
 
     const preliminaryRuns = histRes.rows.reduce((s, r) => s + r.total_runs, 0);
     const preliminaryWkts = histRes.rows.filter((r) => r.is_wicket).length;
@@ -1964,6 +2012,7 @@ async function loadMatchSnapshot(
       targetRuns: firstRow.target_runs,
       status: histInningsDone ? 'completed' : 'live',
       inningsCompleted: histInningsDone,
+      extras: rebuilt.extras,
       battingTeam: { name: battingTeam.name, shortCode: battingTeam.shortCode },
       bowlingTeam: { name: bowlingTeam.name, shortCode: bowlingTeam.shortCode },
       strikerId: rebuilt.strikerId ?? null,
@@ -2040,6 +2089,13 @@ async function loadMatchSnapshot(
   let totalRuns = targetStateInn?.totalRuns ?? 0;
   let wickets = targetStateInn?.wickets ?? 0;
   let legalBalls = targetStateInn?.legalBalls ?? 0;
+  let extras: AskSnapshotData['extras'] = targetStateInn?.extras ?? {
+    total: 0,
+    wides: 0,
+    noBalls: 0,
+    byes: 0,
+    legByes: 0,
+  };
   const targetRuns = targetInningsNumber === 1 ? null : (targetStateInn?.targetRuns ?? null);
   let batters: AskSnapshotData['batters'] = Object.values(targetStateInn?.batters ?? {}).map(
     (b) => ({
@@ -2167,6 +2223,7 @@ async function loadMatchSnapshot(
     totalRuns = rebuilt.totalRuns;
     wickets = rebuilt.wickets;
     legalBalls = rebuilt.legalBalls;
+    extras = rebuilt.extras;
     partnerships = rebuilt.partnerships;
     strikerId = rebuilt.strikerId ?? null;
     nonStrikerId = rebuilt.nonStrikerId ?? null;
@@ -2231,6 +2288,7 @@ async function loadMatchSnapshot(
     partnerships,
     sixes,
     fours,
+    extras,
     players: playersRes.rows.map((p) => ({ id: p.id, name: p.name })),
     batters,
     bowlers,
