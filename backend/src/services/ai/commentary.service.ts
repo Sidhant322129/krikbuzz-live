@@ -428,6 +428,20 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   const batterAliases = buildExclusiveAliases(ctx.batterName, ctx.bowlerName);
   const bowlerAliases = buildExclusiveAliases(ctx.bowlerName, ctx.batterName);
 
+  const batterGrp = aliasGroup(batterAliases);
+  const bowlerGrp = aliasGroup(bowlerAliases);
+  const distinctRoles = !sameBatterBowler && batterAliases.length > 0 && bowlerAliases.length > 0;
+
+  // "Starc bowled Kohli" names the actor first. "Kohli is bowled by Starc" names the victim first.
+  const bowlsPlayer = (actor: string, victim: string) =>
+    distinctRoles &&
+    new RegExp(`\\b${actor}\\s+(?:(?:has|had)\\s+)?(?:bowled|bowls)\\s+${victim}\\b`, 'i').test(
+      text,
+    );
+  const activeBowled = bowlsPlayer(bowlerGrp, batterGrp);
+  if (activeBowled && (!ctx.isWicket || ctx.wicketType !== 'bowled')) return 'contradicted_wicket';
+  if (bowlsPlayer(batterGrp, bowlerGrp)) return 'incorrect_dismissal_attribution';
+
   // Wicket checks (check attribution before generic missing-wicket keyword so errors report accurately)
   const claimsWicket =
     /\b(wicket|dismiss(?:ed|es|al)?|bowled\s+out|clean\s+bowled|caught\s+out|run\s+out|lbw|stumped|hat[- ]?trick|pavilion|depart(?:s|ed)?|gone\s*!|(?:\b(?:is|was|gets?|got|given|sent|headed|walks?)\s+out\b))\b/i.test(
@@ -482,7 +496,7 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
       if (
         nonVictimBowlerAliases.length > 0 &&
         new RegExp(
-          `\\b${aliasGroup(nonVictimBowlerAliases)}\\s+(?:(?:is|was|gets?|got)\\s+)?(?:out|dismissed|bowled|caught|lbw|stumped|gone|departs?|walk(?:s|ing)?\\s+back)\\b`,
+          `\\b${aliasGroup(nonVictimBowlerAliases)}\\s+(?!bowled\\s+${batterGrp}\\b)(?:(?:is|was|gets?|got)\\s+)?(?:out|dismissed|bowled|caught|lbw|stumped|gone|departs?|walk(?:s|ing)?\\s+back)\\b`,
           'i',
         ).test(text)
       ) {
@@ -517,7 +531,11 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   ) {
     return 'missing_dismissed_player';
   }
-  if (ctx.isWicket && !/\b(wicket|out|dismiss|bowled|caught|lbw|run\s+out|stumped)\b/i.test(text)) {
+  if (
+    ctx.isWicket &&
+    !activeBowled &&
+    !/\b(wicket|out|dismiss|bowled|caught|lbw|run\s+out|stumped)\b/i.test(text)
+  ) {
     return 'missing_wicket_fact';
   }
 
@@ -590,16 +608,15 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   }
 
   // Role & scoring attribution checks (skip only when batter and bowler names are identical)
-  if (!sameBatterBowler && batterAliases.length > 0 && bowlerAliases.length > 0) {
-    const batterGrp = aliasGroup(batterAliases);
-    const bowlerGrp = aliasGroup(bowlerAliases);
-
+  if (distinctRoles) {
     // 1. Incorrect scoring/batting attribution: bowler performing batting actions or receiving run credit.
     // Checked before swapped bowling phrase so "Bowler hits a six off the bowling of Batter" reports scoring error.
     // Note: bowler-first phrasing like "Yashwant Kumar concedes a six / delivers a dot / dismisses Rohan /
     // takes the wicket of Rohan / gets Rohan out" is explicitly ALLOWED and never matched below.
+    // "Starc strikes!" can describe taking a wicket, but "Starc strikes a six" credits the bowler.
+    const strikeVerb = ctx.isWicket ? 'strikes?(?!\\w|\\s*(?:[,!.;]|$))' : 'strikes?';
     const battingVerbRegex = new RegExp(
-      `\\b${bowlerGrp}\\s+(?:hits?|smashes?|slams?|launches?|belts?|clouts?|strikes?|drives?|punches?|clears?|finds?\\s+the\\s+(?:rope|ropes|boundary|gap)|scores?|plays?|defends?|blocks?|leaves?|faces?|pushes?|grabs?|pulls?|cuts?|hooks?|sweeps?|flicks?|glances?|strokes?|tucks?|nudges?|clips?|works?|whips?|heaves?|steers?|glides?|watches?|survives?|keeps?\\s+(?:the\\s+)?strike|rotates?\\s+(?:the\\s+)?strike|picks?\\s+up\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+)|(?:takes?|gets?|adds?)\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+\\b))`,
+      `\\b${bowlerGrp}\\s+(?:(?:has|had|have)\\s+)?(?:hits?|smashes?|slams?|launches?|belts?|clouts?|${strikeVerb}|drives?|punches?|clears?|finds?\\s+the\\s+(?:rope|ropes|boundary|gap)|scores?|plays?|defends?|blocks?|leaves?|faces?|pushes?|grabs?|pulls?|cuts?|hooks?|sweeps?|flicks?|glances?|strokes?|tucks?|nudges?|clips?|works?|whips?|heaves?|steers?|glides?|watches?|survives?|keeps?\\s+(?:the\\s+)?strike|rotates?\\s+(?:the\\s+)?strike|picks?\\s+up\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+)|(?:takes?|gets?|adds?)\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+\\b))`,
       'i',
     );
     const passiveBatterCreditRegex = new RegExp(

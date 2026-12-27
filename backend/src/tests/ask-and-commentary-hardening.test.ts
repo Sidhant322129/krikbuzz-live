@@ -450,4 +450,47 @@ describe('Commentary factual validation & 1-to-1 batch checks (M6)', () => {
     ).toBeNull();
     expect(validateCommentaryText(runOutCtx, 'Arjun Mehta is run out.')).toBeNull();
   });
+
+  it('checks who scored even when the verb has an auxiliary', () => {
+    const six: CommentaryContext = {
+      ...DOT_BALL,
+      batterRuns: 6,
+      totalRuns: 6,
+      boundaryType: 'six',
+    };
+    expect(validateCommentaryText(six, 'Mitchell Starc has hit a six.')).toBe(
+      'incorrect_scoring_attribution',
+    );
+    expect(validateCommentaryText(six, 'Virat Kohli has hit a six off Mitchell Starc.')).toBeNull();
+    expect(validateCommentaryText(six, 'Starc has conceded a six to Kohli.')).toBeNull();
+  });
+
+  it('distinguishes a bowler dismissing the batter from a bowler being dismissed', () => {
+    const wicket: CommentaryContext = {
+      ...DOT_BALL,
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerName: 'Virat Kohli',
+    };
+    expect(validateCommentaryText(wicket, 'Mitchell Starc bowled Virat Kohli.')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Starc bowls Kohli!')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Kohli is bowled by Starc.')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Starc strikes, Kohli is bowled.')).toBeNull();
+    expect(validateCommentaryText(wicket, 'Virat Kohli bowled Mitchell Starc.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+    expect(validateCommentaryText(wicket, 'Kohli has bowled Starc.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+    expect(validateCommentaryText(wicket, 'Starc bowled Kohli. Starc is out.')).toBe(
+      'incorrect_dismissal_attribution',
+    );
+  });
+
+  it('rejects an active bowled dismissal on a dot ball or a different wicket type', () => {
+    const lbw: CommentaryContext = { ...DOT_BALL, isWicket: true, wicketType: 'lbw' };
+    expect(validateCommentaryText(DOT_BALL, 'Starc bowled Kohli.')).toBe('contradicted_wicket');
+    expect(validateCommentaryText(lbw, 'Starc bowls Kohli.')).toBe('contradicted_wicket');
+    expect(validateCommentaryText(DOT_BALL, 'Starc bowls to Kohli, dot ball.')).toBeNull();
+  });
 });

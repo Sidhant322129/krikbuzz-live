@@ -129,7 +129,7 @@ describe('CommentaryWorker & provider-wide quota cap (M6)', () => {
   });
 
   it('aggregates safe bounded fallback reason diagnostics without leaking raw text or unknown keys', async () => {
-    const rows = [makeRow(1), makeRow(2), makeRow(3), makeRow(4)];
+    const rows = [makeRow(1), makeRow(2), makeRow(3), makeRow(4), makeRow(5)];
     const repo: CommentaryRepository = {
       claimPendingCommentary: vi.fn(async () => rows),
       saveCommentaryBySeq: vi.fn(async () => true),
@@ -141,14 +141,14 @@ describe('CommentaryWorker & provider-wide quota cap (M6)', () => {
         nextBeforeSeq: null,
       })),
       getCommentaryCoverageStats: vi.fn(async () => ({
-        total: 4,
+        total: 5,
         pending: 0,
         generated: 1,
-        fallback: 3,
+        fallback: 4,
         failed: 0,
         missing: 0,
         oldestPendingAgeMs: 0,
-        aiCoveragePct: 25,
+        aiCoveragePct: 20,
       })),
       getPlayerNames: vi.fn(async () => new Map()),
     };
@@ -199,6 +199,13 @@ describe('CommentaryWorker & provider-wide quota cap (M6)', () => {
         providerSucceeded: false,
         providerLatencyMs: 0,
       });
+      m.set(5, {
+        ...m.get(4),
+        text: 'Fallback 5',
+        errorCode: 'provider_error',
+        providerInvoked: true,
+        providerAttempts: 1,
+      });
       return m;
     });
 
@@ -215,12 +222,14 @@ describe('CommentaryWorker & provider-wide quota cap (M6)', () => {
     expect(metrics.partialBatchesProcessed).toBe(1);
     expect(metrics.totalGenerated).toBe(1);
     expect(metrics.cloudflareGenerated).toBe(1);
-    expect(metrics.totalFallback).toBe(3);
+    expect(metrics.totalFallback).toBe(4);
     expect(metrics.fallbacksAfterProviderSuccess).toBe(2);
+    expect(metrics.fallbacksAfterProviderFailure).toBe(1);
     expect(metrics.preProviderFallbacks).toBe(1);
-    expect(metrics.aiCoveragePctPersisted).toBe(25);
+    expect(metrics.aiCoveragePctPersisted).toBe(20);
     expect(metrics.fallbackReasons).toEqual({
       incorrect_scoring_attribution: 2,
+      provider_error: 1,
       other: 1,
     });
     expect(JSON.stringify(metrics.fallbackReasons)).not.toContain('unexpected_secret_like_code');

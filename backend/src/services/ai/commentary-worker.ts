@@ -47,6 +47,7 @@ export interface CommentaryWorkerMetrics {
   cloudflareGenerated: number;
   totalFallback: number;
   fallbacksAfterProviderSuccess: number;
+  fallbacksAfterProviderFailure: number;
   preProviderFallbacks: number;
   fallbackReasons: Record<string, number>;
   pendingDeliveries: number;
@@ -145,6 +146,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   let cloudflareGenerated = 0;
   let totalFallback = 0;
   let fallbacksAfterProviderSuccess = 0;
+  let fallbacksAfterProviderFailure = 0;
   let preProviderFallbacks = 0;
   const fallbackReasons = new Map<string, number>();
   let pendingDeliveries = 0;
@@ -218,6 +220,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         } else {
           totalFallback += 1;
           if (generated.providerSucceeded) fallbacksAfterProviderSuccess += 1;
+          else if ((generated.providerAttempts ?? 0) > 0) fallbacksAfterProviderFailure += 1;
           else preProviderFallbacks += 1;
           const safeCode =
             generated.errorCode && ALLOWED_COMMENTARY_ERROR_CODES.has(generated.errorCode)
@@ -419,6 +422,7 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
         cloudflareGenerated,
         totalFallback,
         fallbacksAfterProviderSuccess,
+        fallbacksAfterProviderFailure,
         preProviderFallbacks,
         fallbackReasons: reasonCounts,
         pendingDeliveries,
