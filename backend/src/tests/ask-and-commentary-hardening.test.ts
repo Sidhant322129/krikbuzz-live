@@ -670,4 +670,41 @@ describe('Commentary factual validation & 1-to-1 batch checks (M6)', () => {
     expect(validateCommentaryText(stumpedCtx, 'WICKET! Kiran is stumped off Ravi.')).toBeNull();
     expect(validateCommentaryText(hitWicketCtx, 'WICKET! Kiran is out hit wicket.')).toBeNull();
   });
+
+  it('distinguishes the act of bowling from a dismissal and rejects conflicting methods', () => {
+    const wicket: CommentaryContext = {
+      ...DOT_BALL,
+      batterName: 'Kiran',
+      bowlerName: 'Ravi',
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerName: 'Kiran',
+    };
+    expect(validateCommentaryText(wicket, 'Ravi bowls to Kiran.')).toBe('missing_wicket_fact');
+    expect(validateCommentaryText(wicket, 'WICKET! Ravi bowls to Kiran.')).toBe(
+      'missing_dismissal_method',
+    );
+    expect(validateCommentaryText(wicket, 'Ravi bowls, Kiran is caught.')).toBe(
+      'contradicted_wicket',
+    );
+    expect(validateCommentaryText(wicket, 'Ravi bowls to Kiran, who is out lbw.')).toBe(
+      'contradicted_wicket',
+    );
+    expect(validateCommentaryText(wicket, 'Kiran is bowled and caught.')).toBe(
+      'contradicted_wicket',
+    );
+    expect(validateCommentaryText(wicket, 'Kiran is caught and bowled by Ravi.')).toBe(
+      'contradicted_wicket',
+    );
+    expect(
+      validateCommentaryText(
+        { ...wicket, wicketType: 'caught' },
+        'Kiran is caught and bowled by Ravi.',
+      ),
+    ).toBeNull();
+    expect(
+      validateCommentaryText({ ...wicket, wicketType: 'caught' }, 'Ravi bowls, Kiran is caught.'),
+    ).toBeNull();
+    expect(validateCommentaryText(wicket, 'Ravi bowls Kiran cleanly.')).toBeNull();
+  });
 });

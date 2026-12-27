@@ -134,7 +134,7 @@ const FORBIDDEN_SHOT_DIRECTIONS =
 
 const DISMISSAL_METHOD_SYNONYMS: Record<WicketType, RegExp> = {
   bowled:
-    /\b(bowled|clean\s+bowled|bowls?|timber|castl(?:ed|es)|stumps?\s+(?:shattered|rattled|disturbed|hit)|knocks?\s+(?:\w+\s+)?over)\b/i,
+    /\b(bowled(?!\s+(?:to|a|an|the)\b)|timber|castl(?:ed|es)|stumps?\s+(?:shattered|rattled|disturbed|hit)|knocks?\s+(?:\w+\s+)?over)\b/i,
   caught: /\b(caught|catch(?:es)?|hold(?:s|ing)\s+out|taken\s+in\s+the\s+field|pouched)\b/i,
   lbw: /\b(lbw|leg\s+before(?:\s+wicket)?|trapped(?:\s+in\s+front)?|plumb(?:\s+in\s+front)?)\b/i,
   run_out: /\b(run[- ]?out|short\s+of\s+(?:the|his|their)\s+crease)\b/i,
@@ -555,10 +555,19 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   }
   const methodPattern =
     ctx.isWicket && ctx.wicketType ? DISMISSAL_METHOD_SYNONYMS[ctx.wicketType] : null;
-  const mentionsMethod = methodPattern ? methodPattern.test(text) : false;
+  // A caught-and-bowled counts as a catch. "Bowls" alone describes any delivery.
+  const methodText = text.replace(/\bcaught[\s-]+(?:and|&)[\s-]+bowled\b/gi, 'caught');
+  if (
+    methodPattern &&
+    Object.entries(DISMISSAL_METHOD_SYNONYMS).some(
+      ([method, pattern]) => method !== ctx.wicketType && pattern.test(methodText),
+    )
+  ) {
+    return 'contradicted_wicket';
+  }
+  const mentionsMethod = activeBowled || (methodPattern?.test(methodText) ?? false);
   if (
     ctx.isWicket &&
-    !activeBowled &&
     !mentionsMethod &&
     !/\b(wicket|out|dismiss|bowled|caught|lbw|run\s+out|stumped|hit[- ]?wicket)\b/i.test(text)
   ) {
