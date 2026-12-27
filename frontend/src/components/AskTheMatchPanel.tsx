@@ -18,30 +18,52 @@ import type { AskResponse } from '@krikbuzz/shared';
 import { useAuth } from '../context/AuthContext';
 
 const SUGGESTED_QUESTIONS = [
-  'Who is the top scorer?',
-  'How many sixes have been hit?',
-  'What happened in the last over?',
-  'Who has taken the most wickets?',
-  'Sabse zyada runs kisne banaye?',
-  'Kitne chhakke lage?',
+  'Who is currently batting?',
+  'Who is bowling now?',
+  'What is the current partnership?',
+  'Who has the highest strike rate?',
+  'What happened in the last 12 balls?',
+  'Abhi batting kaun kar raha hai?',
+  'Kitne run chahiye?',
+  'Partnership kitni hai?',
 ];
 
 const QUESTION_CATEGORIES: Array<{ label: string; questions: string[] }> = [
   {
-    label: 'Batting & Scoring',
-    questions: ['Who is the top scorer?', 'How many sixes have been hit?'],
+    label: 'At the Crease',
+    questions: [
+      'Who is currently batting?',
+      'Who is on strike?',
+      'Who is bowling now?',
+      'What is the current partnership?',
+    ],
   },
   {
-    label: 'Bowling & Wickets',
-    questions: ['Who has taken the most wickets?'],
+    label: 'Leaders',
+    questions: [
+      'Who is the top scorer?',
+      'Who has the highest strike rate?',
+      'Who has hit the most sixes?',
+      'Who has the best economy?',
+    ],
   },
   {
-    label: 'Recent Play',
-    questions: ['What happened in the last over?'],
+    label: 'Situation & Recent',
+    questions: [
+      'What happened in the last 12 balls?',
+      'What was the last wicket?',
+      'Who is likely to win?',
+      'How many wickets are left?',
+    ],
   },
   {
     label: 'Hinglish',
-    questions: ['Sabse zyada runs kisne banaye?', 'Kitne chhakke lage?'],
+    questions: [
+      'Abhi batting kaun kar raha hai?',
+      'Bowling kaun kar raha hai?',
+      'Kitne run chahiye?',
+      'Partnership kitni hai?',
+    ],
   },
 ];
 
@@ -555,13 +577,28 @@ export function AskTheMatchPanel({
             {result.response.answer}
           </p>
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="rounded-md bg-[var(--kb-surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">
-              {result.response.source === 'direct_db'
-                ? 'Direct DB Answer'
-                : result.response.source === 'unsupported'
-                  ? 'Unsupported'
-                  : result.response.source}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-md bg-[var(--kb-surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--kb-text-muted)] uppercase">
+                {result.response.source === 'direct_db'
+                  ? 'Direct DB Answer'
+                  : result.response.source === 'unsupported'
+                    ? 'Unsupported'
+                    : result.response.source}
+              </span>
+              <span
+                aria-label={`Answer snapshot: innings ${result.response.evidence.inningsNumber}${
+                  result.response.evidence.overs ? `, ${result.response.evidence.overs} overs` : ''
+                }, sequence ${result.response.evidence.verifiedThroughSeq}`}
+                className="kb-num rounded-md border border-[var(--kb-border)] bg-[var(--kb-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--kb-text-secondary)]"
+              >
+                {result.response.evidence.isHistorical ? 'Historical' : 'Snapshot'} · I
+                {result.response.evidence.inningsNumber}
+                {result.response.evidence.overs ? ` · ${result.response.evidence.overs} ov` : ''}
+                {result.response.evidence.verifiedThroughSeq > 0
+                  ? ` · #${result.response.evidence.verifiedThroughSeq}`
+                  : ''}
+              </span>
+            </div>
             <button
               type="button"
               aria-expanded={showEvidence}
@@ -580,6 +617,9 @@ export function AskTheMatchPanel({
             <div className="kb-animate-popover mt-2.5 origin-top border-t border-[var(--kb-border)] pt-2.5 font-mono text-[11px] text-[var(--kb-text-muted)]">
               <p>Tool: {result.response.evidence.toolName}</p>
               <p className="kb-num">Innings: {result.response.evidence.inningsNumber}</p>
+              {result.response.evidence.overs && (
+                <p className="kb-num">Overs: {result.response.evidence.overs}</p>
+              )}
               <p className="kb-num">Snapshot seq: #{result.response.evidence.verifiedThroughSeq}</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {result.response.evidence.refs.map((ref) => (

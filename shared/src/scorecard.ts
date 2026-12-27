@@ -121,6 +121,12 @@ export interface ScorecardInnings {
   fallOfWickets: ScorecardFallOfWicket[];
   partnerships: ScorecardPartnership[];
   overSummaries?: ScorecardOverSummary[];
+  /** Authoritative active striker ID for a live innings (null when unavailable/completed). */
+  strikerId?: string | null;
+  /** Authoritative active non-striker ID for a live innings (null when unavailable/completed). */
+  nonStrikerId?: string | null;
+  /** Authoritative active bowler ID for a live innings (null between overs/unavailable/completed). */
+  currentBowlerId?: string | null;
   reconciliation: ScorecardReconciliation;
 }
 
@@ -150,6 +156,10 @@ export interface ScorecardBallInput {
   wicketType: WicketType | null;
   dismissedPlayerId: string | null;
   isLegalDelivery: boolean;
+  completedRuns?: number | null;
+  battersCrossed?: boolean;
+  boundaryType?: 'none' | 'four' | 'six' | null;
+  nextBatterId?: string | null;
 }
 
 export interface BuildScorecardInningsInput {
@@ -165,6 +175,14 @@ export interface BuildScorecardInningsInput {
   targetRuns: number | null;
   balls: readonly ScorecardBallInput[];
   ballsPerOver?: number;
+  /** Authoritative striker ID from live MatchState when available (undefined = derive from balls). */
+  strikerId?: string | null;
+  /** Authoritative non-striker ID from live MatchState when available (undefined = derive from balls). */
+  nonStrikerId?: string | null;
+  /** Authoritative current bowler ID from live MatchState (null = between overs; undefined = derive from balls). */
+  currentBowlerId?: string | null;
+  /** Optional max wickets before all-out (defaults to 10). */
+  maxWickets?: number;
 }
 
 function formatDismissalText(wicketType: WicketType | null, bowlerName: string): string {
@@ -190,13 +208,36 @@ function bowlerCreditsWicket(wicketType: WicketType | null): boolean {
   return wicketType !== null && wicketType !== 'run_out';
 }
 
+function ballPhysicalRuns(ball: ScorecardBallInput): number {
+  if (typeof ball.completedRuns === 'number') {
+    return ball.completedRuns;
+  }
+  if (ball.boundaryType === 'four' || ball.boundaryType === 'six') {
+    return 0;
+  }
+  if (ball.extraType === 'none') {
+    return ball.batterRuns === 4 || ball.batterRuns === 6 ? 0 : ball.batterRuns;
+  }
+  if (ball.extraType === 'no_ball') {
+    if (ball.secondaryExtraType === 'bye' || ball.secondaryExtraType === 'leg_bye') {
+      return ball.secondaryExtraRuns ?? 0;
+    }
+    return ball.batterRuns === 4 || ball.batterRuns === 6 ? 0 : ball.batterRuns;
+  }
+  if (ball.extraType === 'wide') {
+    return Math.max(0, ball.extraRuns - 1);
+  }
+  return ball.extraRuns;
+}
+
 /**
  * Pure, deterministic scorecard builder for one innings within one match cycle.
  * Computes MCC-compliant batting, bowling, extras, fall of wickets, partnerships,
- * and reconciliation strictly from the supplied ordered deliveries.
+ * authoritative crease state, and reconciliation strictly from the supplied inputs.
  */
 export function buildScorecardInnings(input: BuildScorecardInningsInput): ScorecardInnings {
   const ballsPerOver = input.ballsPerOver ?? 6;
+  const maxWickets = input.maxWickets ?? 10;
   const battingMap = new Map<string, ScorecardPlayerRef>();
   for (const p of input.battingSquad) battingMap.set(p.playerId, p);
   const bowlingMap = new Map<string, ScorecardPlayerRef>();
@@ -464,7 +505,79 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
     }
   }
 
-  // Include current unbroken partnership if any deliveries occurred after last wicket.
+  const lastBall = orderedBalls.length > 0 ? orderedBalls[orderedBalls.length - 1] : null;
+  const lastOverStat = lastBall ? overTracker.get(lastBall.overNumber) : undefined;
+  const lastBallEndedOver = Boolean(lastOverStat && lastOverStat.legalBalls >= ballsPerOver);
+
+  let resolvedStrikerId: string | null = null;
+  let resolvedNonStrikerId: string | null = null;
+  let resolvedCurrentBowlerId: string | null = null;
+
+  if (input.status === 'live') {
+    // 1. Current bowler: use authoritative value when provided (including explicit null between overs).
+    // Never guess the next bowler when an over has completed.
+    if (input.currentBowlerId !== undefined) {
+      resolvedCurrentBowlerId = input.currentBowlerId;
+    } else if (lastBall && !lastBallEndedOver) {
+      resolvedCurrentBowlerId = lastBall.bowlerId;
+    } else {
+      resolvedCurrentBowlerId = null;
+    }
+
+    // 2. Striker / non-striker: use authoritative MatchState IDs when provided;
+    // otherwise apply deterministic post-delivery rotation & dismissal rules on lastBall.
+    if (input.strikerId !== undefined || input.nonStrikerId !== undefined) {
+      resolvedStrikerId =
+        input.strikerId && !batters.get(input.strikerId)?.isOut ? input.strikerId : null;
+      resolvedNonStrikerId =
+        input.nonStrikerId && !batters.get(input.nonStrikerId)?.isOut ? input.nonStrikerId : null;
+    } else if (lastBall) {
+      let nextStriker: string | null = lastBall.strikerId;
+      let nextNonStriker: string | null = lastBall.nonStrikerId;
+
+      if (lastBall.isWicket) {
+        const dismissedId = lastBall.dismissedPlayerId ?? lastBall.strikerId;
+        const isStrikerOut = dismissedId === lastBall.strikerId;
+        // Only place an incoming batter when explicitly recorded (never guess squad order silently).
+        const incomingId =
+          wicketCount < maxWickets &&
+          lastBall.nextBatterId &&
+          !batters.get(lastBall.nextBatterId)?.isOut
+            ? lastBall.nextBatterId
+            : null;
+        if (isStrikerOut) {
+          nextStriker = incomingId;
+        } else {
+          nextNonStriker = incomingId;
+        }
+        if (lastBall.battersCrossed && lastBall.wicketType === 'run_out') {
+          [nextStriker, nextNonStriker] = [nextNonStriker, nextStriker];
+        }
+      } else if (ballPhysicalRuns(lastBall) % 2 === 1) {
+        [nextStriker, nextNonStriker] = [nextNonStriker, nextStriker];
+      }
+
+      if (lastBallEndedOver) {
+        [nextStriker, nextNonStriker] = [nextNonStriker, nextStriker];
+      }
+
+      resolvedStrikerId = nextStriker && !batters.get(nextStriker)?.isOut ? nextStriker : null;
+      resolvedNonStrikerId =
+        nextNonStriker && !batters.get(nextNonStriker)?.isOut ? nextNonStriker : null;
+    }
+
+    // Ensure confirmed incoming batters (0 runs, 0 balls faced) appear in the batting table
+    // when explicitly supplied by authoritative MatchState or recorded nextBatterId.
+    if (resolvedStrikerId && !batters.has(resolvedStrikerId)) {
+      ensureBatter(resolvedStrikerId);
+    }
+    if (resolvedNonStrikerId && !batters.has(resolvedNonStrikerId)) {
+      ensureBatter(resolvedNonStrikerId);
+    }
+  }
+
+  // Include current unbroken partnership if any deliveries occurred after last wicket,
+  // OR a confirmed fresh 0(0) partnership when both active crease batters are known right after a wicket.
   if (
     activePartner1 !== null &&
     activePartner2 !== null &&
@@ -480,13 +593,33 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
       balls: partnershipBalls,
       isCurrent: input.status === 'live',
     });
+  } else if (
+    input.status === 'live' &&
+    wicketCount < maxWickets &&
+    resolvedStrikerId !== null &&
+    resolvedNonStrikerId !== null &&
+    resolvedStrikerId !== resolvedNonStrikerId
+  ) {
+    partnerships.push({
+      wicketNumber: wicketCount + 1,
+      batter1Id: resolvedStrikerId,
+      batter1Name: playerName(resolvedStrikerId),
+      batter2Id: resolvedNonStrikerId,
+      batter2Name: playerName(resolvedNonStrikerId),
+      runs: 0,
+      balls: 0,
+      isCurrent: true,
+    });
   }
 
-  const lastBall = orderedBalls.length > 0 ? orderedBalls[orderedBalls.length - 1] : null;
   const activeIds = new Set<string>();
-  if (input.status === 'live' && lastBall) {
-    if (!batters.get(lastBall.strikerId)?.isOut) activeIds.add(lastBall.strikerId);
-    if (!batters.get(lastBall.nonStrikerId)?.isOut) activeIds.add(lastBall.nonStrikerId);
+  if (input.status === 'live') {
+    if (resolvedStrikerId && !batters.get(resolvedStrikerId)?.isOut) {
+      activeIds.add(resolvedStrikerId);
+    }
+    if (resolvedNonStrikerId && !batters.get(resolvedNonStrikerId)?.isOut) {
+      activeIds.add(resolvedNonStrikerId);
+    }
   }
 
   const batting: ScorecardBatterRow[] = batterOrder.map((id) => {
@@ -573,6 +706,9 @@ export function buildScorecardInnings(input: BuildScorecardInningsInput): Scorec
     fallOfWickets,
     partnerships,
     overSummaries,
+    strikerId: resolvedStrikerId,
+    nonStrikerId: resolvedNonStrikerId,
+    currentBowlerId: resolvedCurrentBowlerId,
     reconciliation: {
       batterRuns: batterRunsTotal,
       extrasTotal: extras.total,

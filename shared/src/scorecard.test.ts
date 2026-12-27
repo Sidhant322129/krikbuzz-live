@@ -375,4 +375,471 @@ describe('buildScorecardInnings', () => {
       summary: 'Match tied',
     });
   });
+
+  it('tracks strike rotation, end-of-over rotation, returning bowlers, partnership reset, and 0-ball incoming batters', () => {
+    const mkBall = (
+      overrides: Partial<ScorecardBallInput> &
+        Pick<
+          ScorecardBallInput,
+          'seq' | 'overNumber' | 'deliveryIndex' | 'strikerId' | 'nonStrikerId' | 'bowlerId'
+        >,
+    ): ScorecardBallInput => ({
+      batterRuns: 0,
+      extraRuns: 0,
+      extraType: 'none',
+      secondaryExtraType: 'none',
+      secondaryExtraRuns: 0,
+      totalRuns: overrides.batterRuns ?? 0,
+      isWicket: false,
+      wicketType: null,
+      dismissedPlayerId: null,
+      isLegalDelivery: true,
+      ...overrides,
+    });
+
+    // 1. Odd-run strike rotation (1 run -> striker swaps from a1 to a2).
+    const afterSingle = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB,
+      persistedTotalRuns: 1,
+      persistedWickets: 0,
+      persistedLegalBalls: 1,
+      targetRuns: null,
+      balls: [
+        mkBall({
+          seq: 1,
+          overNumber: 0,
+          deliveryIndex: 1,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId: 'b1',
+          batterRuns: 1,
+        }),
+      ],
+    });
+    expect(afterSingle.strikerId).toBe('a2');
+    expect(afterSingle.nonStrikerId).toBe('a1');
+    expect(afterSingle.currentBowlerId).toBe('b1');
+
+    // 2. End-of-over rotation + returning bowler (never guesses next bowler after ball 6).
+    const over0 = [1, 2, 3, 4, 5, 6].map((d) =>
+      mkBall({
+        seq: d,
+        overNumber: 0,
+        deliveryIndex: d,
+        strikerId: 'a1',
+        nonStrikerId: 'a2',
+        bowlerId: 'b1',
+        batterRuns: d === 6 ? 1 : 0, // odd run + end-of-over double swap -> a1 keeps strike!
+      }),
+    );
+    const endOver0 = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB,
+      persistedTotalRuns: 1,
+      persistedWickets: 0,
+      persistedLegalBalls: 6,
+      targetRuns: null,
+      balls: over0,
+    });
+    expect(endOver0.strikerId).toBe('a1');
+    expect(endOver0.nonStrikerId).toBe('a2');
+    expect(endOver0.currentBowlerId).toBeNull();
+
+    // Returning bowler b1 in over 2 while b2 bowled over 1 (bowling array order stays [b1, b2]).
+    const over1 = [1, 2, 3, 4, 5, 6].map((d) =>
+      mkBall({
+        seq: 6 + d,
+        overNumber: 1,
+        deliveryIndex: d,
+        strikerId: 'a1',
+        nonStrikerId: 'a2',
+        bowlerId: 'b2',
+        batterRuns: 0,
+      }),
+    );
+    const returningBall = mkBall({
+      seq: 13,
+      overNumber: 2,
+      deliveryIndex: 1,
+      strikerId: 'a2',
+      nonStrikerId: 'a1',
+      bowlerId: 'b1',
+      batterRuns: 4,
+      boundaryType: 'four',
+    });
+    const returningState = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB,
+      persistedTotalRuns: 5,
+      persistedWickets: 0,
+      persistedLegalBalls: 13,
+      targetRuns: null,
+      balls: [...over0, ...over1, returningBall],
+    });
+    expect(returningState.bowling.map((b) => b.playerId)).toEqual(['b1', 'b2']);
+    expect(returningState.currentBowlerId).toBe('b1');
+
+    // 3. Partnership reset after wicket + new batter with 0 balls when authoritative IDs supplied.
+    const wicketBall = mkBall({
+      seq: 14,
+      overNumber: 2,
+      deliveryIndex: 2,
+      strikerId: 'a2',
+      nonStrikerId: 'a1',
+      bowlerId: 'b1',
+      batterRuns: 0,
+      isWicket: true,
+      wicketType: 'bowled',
+      dismissedPlayerId: 'a2',
+    });
+    const afterWicketAuth = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB,
+      persistedTotalRuns: 5,
+      persistedWickets: 1,
+      persistedLegalBalls: 14,
+      targetRuns: null,
+      balls: [...over0, ...over1, returningBall, wicketBall],
+      strikerId: 'a3',
+      nonStrikerId: 'a1',
+      currentBowlerId: 'b1',
+    });
+    const incoming = afterWicketAuth.batting.find((b) => b.playerId === 'a3')!;
+    expect(incoming).toMatchObject({ runs: 0, ballsFaced: 0, strikeRate: 0, status: 'batting' });
+    expect(afterWicketAuth.partnerships).toHaveLength(2);
+    expect(afterWicketAuth.partnerships[0]).toMatchObject({ runs: 5, balls: 14, isCurrent: false });
+    expect(afterWicketAuth.partnerships[1]).toMatchObject({
+      batter1Id: 'a3',
+      batter2Id: 'a1',
+      runs: 0,
+      balls: 0,
+      isCurrent: true,
+    });
+
+    // 4. Authoritative between-overs null bowler overrides lastBall bowler.
+    const authNullBowler = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB,
+      persistedTotalRuns: 5,
+      persistedWickets: 0,
+      persistedLegalBalls: 13,
+      targetRuns: null,
+      balls: [...over0, ...over1, returningBall],
+      strikerId: 'a1',
+      nonStrikerId: 'a2',
+      currentBowlerId: null,
+    });
+    expect(authNullBowler.currentBowlerId).toBeNull();
+    expect(authNullBowler.strikerId).toBe('a1');
+  });
+
+  it('handles wides, no-balls, non-striker run-out crossing, final-ball wicket, multi-over returning bowler, and completed innings', () => {
+    const mkBall = (
+      overrides: Partial<ScorecardBallInput> &
+        Pick<
+          ScorecardBallInput,
+          'seq' | 'overNumber' | 'deliveryIndex' | 'strikerId' | 'nonStrikerId' | 'bowlerId'
+        >,
+    ): ScorecardBallInput => ({
+      batterRuns: 0,
+      extraRuns: 0,
+      extraType: 'none',
+      secondaryExtraType: 'none',
+      secondaryExtraRuns: 0,
+      totalRuns: (overrides.batterRuns ?? 0) + (overrides.extraRuns ?? 0),
+      isWicket: false,
+      wicketType: null,
+      dismissedPlayerId: null,
+      isLegalDelivery: overrides.extraType !== 'wide' && overrides.extraType !== 'no_ball',
+      ...overrides,
+    });
+
+    const squadB3: ScorecardPlayerRef[] = [
+      ...squadB,
+      { playerId: 'b3', name: 'R. Ashwin', role: 'bowler', jerseyNumber: 99 },
+    ];
+
+    // Wide (1 run -> no swap) vs Wide+1 (2 runs -> 1 physical crossing -> swap).
+    const afterWide1 = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 1,
+      persistedWickets: 0,
+      persistedLegalBalls: 0,
+      targetRuns: null,
+      balls: [
+        mkBall({
+          seq: 1,
+          overNumber: 0,
+          deliveryIndex: 1,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId: 'b1',
+          extraType: 'wide',
+          extraRuns: 1,
+        }),
+      ],
+    });
+    expect(afterWide1.strikerId).toBe('a1');
+    expect(afterWide1.nonStrikerId).toBe('a2');
+    expect(afterWide1.currentBowlerId).toBe('b1');
+    expect(afterWide1.batting.find((b) => b.playerId === 'a1')!.ballsFaced).toBe(0);
+
+    const afterWide2 = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 2,
+      persistedWickets: 0,
+      persistedLegalBalls: 0,
+      targetRuns: null,
+      balls: [
+        mkBall({
+          seq: 1,
+          overNumber: 0,
+          deliveryIndex: 1,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId: 'b1',
+          extraType: 'wide',
+          extraRuns: 2,
+        }),
+      ],
+    });
+    expect(afterWide2.strikerId).toBe('a2');
+    expect(afterWide2.nonStrikerId).toBe('a1');
+
+    // No-ball + 1 batter run (swaps strike, increments ballsFaced, charges bowler 2).
+    const afterNbSingle = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 2,
+      persistedWickets: 0,
+      persistedLegalBalls: 0,
+      targetRuns: null,
+      balls: [
+        mkBall({
+          seq: 1,
+          overNumber: 0,
+          deliveryIndex: 1,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId: 'b1',
+          extraType: 'no_ball',
+          extraRuns: 1,
+          batterRuns: 1,
+        }),
+      ],
+    });
+    expect(afterNbSingle.strikerId).toBe('a2');
+    expect(afterNbSingle.nonStrikerId).toBe('a1');
+    expect(afterNbSingle.batting.find((b) => b.playerId === 'a1')!.ballsFaced).toBe(1);
+    expect(afterNbSingle.bowling.find((b) => b.playerId === 'b1')!.runsConceded).toBe(2);
+
+    // No-ball + 1 bye (swaps strike, does NOT charge bye to bowler).
+    const afterNbBye = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 2,
+      persistedWickets: 0,
+      persistedLegalBalls: 0,
+      targetRuns: null,
+      balls: [
+        mkBall({
+          seq: 1,
+          overNumber: 0,
+          deliveryIndex: 1,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId: 'b1',
+          extraType: 'no_ball',
+          extraRuns: 2,
+          secondaryExtraType: 'bye',
+          secondaryExtraRuns: 1,
+        }),
+      ],
+    });
+    expect(afterNbBye.strikerId).toBe('a2');
+    expect(afterNbBye.nonStrikerId).toBe('a1');
+    expect(afterNbBye.bowling.find((b) => b.playerId === 'b1')!.runsConceded).toBe(1);
+
+    // Non-striker run-out with battersCrossed=true & explicit nextBatterId='a3'.
+    const nonStrikerRunOut = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 0,
+      persistedWickets: 1,
+      persistedLegalBalls: 1,
+      targetRuns: null,
+      balls: [
+        mkBall({
+          seq: 1,
+          overNumber: 0,
+          deliveryIndex: 1,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId: 'b1',
+          isWicket: true,
+          wicketType: 'run_out',
+          dismissedPlayerId: 'a2',
+          battersCrossed: true,
+          nextBatterId: 'a3',
+        }),
+      ],
+    });
+    expect(nonStrikerRunOut.strikerId).toBe('a3');
+    expect(nonStrikerRunOut.nonStrikerId).toBe('a1');
+    expect(nonStrikerRunOut.bowling.find((b) => b.playerId === 'b1')!.wickets).toBe(0);
+    expect(nonStrikerRunOut.partnerships[1]).toMatchObject({
+      batter1Id: 'a3',
+      batter2Id: 'a1',
+      runs: 0,
+      balls: 0,
+      isCurrent: true,
+    });
+
+    // Wicket on final ball of over (0.6) with incoming batter a3:
+    // striker a1 out -> a3 replaces striker -> end-of-over swap puts surviving a2 on strike; bowler null!
+    const overWithLastBallWicket = [1, 2, 3, 4, 5, 6].map((d) =>
+      mkBall({
+        seq: d,
+        overNumber: 0,
+        deliveryIndex: d,
+        strikerId: 'a1',
+        nonStrikerId: 'a2',
+        bowlerId: 'b1',
+        ...(d === 6
+          ? {
+              isWicket: true,
+              wicketType: 'caught' as const,
+              dismissedPlayerId: 'a1',
+              nextBatterId: 'a3',
+            }
+          : {}),
+      }),
+    );
+    const afterFinalBallWkt = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 0,
+      persistedWickets: 1,
+      persistedLegalBalls: 6,
+      targetRuns: null,
+      balls: overWithLastBallWicket,
+    });
+    expect(afterFinalBallWkt.strikerId).toBe('a2');
+    expect(afterFinalBallWkt.nonStrikerId).toBe('a3');
+    expect(afterFinalBallWkt.currentBowlerId).toBeNull();
+    expect(afterFinalBallWkt.batting.find((b) => b.playerId === 'a3')).toMatchObject({
+      runs: 0,
+      ballsFaced: 0,
+      status: 'batting',
+    });
+
+    // Returning bowler after multiple overs (b1 -> b2 -> b3 -> b1 keeps order [b1, b2, b3]).
+    const mkOver = (overNum: number, startSeq: number, bowlerId: string) =>
+      [1, 2, 3, 4, 5, 6].map((d) =>
+        mkBall({
+          seq: startSeq + d - 1,
+          overNumber: overNum,
+          deliveryIndex: d,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId,
+        }),
+      );
+    const multiOverReturning = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'live',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 0,
+      persistedWickets: 0,
+      persistedLegalBalls: 19,
+      targetRuns: null,
+      balls: [
+        ...mkOver(0, 1, 'b1'),
+        ...mkOver(1, 7, 'b2'),
+        ...mkOver(2, 13, 'b3'),
+        mkBall({
+          seq: 19,
+          overNumber: 3,
+          deliveryIndex: 1,
+          strikerId: 'a1',
+          nonStrikerId: 'a2',
+          bowlerId: 'b1',
+        }),
+      ],
+    });
+    expect(multiOverReturning.bowling.map((b) => b.playerId)).toEqual(['b1', 'b2', 'b3']);
+    expect(multiOverReturning.currentBowlerId).toBe('b1');
+
+    // Completed innings clears crease pointers and marks no partnership current.
+    const completed = buildScorecardInnings({
+      inningsNumber: 1,
+      status: 'completed',
+      battingTeam: teamA,
+      bowlingTeam: teamB,
+      battingSquad: squadA,
+      bowlingSquad: squadB3,
+      persistedTotalRuns: 0,
+      persistedWickets: 0,
+      persistedLegalBalls: 19,
+      targetRuns: null,
+      balls: multiOverReturning.bowling.length ? [...mkOver(0, 1, 'b1')] : [],
+      strikerId: 'a1',
+      nonStrikerId: 'a2',
+      currentBowlerId: 'b1',
+    });
+    expect(completed.strikerId).toBeNull();
+    expect(completed.nonStrikerId).toBeNull();
+    expect(completed.currentBowlerId).toBeNull();
+    expect(completed.partnerships.every((p) => !p.isCurrent)).toBe(true);
+  });
 });

@@ -95,6 +95,10 @@ interface BallRow {
   wicket_type: WicketType | null;
   dismissed_player_id: string | null;
   is_legal_delivery: boolean;
+  completed_runs: number | null;
+  batters_crossed: boolean | null;
+  boundary_type: BoundaryType | null;
+  next_batter_id: string | null;
 }
 
 interface PlayerRow {
@@ -196,7 +200,8 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
         pool.query<BallRow>(
           `SELECT seq, over_number, delivery_index, striker_id, non_striker_id, bowler_id,
                   batter_runs, extra_runs, extra_type, secondary_extra_type, secondary_extra_runs,
-                  total_runs, is_wicket, wicket_type, dismissed_player_id, is_legal_delivery
+                  total_runs, is_wicket, wicket_type, dismissed_player_id, is_legal_delivery,
+                  completed_runs, batters_crossed, boundary_type, next_batter_id
            FROM balls
            WHERE match_cycle_id = $1
              AND innings_id = $2
@@ -249,6 +254,10 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
         wicketType: b.wicket_type,
         dismissedPlayerId: b.dismissed_player_id,
         isLegalDelivery: b.is_legal_delivery,
+        completedRuns: b.completed_runs,
+        battersCrossed: Boolean(b.batters_crossed),
+        boundaryType: b.boundary_type ?? 'none',
+        nextBatterId: b.next_batter_id,
       }));
 
       const battingTeam = teamById.get(anchor.batting_team_id) ?? homeTeam;
@@ -309,28 +318,27 @@ export function createSnapshotRepository(pool: PgPool): SnapshotRepository {
             freeHitDelivery: Boolean(anchor.free_hit_delivery),
           });
 
-      const battersAtCrease = innings.batting
-        .filter((b) => b.status === 'batting')
-        .slice(0, 2)
-        .map((b) => ({
-          playerId: b.playerId,
-          name: b.name,
-          runs: b.runs,
-          ballsFaced: b.ballsFaced,
-          fours: b.fours,
-          sixes: b.sixes,
-          strikeRate: b.strikeRate,
-        }));
+      const battingRows = innings.batting.filter((b) => b.status === 'batting');
+      battingRows.sort((a, b) => {
+        if (innings.strikerId && a.playerId === innings.strikerId) return -1;
+        if (innings.strikerId && b.playerId === innings.strikerId) return 1;
+        if (innings.nonStrikerId && a.playerId === innings.nonStrikerId) return -1;
+        if (innings.nonStrikerId && b.playerId === innings.nonStrikerId) return 1;
+        return 0;
+      });
+      const battersAtCrease = battingRows.slice(0, 2).map((b) => ({
+        playerId: b.playerId,
+        name: b.name,
+        runs: b.runs,
+        ballsFaced: b.ballsFaced,
+        fours: b.fours,
+        sixes: b.sixes,
+        strikeRate: b.strikeRate,
+      }));
 
-      const activeBowlerRow =
-        innings.bowling.find((b) => b.playerId === anchor.bowler_id) ??
-        innings.bowling[innings.bowling.length - 1] ??
-        null;
+      const activeBowlerRow = innings.bowling.find((b) => b.playerId === anchor.bowler_id) ?? null;
 
-      const currentPartnership =
-        innings.partnerships.find((p) => p.isCurrent) ??
-        innings.partnerships[innings.partnerships.length - 1] ??
-        null;
+      const currentPartnership = innings.partnerships.find((p) => p.isCurrent) ?? null;
 
       const snapshot: HistoricalSnapshotResponse = {
         matchId: match.id,

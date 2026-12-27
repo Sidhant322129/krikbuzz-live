@@ -328,4 +328,45 @@ describe('AiCommentaryFeed targeted sequence lookup (Phase 1)', () => {
     });
     expect(screen.queryByText('Wrong delivery 41.')).not.toBeInTheDocument();
   });
+
+  it('strips duplicated leading over.ball prefix from legacy fallback rows without altering AI text', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      makeResponse('cycle-1', [
+        makeItem({
+          seq: 101,
+          overNumber: 4,
+          legalBallCount: 3,
+          source: 'fallback',
+          status: 'fallback',
+          text: '4.3: FOUR! Virat Kohli finds the boundary off Mitchell Starc.',
+        }),
+        makeItem({
+          seq: 100,
+          overNumber: 4,
+          legalBallCount: 2,
+          source: 'ai',
+          status: 'generated',
+          text: 'Kohli drives cleanly through the line.',
+        }),
+      ]),
+    );
+
+    render(
+      <AiCommentaryFeed
+        matchId="demo"
+        reconnectCount={0}
+        lastCommentaryReady={null}
+        latestSeq={101}
+        currentCycleId="cycle-1"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('FOUR! Virat Kohli finds the boundary off Mitchell Starc.'),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/^4\.3:/)).not.toBeInTheDocument();
+    expect(screen.getByText('Kohli drives cleanly through the line.')).toBeInTheDocument();
+  });
 });

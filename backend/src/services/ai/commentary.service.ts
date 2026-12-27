@@ -583,6 +583,17 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
   }
 
   // Boundary checks (both word and numeric forms: "six", "maximum", "for 6", "a 6", "four", "for 4")
+  // Reject plural/multiple boundary claims on a single delivery (e.g., "rockets four boundaries").
+  const claimsMultipleBoundaries =
+    /\b(?:two|three|four|five|six|seven|eight|nine|ten|multiple|several|back[- ]to[- ]back|consecutive|pair\s+of|couple\s+of|[2-9]|\d{2,})\s+(?:boundaries|fours|sixes|maximums)\b/i.test(
+      text,
+    ) ||
+    /\b(?:rockets?|hits?|smashes?|slams?|blasts?|strikes?|finds?|scores?|adds?|belts?|launches?)\s+(?:a\s+couple\s+of\s+|more\s+)?(?:boundaries|fours|sixes|maximums)\b/i.test(
+      text,
+    );
+  if (claimsMultipleBoundaries) {
+    return 'contradicted_boundary';
+  }
   const claimsSix =
     /\b(six|maximum)\b/i.test(text) || /\b(?:for|a|hits?|smashes?)\s+6\b|\b6\s*!/i.test(text);
   const claimsFour =
@@ -654,7 +665,7 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
     // "Starc strikes!" can describe taking a wicket, but "Starc strikes a six" credits the bowler.
     const strikeVerb = ctx.isWicket ? 'strikes?(?!\\w|\\s*(?:[,!.;]|$))' : 'strikes?';
     const battingVerbRegex = new RegExp(
-      `\\b${bowlerGrp}\\s+(?:(?:has|had|have)\\s+)?(?:hits?|smashes?|slams?|launches?|belts?|clouts?|${strikeVerb}|drives?|punches?|clears?|finds?\\s+the\\s+(?:rope|ropes|boundary|gap)|scores?|plays?|defends?|blocks?|leaves?|faces?|pushes?|grabs?|pulls?|cuts?|hooks?|sweeps?|flicks?|glances?|strokes?|tucks?|nudges?|clips?|works?|whips?|heaves?|steers?|glides?|watches?|survives?|keeps?\\s+(?:the\\s+)?strike|rotates?\\s+(?:the\\s+)?strike|picks?\\s+up\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+)|(?:takes?|gets?|adds?)\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+\\b))`,
+      `\\b${bowlerGrp}\\s+(?:(?:has|had|have)\\s+)?(?:hits?|smashes?|slams?|launches?|rockets?|belts?|clouts?|${strikeVerb}|drives?|punches?|clears?|finds?\\s+the\\s+(?:rope|ropes|boundary|gap)|scores?|plays?|defends?|blocks?|leaves?|faces?|pushes?|grabs?|pulls?|cuts?|hooks?|sweeps?|flicks?|glances?|strokes?|tucks?|nudges?|clips?|works?|whips?|heaves?|steers?|glides?|watches?|survives?|keeps?\\s+(?:the\\s+)?strike|rotates?\\s+(?:the\\s+)?strike|picks?\\s+up\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+)|(?:takes?|gets?|adds?)\\s+(?:a\\s+|the\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|\\d+\\b))`,
       'i',
     );
     const passiveBatterCreditRegex = new RegExp(
@@ -665,10 +676,15 @@ export function validateCommentaryText(ctx: CommentaryContext, text: string): st
       `\\b(?:concedes?|allows?|gives?\\s+away)\\s+(?:a\\s+|\\d+\\s+)?(?:six|four|maximum|boundary|single|double|triple|runs?|run)\\s+to\\s+${bowlerGrp}\\b`,
       'i',
     );
+    const bowlerGetsBatterWithRunsRegex = new RegExp(
+      `\\b${bowlerGrp}\\s+(?:gets?|takes?|scores?|adds?|hits?|smashes?|picks?\\s+up)\\s+${batterGrp}\\b[^.!?\\n]*\\b(?:with|for)\\s+(?:(?:a|an|another|the)\\s+)?(?:single|double|triple|four|six|maximum|boundary|run|runs|[1-9]\\d*)\\b`,
+      'i',
+    );
     if (
       battingVerbRegex.test(text) ||
       passiveBatterCreditRegex.test(text) ||
-      concedesToBowlerRegex.test(text)
+      concedesToBowlerRegex.test(text) ||
+      bowlerGetsBatterWithRunsRegex.test(text)
     ) {
       return 'incorrect_scoring_attribution';
     }
@@ -724,40 +740,39 @@ export function compactDeliveryPayload(
  * Explicitly stored and surfaced with source: 'fallback' — never disguised as AI output.
  */
 export function buildFallbackCommentary(ctx: CommentaryContext): string {
-  const ballLabel = `${ctx.overNumber}.${ctx.legalBallCount}`;
   const fhPrefix = ctx.freeHitDelivery ? 'Free hit! ' : '';
 
   if (ctx.isWicket) {
     const victim = ctx.dismissedPlayerName || ctx.batterName;
     if (ctx.wicketType === 'run_out') {
-      return `${fhPrefix}${ballLabel}: WICKET! ${victim} is run out.`;
+      return `${fhPrefix}WICKET! ${victim} is run out.`;
     }
     const how = ctx.wicketType ? ctx.wicketType.replace('_', ' ') : 'out';
-    return `${fhPrefix}${ballLabel}: WICKET! ${ctx.bowlerName} dismisses ${victim} (${how}).`;
+    return `${fhPrefix}WICKET! ${ctx.bowlerName} dismisses ${victim} (${how}).`;
   }
   if (ctx.extraType === 'wide') {
-    return `${fhPrefix}${ballLabel}: Wide from ${ctx.bowlerName}, ${ctx.totalRuns} extra run${ctx.totalRuns === 1 ? '' : 's'} added.`;
+    return `${fhPrefix}Wide from ${ctx.bowlerName}, ${ctx.totalRuns} extra run${ctx.totalRuns === 1 ? '' : 's'} added.`;
   }
   if (ctx.extraType === 'no_ball') {
-    return `${fhPrefix}${ballLabel}: No-ball from ${ctx.bowlerName}! ${ctx.totalRuns} run${ctx.totalRuns === 1 ? '' : 's'} off the delivery.`;
+    return `${fhPrefix}No-ball from ${ctx.bowlerName}! ${ctx.totalRuns} run${ctx.totalRuns === 1 ? '' : 's'} off the delivery.`;
   }
   if (ctx.extraType === 'bye' || ctx.extraType === 'leg_bye') {
     const label = ctx.extraType === 'bye' ? 'Bye' : 'Leg-bye';
-    return `${fhPrefix}${ballLabel}: ${ctx.totalRuns} ${label.toLowerCase()} run${ctx.totalRuns === 1 ? '' : 's'} off ${ctx.bowlerName}.`;
+    return `${fhPrefix}${ctx.totalRuns} ${label.toLowerCase()} run${ctx.totalRuns === 1 ? '' : 's'} off ${ctx.bowlerName}.`;
   }
   if (ctx.boundaryType === 'six' || ctx.batterRuns === 6) {
-    return `${fhPrefix}${ballLabel}: SIX! ${ctx.batterName} clears the rope off ${ctx.bowlerName}.`;
+    return `${fhPrefix}SIX! ${ctx.batterName} clears the rope off ${ctx.bowlerName}.`;
   }
   if (ctx.boundaryType === 'four' || ctx.batterRuns === 4) {
-    return `${fhPrefix}${ballLabel}: FOUR! ${ctx.batterName} finds the boundary off ${ctx.bowlerName}.`;
+    return `${fhPrefix}FOUR! ${ctx.batterName} finds the boundary off ${ctx.bowlerName}.`;
   }
   if (ctx.batterRuns === 0) {
-    return `${fhPrefix}${ballLabel}: Dot ball, ${ctx.bowlerName} keeps ${ctx.batterName} quiet.`;
+    return `${fhPrefix}Dot ball, ${ctx.bowlerName} keeps ${ctx.batterName} quiet.`;
   }
   if (ctx.batterRuns === 1) {
-    return `${fhPrefix}${ballLabel}: Single taken by ${ctx.batterName} off ${ctx.bowlerName}.`;
+    return `${fhPrefix}Single taken by ${ctx.batterName} off ${ctx.bowlerName}.`;
   }
-  return `${fhPrefix}${ballLabel}: ${ctx.batterRuns} runs scored by ${ctx.batterName} off ${ctx.bowlerName}.`;
+  return `${fhPrefix}${ctx.batterRuns} runs scored by ${ctx.batterName} off ${ctx.bowlerName}.`;
 }
 
 export interface GeneratedCommentaryResult {

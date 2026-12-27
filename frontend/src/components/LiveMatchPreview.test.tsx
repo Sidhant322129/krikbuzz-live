@@ -622,4 +622,95 @@ describe('LiveMatchPreview throttled scorecard reconciliation (Part A #2)', () =
       expect(screen.getByLabelText('4/0')).toBeInTheDocument();
     });
   });
+
+  it('never pairs a previous cycle WebSocket score with a rolled-over snapshot at the same seq', async () => {
+    mockStreamState = {
+      ...mockStreamState,
+      lastSeq: 50,
+      latestBall: {
+        type: 'ball',
+        matchId: 'demo',
+        seq: 50,
+        cycleId: 'cycle-1',
+        inningsNumber: 2,
+        overNumber: 12,
+        legalBallCount: 6,
+        isWicket: false,
+        score: { inningsNumber: 2, totalRuns: 170, wickets: 4, overs: '13.0', runRate: 13.08 },
+      },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes('/scorecard')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ...makeScorecard(50, 0, 0),
+              cycleId: 'cycle-2',
+              wickets: 0,
+              overs: '0.0',
+              legalBalls: 0,
+              innings: [
+                {
+                  ...makeScorecard(50, 0, 0).innings[0]!,
+                  status: 'live',
+                  totalRuns: 0,
+                  wickets: 0,
+                  legalBalls: 0,
+                  overs: '0.0',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/commentary')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ matchId: 'demo', cycleId: 'cycle-2', items: [], nextBeforeSeq: null }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/leaderboard')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ matchId: 'demo', cycleNumber: 2, leaderboard: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/chat')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ messages: [], nextCursor: null }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/summaries')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ summaries: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ enabled: false, publicKey: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    renderPreview();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('0/0')).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText('170/4')).not.toBeInTheDocument();
+  });
 });

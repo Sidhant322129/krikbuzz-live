@@ -26,6 +26,14 @@ interface AiCommentaryFeedProps {
 const LIVE_REFETCH_THROTTLE_MS = 1000;
 const LOW_DATA_REFETCH_THROTTLE_MS = 6000;
 
+/** Removes redundant leading "over.ball: " prefix from legacy fallback commentary rows. */
+function formatDisplayCommentary(item: CommentaryItem): string {
+  if (item.source !== 'fallback') return item.text;
+  const ballLabel = `${item.overNumber}.${item.legalBallCount}`;
+  const escaped = ballLabel.replace('.', '\\.');
+  return item.text.replace(new RegExp(`^((?:Free hit!\\s*)?)${escaped}:\\s*`, 'i'), '$1');
+}
+
 function getOutcomeBadge(item: CommentaryItem): { text: string; className: string } {
   if (item.isWicket) {
     return {
@@ -674,7 +682,9 @@ export function AiCommentaryFeed({
                     {outcome.text}
                   </span>
                   <div className="min-w-0">
-                    <p className="leading-[1.4] text-[var(--kb-text)]">{pinnedTarget.text}</p>
+                    <p className="leading-[1.4] text-[var(--kb-text)]">
+                      {formatDisplayCommentary(pinnedTarget)}
+                    </p>
                     <small className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[var(--kb-text-muted)]">
                       <Bot className="h-3 w-3" aria-hidden="true" />
                       <span
@@ -826,7 +836,9 @@ export function AiCommentaryFeed({
                         {outcome.text}
                       </span>
                       <div className="min-w-0">
-                        <p className="leading-[1.4] text-[var(--kb-text)]">{item.text}</p>
+                        <p className="leading-[1.4] text-[var(--kb-text)]">
+                          {formatDisplayCommentary(item)}
+                        </p>
                         <small className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[var(--kb-text-muted)]">
                           <Bot className="h-3 w-3" aria-hidden="true" />
                           <span

@@ -227,7 +227,15 @@ export function MatchMomentPanel({
                 </span>
               </div>
               <p className="mt-1.5 text-sm leading-relaxed text-[var(--kb-text)]">
-                {snapshot.delivery.commentaryText}
+                {snapshot.delivery.commentarySource === 'fallback'
+                  ? snapshot.delivery.commentaryText.replace(
+                      new RegExp(
+                        `^((?:Free hit!\\s*)?)${snapshot.delivery.overNumber}\\.${snapshot.delivery.legalBallCount}:\\s*`,
+                        'i',
+                      ),
+                      '$1',
+                    )
+                  : snapshot.delivery.commentaryText}
               </p>
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--kb-text-muted)]">
                 {snapshot.battersAtCrease.length > 0 && (

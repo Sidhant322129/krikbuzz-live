@@ -62,6 +62,8 @@ export function AskPage() {
               currentBatters={ctx.currentBatters}
               currentBowler={ctx.currentBowler}
               currentPartnership={ctx.currentPartnership}
+              strikerId={ctx.strikerId}
+              isLive={ctx.activeInningsData?.status === 'live'}
             />
 
             <InningsSummaryCard

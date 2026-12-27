@@ -188,23 +188,29 @@ export function ScorecardPage() {
           >
             {activeInn && (
               <>
-                {ctx.currentPartnership && (
-                  <section className="kb-card kb-card-pad">
-                    <p className="text-[11px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
-                      Current partnership
-                    </p>
-                    <p className="kb-num mt-1.5 text-3xl font-bold tracking-[-0.04em] text-[var(--kb-text)]">
-                      {ctx.currentPartnership.runs}{' '}
-                      <span className="text-sm font-normal text-[var(--kb-text-muted)]">
-                        ({ctx.currentPartnership.balls} balls)
-                      </span>
-                    </p>
-                    <p className="mt-1 text-xs text-[var(--kb-text-secondary)]">
-                      {ctx.currentPartnership.batter1Name} &amp;{' '}
-                      {ctx.currentPartnership.batter2Name}
-                    </p>
-                  </section>
-                )}
+                {(() => {
+                  const activePartnership =
+                    activeInn.status === 'live'
+                      ? (activeInn.partnerships.find((p) => p.isCurrent) ?? null)
+                      : null;
+                  if (!activePartnership) return null;
+                  return (
+                    <section className="kb-card kb-card-pad">
+                      <p className="text-[11px] font-bold tracking-wider text-[var(--kb-text-muted)] uppercase">
+                        Current partnership
+                      </p>
+                      <p className="kb-num mt-1.5 text-3xl font-bold tracking-[-0.04em] text-[var(--kb-text)]">
+                        {activePartnership.runs}{' '}
+                        <span className="text-sm font-normal text-[var(--kb-text-muted)]">
+                          ({activePartnership.balls} balls)
+                        </span>
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--kb-text-secondary)]">
+                        {activePartnership.batter1Name} &amp; {activePartnership.batter2Name}
+                      </p>
+                    </section>
+                  );
+                })()}
 
                 {topBatter && (
                   <button

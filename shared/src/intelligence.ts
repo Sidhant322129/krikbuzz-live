@@ -58,15 +58,32 @@ export type AskRequest = z.infer<typeof askRequestSchema>;
 
 export const askIntentSchema = z.enum([
   'current_score',
+  'current_batters',
+  'current_striker',
+  'non_striker',
+  'current_bowler',
+  'current_partnership',
+  'highest_partnership',
   'top_scorer',
+  'highest_strike_rate',
+  'most_fours',
+  'most_sixes',
   'most_wickets',
+  'best_economy',
   'current_run_rate',
   'required_run_rate',
   'target',
   'runs_needed',
   'balls_remaining',
+  'wickets_remaining',
+  'chase_status',
+  'batting_team',
+  'bowling_team',
   'boundary_count',
   'last_over',
+  'last_delivery',
+  'last_n_balls_summary',
+  'last_wicket',
   'wicket_timeline',
   'player_stats',
   'unsupported',
@@ -81,6 +98,7 @@ export interface AskEvidence {
   readonly matchId: string;
   readonly cycleId: string | null;
   readonly inningsNumber: number;
+  readonly overs?: string;
   readonly verifiedThroughSeq: number;
   readonly asOfSeq?: number | null;
   readonly isHistorical?: boolean;
